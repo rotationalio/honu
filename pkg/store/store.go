@@ -22,12 +22,11 @@ import (
 // after September, 2025). These IDs are hardcoded to ensure that they are always
 // available and do not change between database instances.
 var (
-	SystemPrefix          = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
-	SystemHonuAgent       = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
-	SystemCollections     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
-	SystemReplicas        = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
-	SystemAccessControl   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
-	SystemCollectionNames = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6e, 0x61, 0x6d, 0x65, 0x69, 0x64, 0x78})
+	SystemPrefix        = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
+	SystemHonuAgent     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
+	SystemCollections   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
+	SystemReplicas      = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
+	SystemAccessControl = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
 )
 
 // Store implements local database functionality for interaction with objects and their
@@ -183,8 +182,8 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	var prefix []byte
 	cursor := bucket.Cursor()
 	for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
-		// Skip nested buckets such as the name index, which have nil values, and
-		// any key that is not a collection version key.
+		// Skip nested buckets, which have nil values, and any key that is not a
+		// collection version key.
 		if data == nil || keys.Key(key).Check() != nil {
 			continue
 		}
@@ -251,7 +250,6 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	// Get the collections bucket to create the new collection info in.
 	// No nil checks are required because if not initialized correctly a nil panic will occur.
 	collections := tx.Bucket(SystemCollections[:])
-	nameIndex := collections.Bucket(SystemCollectionNames[:])
 
 	// The ID is derived from the name, so a stored version with this ID is either this
 	// collection or one that was dropped. A live collection with a different name has
@@ -281,11 +279,6 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	}
 	info.Created = info.Version.Created
 	info.Modified = info.Version.Created
-
-	// Add name to the name index.
-	if err = nameIndex.Put([]byte(info.Name), info.ID[:]); err != nil {
-		return fmt.Errorf("could not index collection name %s: %w", info.Name, err)
-	}
 
 	// Encode the collection metadata to store in the database.
 	var data object.Object
@@ -394,12 +387,6 @@ func (s *Store) Drop(identifier any) (err error) {
 	}
 	collectionID := meta.ID
 
-	// Remove the name from the name index.
-	nameIndex := collections.Bucket(SystemCollectionNames[:])
-	if err = nameIndex.Delete([]byte(meta.Name)); err != nil {
-		return fmt.Errorf("could not remove collection name from index: %w", err)
-	}
-
 	// Delete all collection versions. The keys are collected first because deleting
 	// from the bucket while iterating over it with a cursor can skip keys.
 	var versions [][]byte
@@ -472,25 +459,8 @@ func defaultCollections() []*metadata.Collection {
 				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
 				Created: now,
 			},
-			Owner: SystemHonuAgent,
-			Group: SystemHonuAgent,
-			Indexes: []*metadata.Index{
-				{
-					ID:   SystemCollectionNames,
-					Name: "honu_collections_unique_name",
-					Type: metadata.UNIQUE,
-					Field: &metadata.Field{
-						Name:       "name",
-						Type:       metadata.StringField,
-						Collection: SystemCollections,
-					},
-					Ref: &metadata.Field{
-						Name:       "id",
-						Type:       metadata.ULIDField,
-						Collection: SystemCollections,
-					},
-				},
-			},
+			Owner:    SystemHonuAgent,
+			Group:    SystemHonuAgent,
 			Created:  now,
 			Modified: now,
 		},

@@ -18,10 +18,9 @@ type Tx struct {
 	rollbackErr error
 	commitErr   error
 
-	// Collections metadata bucket and names index.
-	// cSpell: ignore cmbkt cmnames
-	cmbkt   *bbolt.Bucket
-	cmnames *bbolt.Bucket
+	// Collections metadata bucket.
+	// cSpell: ignore cmbkt
+	cmbkt *bbolt.Bucket
 
 	// Cache of opened buckets for collections.
 	collections map[ulid.ULID]*Collection
@@ -146,7 +145,7 @@ func (t *Tx) writeable() bool {
 }
 
 // initialize the collection management system on the transaction if it hasn't already
-// been initialized (including the collections bucket, names index, and cache)
+// been initialized (including the collections bucket and cache)
 func (t *Tx) initialize() error {
 	if t.collections == nil {
 		t.collections = make(map[ulid.ULID]*Collection)
@@ -156,14 +155,6 @@ func (t *Tx) initialize() error {
 		t.cmbkt = t.tx.Bucket(SystemCollections[:])
 		if t.cmbkt == nil {
 			logger.Error("system collections bucket does not exist")
-			return errors.ErrNotInitialized
-		}
-	}
-
-	if t.cmnames == nil {
-		t.cmnames = t.cmbkt.Bucket(SystemCollectionNames[:])
-		if t.cmnames == nil {
-			logger.Error("system collection names index bucket does not exist")
 			return errors.ErrNotInitialized
 		}
 	}

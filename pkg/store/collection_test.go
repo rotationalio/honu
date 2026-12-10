@@ -363,6 +363,32 @@ func TestCollectionNameCollision(t *testing.T) {
 	require.ErrorIs(t, db.Drop("swans"), errors.ErrNoCollection, "expected dropping by a colliding name not to drop the other collection")
 }
 
+// Collection IDs are derived from names, so the store keeps no name index. The system
+// collections bucket must hold only collection versions: no nested bucket is created
+// when the store is initialized, and creating or dropping a collection writes none.
+func TestNoCollectionNameIndex(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	requireNoNestedBuckets := func(t *testing.T, step string) {
+		t.Helper()
+		err := db.DB().View(func(tx *bbolt.Tx) error {
+			cursor := tx.Bucket(store.SystemCollections[:]).Cursor()
+			for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
+				require.NotNil(t, data, "expected no nested bucket in the collections bucket after %s, found %x", step, key)
+				require.NoError(t, keys.Key(key).Check(), "expected only collection version keys in the collections bucket after %s", step)
+			}
+			return nil
+		})
+		require.NoError(t, err, "could not read the collections bucket after %s", step)
+	}
+
+	requireNoNestedBuckets(t, "initialization")
+	require.NoError(t, db.New(&metadata.Collection{Name: "ducks"}), "could not create the ducks collection")
+	requireNoNestedBuckets(t, "create")
+	require.NoError(t, db.Drop("ducks"), "could not drop the ducks collection")
+	requireNoNestedBuckets(t, "drop")
+}
+
 // The identity of the store opened by openCollectionsStore. These are variables
 // because the x/region package declares its regions as variables.
 var (
