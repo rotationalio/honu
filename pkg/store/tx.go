@@ -2,11 +2,12 @@ package store
 
 import (
 	"bytes"
+	"log/slog"
 
-	"github.com/rs/zerolog/log"
 	"go.etcd.io/bbolt"
 	berrors "go.etcd.io/bbolt/errors"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
@@ -115,7 +116,7 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 	}
 
 	if c.bkt == nil {
-		log.Error().Str("collectionID", collectionID.String()).Msg("collection bucket does not exist")
+		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection
 	}
 
@@ -125,11 +126,11 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 	if key != nil && bytes.HasPrefix(key, collectionID[:]) {
 		c.Collection = metadata.Collection{}
 		if err = object.UnmarshalSystem(object.Object(meta), &c.Collection); err != nil {
-			log.Error().Err(err).Msg("failed to unmarshal collection metadata")
+			logger.Error("failed to unmarshal collection metadata", logger.Err(err))
 			return nil, errors.ErrRepairCollection
 		}
 	} else {
-		log.Error().Str("collectionID", collectionID.String()).Msg("collection metadata does not exist")
+		logger.Error("collection metadata does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection
 	}
 
@@ -172,7 +173,7 @@ func (t *Tx) initialize() error {
 	if t.cmbkt == nil {
 		t.cmbkt = t.tx.Bucket(SystemCollections[:])
 		if t.cmbkt == nil {
-			log.Error().Msg("system collections bucket does not exist")
+			logger.Error("system collections bucket does not exist")
 			return errors.ErrNotInitialized
 		}
 	}
@@ -180,7 +181,7 @@ func (t *Tx) initialize() error {
 	if t.cmnames == nil {
 		t.cmnames = t.cmbkt.Bucket(SystemCollectionNames[:])
 		if t.cmnames == nil {
-			log.Error().Msg("system collection names index bucket does not exist")
+			logger.Error("system collection names index bucket does not exist")
 			return errors.ErrNotInitialized
 		}
 	}

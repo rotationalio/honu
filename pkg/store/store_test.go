@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.etcd.io/bbolt"
@@ -33,10 +32,12 @@ type honuTestSuite struct {
 func TestWriteableStore(t *testing.T) {
 	tests := &honuTestSuite{
 		conf: config.Config{
-			PID:          1,
-			Maintenance:  false,
-			LogLevel:     logger.LevelDecoder(zerolog.ErrorLevel),
-			ConsoleLog:   false,
+			PID:         1,
+			Maintenance: false,
+			Config: logger.Config{
+				LogLevel:   logger.LevelDecoder(logger.LevelError),
+				ConsoleLog: false,
+			},
 			BindAddr:     ":11111",
 			ReadTimeout:  5 * time.Second,
 			WriteTimeout: 5 * time.Second,
@@ -50,7 +51,7 @@ func TestWriteableStore(t *testing.T) {
 	}
 
 	var err error
-	tests.store, err = store.Open(tests.conf)
+	tests.store, err = store.Open(&tests.conf)
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -63,10 +64,12 @@ func TestReadonlyStore(t *testing.T) {
 
 	tests := &honuTestSuite{
 		conf: config.Config{
-			PID:          1,
-			Maintenance:  false,
-			LogLevel:     logger.LevelDecoder(zerolog.ErrorLevel),
-			ConsoleLog:   false,
+			PID:         1,
+			Maintenance: false,
+			Config: logger.Config{
+				LogLevel:   logger.LevelDecoder(logger.LevelError),
+				ConsoleLog: false,
+			},
 			BindAddr:     ":11111",
 			ReadTimeout:  5 * time.Second,
 			WriteTimeout: 5 * time.Second,
@@ -81,7 +84,7 @@ func TestReadonlyStore(t *testing.T) {
 	fmt.Println(tests.conf.Store.DataPath)
 
 	var err error
-	tests.store, err = store.Open(tests.conf)
+	tests.store, err = store.Open(&tests.conf)
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -229,7 +232,7 @@ func TestInitializedEmpty(t *testing.T) {
 	// Open the store to initialize the database.
 	require.NoError(t, bdb.Close(), "could not close bbolt")
 
-	db, err := store.Open(conf)
+	db, err := store.Open(&conf)
 	require.NoError(t, err, "could not open store")
 
 	// Ensure the collections now exist.

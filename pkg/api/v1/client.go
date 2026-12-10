@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"time"
 
-	"github.com/rs/zerolog/log"
 	"go.rtnl.ai/honu/pkg/api/v1/credentials"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/backoff"
@@ -145,10 +145,13 @@ func (s *APIv1) WaitForReady(ctx context.Context) (err error) {
 
 	// Create notification handler for backoff
 	notify := func(err error, delay time.Duration) {
-		log.Warn().Err(err).
-			Str("endpoint", s.endpoint.String()).
-			Dur("delay", delay).
-			Msg("waiting to connect to HonuDB node")
+		// Use the slog default logger rather than the honu logger package so that
+		// importing the client does not reconfigure the caller's logging.
+		slog.Default().LogAttrs(ctx, slog.LevelWarn, "waiting to connect to HonuDB node",
+			slog.Any("error", err),
+			slog.String("endpoint", s.endpoint.String()),
+			slog.Duration("delay", delay),
+		)
 	}
 
 	if _, err = backoff.Retry(ctx, checkReady, backoff.WithNotify(notify)); err != nil {

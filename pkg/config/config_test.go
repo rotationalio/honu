@@ -1,89 +1,168 @@
 package config_test
 
 import (
-	"os"
 	"testing"
+	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/confire/contest"
+	"go.rtnl.ai/confire/env"
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/honu/pkg/logger"
 )
 
-var testEnv = map[string]string{
-	"HONU_PID":             "24",
-	"HONU_MAINTENANCE":     "true",
-	"HONU_LOG_LEVEL":       "debug",
-	"HONU_CONSOLE_LOG":     "true",
-	"HONU_BIND_ADDR":       "127.0.0.1:443",
-	"HONU_STORE_READONLY":  "true",
-	"HONU_STORE_DATA_PATH": "/tmp/honu",
+var testEnv = contest.Env{
+	"HONU_PID":               "24",
+	"HONU_MAINTENANCE":       "true",
+	"HONU_LOG_LEVEL":         "debug",
+	"HONU_CONSOLE_LOG":       "true",
+	"HONU_GOOGLE_LOG":        "true",
+	"HONU_BIND_ADDR":         "127.0.0.1:443",
+	"HONU_READ_TIMEOUT":      "2m",
+	"HONU_WRITE_TIMEOUT":     "4m",
+	"HONU_IDLE_TIMEOUT":      "60m",
+	"HONU_STORE_READONLY":    "true",
+	"HONU_STORE_DATA_PATH":   "/tmp/honu",
+	"HONU_STORE_CONCURRENCY": "512",
+}
+
+// This config should always pass validation and should match the testEnv.
+var validConfig = &config.Config{
+	Config: logger.Config{
+		LogLevel:   logger.LevelDecoder(logger.LevelDebug),
+		ConsoleLog: true,
+		GoogleLog:  true,
+	},
+	PID:          24,
+	Maintenance:  true,
+	BindAddr:     "127.0.0.1:443",
+	ReadTimeout:  2 * time.Minute,
+	WriteTimeout: 4 * time.Minute,
+	IdleTimeout:  60 * time.Minute,
+	Store: config.StoreConfig{
+		ReadOnly:    true,
+		DataPath:    "/tmp/honu",
+		Concurrency: 512,
+	},
 }
 
 func TestConfig(t *testing.T) {
 	// Set required environment variables and cleanup after the test is complete.
-	t.Cleanup(cleanupEnv())
-	setEnv()
+	t.Cleanup(testEnv.Set())
 
 	conf, err := config.New()
 	require.NoError(t, err, "could not process configuration from the environment")
-	require.False(t, conf.IsZero(), "processed config should not be zero valued")
 
 	// Ensure configuration is correctly set from the environment
-	require.Equal(t, uint32(24), conf.PID)
-	require.True(t, conf.Maintenance)
-	require.Equal(t, zerolog.DebugLevel, conf.GetLogLevel())
-	require.True(t, conf.ConsoleLog)
-	require.Equal(t, testEnv["HONU_BIND_ADDR"], conf.BindAddr)
-	require.True(t, conf.Store.ReadOnly)
-	require.Equal(t, testEnv["HONU_STORE_DATA_PATH"], conf.Store.DataPath)
+	require.Equal(t, validConfig, conf, "valid config should be equal to the expected valid config")
 }
 
-// Returns the current environment for the specified keys, or if no keys are specified
-// then it returns the current environment for all keys in the testEnv variable.
-func curEnv(keys ...string) map[string]string {
-	env := make(map[string]string)
-	if len(keys) > 0 {
-		for _, key := range keys {
-			if val, ok := os.LookupEnv(key); ok {
-				env[key] = val
-			}
-		}
-	} else {
-		for key := range testEnv {
-			env[key] = os.Getenv(key)
-		}
-	}
+func TestDefaults(t *testing.T) {
+	// Clear all honu environment variables then set only the required ones.
+	t.Cleanup(testEnv.Clear())
+	t.Cleanup(testEnv.Set("HONU_PID", "HONU_STORE_DATA_PATH"))
 
-	return env
+	conf, err := config.New()
+	require.NoError(t, err, "expected config to be valid with only the required values set")
+
+	expected := &config.Config{
+		Config: logger.Config{
+			LogLevel:   logger.LevelDecoder(logger.LevelInfo),
+			ConsoleLog: false,
+			GoogleLog:  false,
+		},
+		PID:          24,
+		Maintenance:  false,
+		BindAddr:     ":3264",
+		ReadTimeout:  20 * time.Second,
+		WriteTimeout: 20 * time.Second,
+		IdleTimeout:  10 * time.Minute,
+		Store: config.StoreConfig{
+			ReadOnly:    false,
+			DataPath:    "/tmp/honu",
+			Concurrency: 1024,
+		},
+	}
+	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
+	require.Equal(t, logger.LevelInfo, conf.GetLogLevel(), "expected the default log level to be info")
 }
 
-// Sets the environment variables from the testEnv variable. If no keys are specified,
-// then this function sets all environment variables from the testEnv.
-func setEnv(keys ...string) {
-	if len(keys) > 0 {
-		for _, key := range keys {
-			if val, ok := testEnv[key]; ok {
-				os.Setenv(key, val)
+func TestRequired(t *testing.T) {
+	testCases := []struct {
+		name    string
+		unset   []string
+		missing []string
+	}{
+		{"PID", []string{"HONU_PID"}, []string{"PID"}},
+		{"DataPath", []string{"HONU_STORE_DATA_PATH"}, []string{"DataPath"}},
+		{"Both", []string{"HONU_PID", "HONU_STORE_DATA_PATH"}, []string{"PID", "DataPath"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(testEnv.Set())
+			t.Cleanup(testEnv.Clear(tc.unset...))
+
+			conf, err := config.New()
+			require.Error(t, err, "expected an error when required configuration is missing")
+			require.Nil(t, conf, "expected no config to be returned when validation fails")
+			for _, field := range tc.missing {
+				require.ErrorContains(t, err, field+" is required but not set", "expected the error to identify the missing field")
 			}
-		}
-	} else {
-		for key, val := range testEnv {
-			os.Setenv(key, val)
-		}
+		})
 	}
 }
 
-// Cleanup helper function that can be run when the tests are complete to reset the
-// environment back to its previous state before the test was run.
-func cleanupEnv(keys ...string) func() {
-	prevEnv := curEnv(keys...)
-	return func() {
-		for key, val := range prevEnv {
-			if val != "" {
-				os.Setenv(key, val)
-			} else {
-				os.Unsetenv(key)
-			}
-		}
+func TestInvalid(t *testing.T) {
+	testCases := []struct {
+		key   string
+		value string
+	}{
+		{"HONU_LOG_LEVEL", "loud"},
+		{"HONU_LOG_LEVEL", ""},
+		{"HONU_CONSOLE_LOG", "notabool"},
+		{"HONU_GOOGLE_LOG", "notabool"},
+		{"HONU_PID", "-1"},
+		{"HONU_READ_TIMEOUT", "20"},
+		{"HONU_STORE_CONCURRENCY", "many"},
 	}
+
+	for _, tc := range testCases {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Cleanup(testEnv.Set())
+			t.Cleanup(contest.Env{tc.key: tc.value}.Set())
+
+			conf, err := config.New()
+			require.Error(t, err, "expected an error when %s cannot be parsed", tc.key)
+			require.ErrorContains(t, err, tc.key, "expected the error to identify the environment variable")
+			require.Nil(t, conf, "expected no config to be returned when parsing fails")
+		})
+	}
+
+	t.Run("UnknownLevel", func(t *testing.T) {
+		t.Cleanup(testEnv.Set())
+		t.Cleanup(contest.Env{"HONU_LOG_LEVEL": "loud"}.Set())
+
+		_, err := config.New()
+		require.ErrorIs(t, err, logger.ErrUnknownLevel, "expected the log level decoder error to be wrapped")
+	})
+}
+
+func TestEnvironmentVariables(t *testing.T) {
+	// The logger config is embedded so that its environment variables use the honu
+	// prefix directly; this test guards against changes to the variable names.
+	infos, err := env.Gather(config.Prefix, &config.Config{})
+	require.NoError(t, err, "expected to be able to gather the environment variables")
+
+	keys := make([]string, 0, len(infos))
+	for _, info := range infos {
+		keys = append(keys, info.Key)
+	}
+
+	expected := make([]string, 0, len(testEnv))
+	for key := range testEnv {
+		expected = append(expected, key)
+	}
+
+	require.ElementsMatch(t, expected, keys, "expected the config to be loaded from exactly the honu environment variables")
 }
