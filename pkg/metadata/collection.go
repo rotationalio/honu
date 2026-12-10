@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // Collections are subsets of the Store that allow access to related objects. Each
@@ -109,7 +109,7 @@ func (c *Collection) Size() (s int) {
 		}
 	}
 
-	s += c.WriteRegions.Size()
+	s += sizeRegions(c.WriteRegions)
 
 	s += 1
 	if c.Publisher != nil {
@@ -194,7 +194,7 @@ func (c *Collection) Encode(e *lani.Encoder) (n int, err error) {
 		n += m
 	}
 
-	if m, err = c.WriteRegions.Encode(e); err != nil {
+	if m, err = encodeRegions(e, c.WriteRegions); err != nil {
 		return n + m, err
 	}
 	n += m
@@ -308,7 +308,7 @@ func (c *Collection) Decode(d *lani.Decoder) (err error) {
 		}
 	}
 
-	if err = c.WriteRegions.Decode(d); err != nil {
+	if c.WriteRegions, err = decodeRegions(d); err != nil {
 		return err
 	}
 

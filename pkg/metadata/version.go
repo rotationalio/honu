@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store/lamport"
+	"go.rtnl.ai/x/region"
 )
 
 //===========================================================================
@@ -33,7 +33,7 @@ var (
 
 func (o *Version) Size() (s int) {
 	s = o.Scalar.Size()
-	s += o.Region.Size()
+	s += lani.SizeUvarint(uint64(o.Region))
 
 	// Parent not nil bool followed by the parent scalar
 	s += 1

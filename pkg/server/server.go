@@ -8,7 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
@@ -16,6 +19,10 @@ import (
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/store"
 )
+
+// The maximum amount of time that a shutdown triggered by SIGINT or SIGTERM waits for
+// in-flight requests to finish before the store is closed.
+const shutdownTimeout = 35 * time.Second
 
 // Create a new Honu database server/replica instance using the specified configuration.
 // This function is the main entry point to initializing a honudb instance and should
@@ -37,6 +44,7 @@ func New(conf *config.Config) (s *Server, err error) {
 	s = &Server{
 		conf: *conf,
 		errc: make(chan error, 1),
+		stop: make(chan struct{}),
 	}
 
 	// Initialize the underlying store
@@ -50,6 +58,7 @@ func New(conf *config.Config) (s *Server, err error) {
 	s.router.HandleMethodNotAllowed = true
 	s.router.RedirectTrailingSlash = true
 	if err = s.setupRoutes(); err != nil {
+		s.db.Close()
 		return nil, err
 	}
 
@@ -77,17 +86,23 @@ func New(conf *config.Config) (s *Server, err error) {
 // The server may also implement background services as required.
 type Server struct {
 	sync.RWMutex
-	db      *store.Store
-	conf    config.Config
-	srv     *http.Server
-	router  *httprouter.Router
-	url     *url.URL
-	started time.Time
-	errc    chan error
-	healthy bool
-	ready   bool
+	db          *store.Store
+	conf        config.Config
+	srv         *http.Server
+	router      *httprouter.Router
+	url         *url.URL
+	started     time.Time
+	errc        chan error    // receives the error that Serve returns
+	stop        chan struct{} // closed by Shutdown to stop the signal handler
+	shutdown    sync.Once     // ensures the server and store are only shut down once
+	shutdownErr error         // the result of the first call to Shutdown
+	healthy     bool
+	ready       bool
 }
 
+// Serve the Honu database until the server is shut down, either by a call to Shutdown
+// or by the process receiving SIGINT or SIGTERM. Serve returns nil if the server shut
+// down cleanly, otherwise it returns the error that stopped the server.
 func (s *Server) Serve() (err error) {
 	// Create a socket to listen on and infer the final URL.
 	// NOTE: if the bindaddr is 127.0.0.1:0 for testing, a random port will be assigned,
@@ -98,6 +113,14 @@ func (s *Server) Serve() (err error) {
 	if sock, err = net.Listen("tcp", s.srv.Addr); err != nil {
 		return fmt.Errorf("could not listen on bind addr %s: %s", s.srv.Addr, err)
 	}
+
+	// Shut down gracefully when the process is interrupted or terminated. The handler
+	// is registered before the server reports that it is ready, so that a signal sent
+	// to a ready server is never handled by the default action of exiting the process.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go s.handleSignals(signals)
 
 	s.setURL(sock.Addr())
 	s.SetStatus(true, true)
@@ -123,19 +146,54 @@ func (s *Server) serve(sock net.Listener) error {
 	return s.srv.Serve(sock)
 }
 
-func (s *Server) Shutdown() (err error) {
-	logger.Info("gracefully shutting down honu database server")
-	s.SetStatus(false, false)
+// Waits for SIGINT or SIGTERM and then shuts down the server, or returns without doing
+// anything if the server is shut down by a direct call to Shutdown.
+func (s *Server) handleSignals(signals <-chan os.Signal) {
+	select {
+	case sig := <-signals:
+		logger.Info("received signal, shutting down", slog.String("signal", sig.String()))
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-
-	s.srv.SetKeepAlivesEnabled(false)
-	if err = s.srv.Shutdown(ctx); err != nil {
-		return err
+		// Serve returns the result of the shutdown, so it is not handled here.
+		s.Shutdown(ctx)
+	case <-s.stop:
 	}
+}
 
-	return nil
+// Shutdown gracefully stops the server: it reports that the server is unhealthy, stops
+// accepting new requests, and waits for in-flight requests to finish or for ctx to be
+// done. It then closes the store, after the HTTP server so that no request can use a
+// closed store. Serve returns when the shutdown is complete.
+//
+// Shutdown returns the errors from stopping the HTTP server and closing the store, and
+// Serve returns the same result. Only the first call shuts the server down; later calls
+// return the result of the first call.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.shutdown.Do(func() {
+		logger.Info("gracefully shutting down honu database server")
+		close(s.stop)
+		s.SetStatus(false, false)
+		s.srv.SetKeepAlivesEnabled(false)
+
+		var errs []error
+		if err := s.srv.Shutdown(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("could not shut down http server: %w", err))
+		}
+
+		if err := s.db.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("could not close store: %w", err))
+		}
+		s.shutdownErr = errors.Join(errs...)
+
+		// Unblock Serve. The send never blocks: if errc already holds an error then
+		// Serve returns that error, which stopped the server before the shutdown.
+		select {
+		case s.errc <- s.shutdownErr:
+		default:
+		}
+	})
+	return s.shutdownErr
 }
 
 // SetStatus sets the health and ready status on the server, modifying the behavior of
@@ -149,10 +207,14 @@ func (s *Server) SetStatus(health, ready bool) {
 }
 
 // URL returns the endpoint of the server as determined by the configuration and the
-// socket address and port (if specified).
+// socket address and port (if specified). Returns an empty string if the server has not
+// started serving yet.
 func (s *Server) URL() string {
 	s.RLock()
 	defer s.RUnlock()
+	if s.url == nil {
+		return ""
+	}
 	return s.url.String()
 }
 

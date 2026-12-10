@@ -10,12 +10,12 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // Regression tests: collection metadata is stored as a system object keyed by the
@@ -33,6 +33,8 @@ func TestCollectionsAndDrop(t *testing.T) {
 	for _, name := range names {
 		info := &metadata.Collection{Name: name}
 		require.NoError(t, db.New(info), "could not create collection %q", name)
+		require.Equal(t, uint32(testPID), info.Version.Scalar.PID, "expected collection %q to be stamped with the store's PID", name)
+		require.Equal(t, testRegion, info.Version.Region, "expected collection %q to be stamped with the store's region", name)
 		ids[name] = info.ID
 	}
 
@@ -82,6 +84,8 @@ func TestCollectionsAndDrop(t *testing.T) {
 			versions := storedVersions(t, db, ids[tc.collection])
 			require.Len(t, versions, 1, "expected only the tombstone version of %q to remain", tc.collection)
 			require.True(t, versions[0].IsTombstone(), "expected the remaining version of %q to be a tombstone", tc.collection)
+			require.Equal(t, uint32(testPID), versions[0].Version.Scalar.PID, "expected the tombstone of %q to be stamped with the store's PID", tc.collection)
+			require.Equal(t, testRegion, versions[0].Version.Region, "expected the tombstone of %q to be stamped with the store's region", tc.collection)
 
 			if tc.latest != nil {
 				require.NotNil(t, versions[0].Version.Parent, "expected the tombstone of %q to have a parent version", tc.collection)
@@ -104,21 +108,81 @@ func TestCollectionsAndDrop(t *testing.T) {
 	}
 }
 
+// Regression: the PID and region were process globals, so two replicas could not run
+// in one process, which the replication tests need. Each store must stamp the versions
+// it writes with its own PID and region, even while other stores are open.
+func TestReplicaIdentity(t *testing.T) {
+	replicas := []struct {
+		name   string
+		pid    lamport.PID
+		region region.Region
+	}{
+		{"alpha", 8, region.DEVELOPMENT},
+		{"bravo", 42, region.GCP_US_EAST_1B},
+		{"charlie", 7, region.LKE_US_EAST_1A},
+	}
+
+	// Every store is opened before any are written to, so that a store that picked
+	// up the identity of the most recently opened store would be caught.
+	stores := make([]*store.Store, len(replicas))
+	for i, r := range replicas {
+		stores[i] = openStore(t, r.pid, r.region)
+	}
+
+	// The same collection is created in every store, as replicas that create a
+	// collection independently would, before any of the collections are dropped.
+	ids := make([]ulid.ULID, len(replicas))
+	for i, r := range replicas {
+		info := &metadata.Collection{Name: "ducks"}
+		require.NoError(t, stores[i].New(info), "could not create the collection in replica %s", r.name)
+		ids[i] = info.ID
+	}
+
+	for i, r := range replicas {
+		t.Run(r.name, func(t *testing.T) {
+			db := stores[i]
+
+			// The identity is checked on the versions read back from disk.
+			versions := storedVersions(t, db, ids[i])
+			require.Len(t, versions, 1, "expected replica %s to store one version of the collection", r.name)
+			require.Equal(t, uint32(r.pid), versions[0].Version.Scalar.PID, "expected replica %s to stamp the collection with its own PID", r.name)
+			require.Equal(t, r.region, versions[0].Version.Region, "expected replica %s to stamp the collection with its own region", r.name)
+
+			require.NoError(t, db.Drop(ids[i]), "could not drop the collection in replica %s", r.name)
+			versions = storedVersions(t, db, ids[i])
+			require.Len(t, versions, 1, "expected only the tombstone to remain in replica %s", r.name)
+			require.True(t, versions[0].IsTombstone(), "expected the remaining version in replica %s to be a tombstone", r.name)
+			require.Equal(t, uint32(r.pid), versions[0].Version.Scalar.PID, "expected replica %s to stamp the tombstone with its own PID", r.name)
+			require.Equal(t, r.region, versions[0].Version.Region, "expected replica %s to stamp the tombstone with its own region", r.name)
+		})
+	}
+}
+
+// The identity of the store opened by openCollectionsStore. These are variables
+// because the x/region package declares its regions as variables.
+var (
+	testPID    = lamport.PID(8)
+	testRegion = region.DEVELOPMENT
+)
+
 // Opens a writable store in a temporary directory for the collection tests.
 func openCollectionsStore(t *testing.T) *store.Store {
 	t.Helper()
+	return openStore(t, testPID, testRegion)
+}
+
+// Opens a writable store with the given identity in its own temporary directory, so
+// that a test can open several stores at once. The store is closed when the test ends.
+func openStore(t *testing.T, pid lamport.PID, rgn region.Region) *store.Store {
+	t.Helper()
 	conf := config.Config{
-		PID: uint32(8),
+		PID:    uint32(pid),
+		Region: rgn,
 		Store: config.StoreConfig{
-			DataPath:    filepath.Join(t.TempDir(), "honu-test.db"),
-			ReadOnly:    false,
-			Concurrency: 16,
+			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			ReadOnly: false,
 		},
 	}
-
-	// Creating and dropping collections requires the process ID and region for versioning.
-	lamport.SetProcessID(conf.PID)
-	region.SetProcessRegion(region.DEVELOPMENT)
 
 	db, err := store.Open(&conf)
 	require.NoError(t, err, "could not open the store")
@@ -140,8 +204,8 @@ func putVersions(t *testing.T, db *store.Store, collectionID ulid.ULID, n int) (
 		for i := 1; i <= n; i++ {
 			next := *latest
 			next.Version = &metadata.Version{
-				Scalar:  lamport.ProcessID().Next(&latest.Version.Scalar),
-				Region:  region.ProcessRegion(),
+				Scalar:  testPID.Next(&latest.Version.Scalar),
+				Region:  testRegion,
 				Parent:  &latest.Version.Scalar,
 				Created: latest.Created,
 			}
