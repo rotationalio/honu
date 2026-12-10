@@ -13,16 +13,16 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: 1.25.x
+          go-version: 1.27.x
 
       - name: Install Staticcheck
-        run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
-
-      - name: Checkout Code
-        uses: actions/checkout@v4
+        run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 
       - name: Lint Go Code
         run: staticcheck ./...
@@ -33,8 +33,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        # NOTE: tests require v1.25 features
-        go-version: [1.25.x]
+        # NOTE: tests require v1.27 features
+        go-version: [1.27.x]
     env:
       GOPATH: ${{ github.workspace }}/go
       GOBIN: ${{ github.workspace }}/go/bin
@@ -43,23 +43,16 @@ jobs:
       run:
         working-directory: ${{ env.GOPATH }}/src/go.rtnl.ai/honu
     steps:
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ matrix.go-version }}
-
-      - name: Cache Speedup
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.GOPATH }}/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: ${{ env.GOPATH }}/src/go.rtnl.ai/honu
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: ${{ env.GOPATH }}/src/go.rtnl.ai/honu/go.sum
 
       - name: Install Protoc
         uses: arduino/setup-protoc@v3
@@ -88,23 +81,16 @@ jobs:
       run:
         working-directory: ${{ env.GOPATH }}/src/go.rtnl.ai/honu
     steps:
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: 1.25.x
-
-      - name: Cache Speedup
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.GOPATH }}/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: ${{ env.GOPATH }}/src/go.rtnl.ai/honu
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: ${{ env.GOPATH }}/src/go.rtnl.ai/honu/go.sum
 
       - name: Install Protoc
         uses: arduino/setup-protoc@v3
