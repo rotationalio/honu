@@ -7,10 +7,12 @@ FROM --platform=${BUILDPLATFORM} ${BUILDER_IMAGE} AS builder
 
 # Build Args
 ARG GIT_REVISION=""
+ARG BUILD_DATE=""
 
 # Platform args
 ARG TARGETOS
 ARG TARGETARCH
+ARG TARGETPLATFORM
 
 # Ensure ca-certificates are up to date
 RUN update-ca-certificates
@@ -27,11 +29,12 @@ RUN go mod download
 RUN go mod verify
 
 # Copy package
-COPY . .
+COPY pkg/ pkg/
+COPY cmd/ cmd/
 
 # Build binary
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-    -ldflags="-X 'go.rtnl.ai/honu/pkg.GitVersion=${GIT_REVISION}'" \
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} BUILD_DATE=$(date +Y-%m-%d) go build \
+    -ldflags="-X 'go.rtnl.ai/honu/pkg.GitVersion=${GIT_REVISION}' -X 'go.rtnl.ai/honu/pkg.BuildDate=${BUILD_DATE}'" \
     -o /go/bin/honudb \
     ./cmd/honudb
 
@@ -48,5 +51,7 @@ RUN set -x && apt-get update && \
 
 # Copy the binary to the production image from the builder stage
 COPY --from=builder /go/bin/honudb /usr/local/bin/honudb
+
+EXPOSE 3264
 
 CMD [ "/usr/local/bin/honudb", "serve" ]

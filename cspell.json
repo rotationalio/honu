@@ -1,0 +1,51 @@
+{
+    "version": "0.2",
+    "language": "en",
+    "words": [
+        "bbolt",
+        "lani"
+    ],
+    "ignoreWords": [
+        "honuagent",
+        "berrors",
+        "cerrs",
+        "sysid",
+        "colnameidx",
+        "cbckt",
+        "ibckt",
+        "tdata",
+        "tkey",
+        "staticcheck"
+    ],
+    "ignorePaths": [
+        "go.mod",
+        "go.sum"
+    ],
+    "patterns": [
+        {
+            "name": "GoImportBlock",
+            "pattern": "/^import\\s*\\([\\s\\S]*?^\\)/gm",
+            "description": "Multi-line Go import ( ... ) block"
+        },
+        {
+            "name": "GoImportLine",
+            "pattern": "/^import\\s+[^(\\s].*$/gm",
+            "description": "Single line Go import statement"
+        },
+        {
+            "name": "GoErrArgsVars",
+            "pattern": "/\\b(?:[a-z](?:err|args)|(?:err|args)[a-z])\\b/gi",
+            "description": "Go variable names with a single character before or after err or args (e.g. perr, errc, nargs, argsv)"
+        }
+    ],
+    "languageSettings": [
+        {
+            "languageId": "go",
+            "ignoreRegExpList": [
+                "GoImportBlock",
+                "GoImportLine",
+                "GoErrArgsVars"
+            ]
+        }
+    ]
+}

@@ -21,7 +21,7 @@ func main() {
 	// Create HonuDB command line application
 	app := cli.NewApp()
 	app.Name = "honudb"
-	app.Version = pkg.Version()
+	app.Version = pkg.Version(true)
 	app.Usage = "run and manage a honudb replica service"
 	app.Flags = []cli.Flag{}
 	app.Commands = []*cli.Command{
