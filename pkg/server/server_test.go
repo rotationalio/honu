@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,14 +13,64 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/confire/contest"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/server"
 	"go.rtnl.ai/x/region"
 )
 
 // How long the tests wait for the server to start or to stop.
 const waitTimeout = 5 * time.Second
+
+// Regression: honudb serve panicked on the first collection create, because the
+// process ID and region it stamps on versions were never set. The server is started
+// from environment config, as honudb serve starts it, and creates a collection over
+// HTTP; the collection must be stamped with the PID and region from the environment.
+func TestServeFromEnvironment(t *testing.T) {
+	dataPath := filepath.Join(t.TempDir(), "honu-test.db")
+
+	// Every setting that affects the test is set, so that honu settings in the
+	// developer's environment cannot change the result.
+	t.Cleanup(contest.Env{
+		"HONU_PID":             "24",
+		"HONU_REGION":          "gcp-us-east-1b",
+		"HONU_MAINTENANCE":     "false",
+		"HONU_BIND_ADDR":       "127.0.0.1:0",
+		"HONU_LOG_LEVEL":       "error",
+		"HONU_STORE_READONLY":  "false",
+		"HONU_STORE_DATA_PATH": dataPath,
+	}.Set())
+
+	srv, err := server.New(nil)
+	require.NoError(t, err, "could not create the server from environment config")
+	served := serve(t, srv)
+
+	// Create a collection over HTTP. A panic in the handler closes the connection, so
+	// the request fails instead of returning a response.
+	body, err := json.Marshal(&metadata.Collection{Name: "ducks"})
+	require.NoError(t, err, "could not marshal the collection request")
+
+	rep, err := http.Post(srv.URL()+"/v1/collections", "application/json", bytes.NewReader(body))
+	require.NoError(t, err, "expected the server to respond to the create collection request")
+	defer rep.Body.Close()
+	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the collection to be created")
+
+	created := &metadata.Collection{}
+	require.NoError(t, json.NewDecoder(rep.Body).Decode(created), "could not decode the created collection")
+	require.Equal(t, "ducks", created.Name, "expected the created collection to have the requested name")
+	require.NotNil(t, created.Version, "expected the created collection to have a version")
+	require.Equal(t, uint32(24), created.Version.Scalar.PID, "expected the collection to be stamped with HONU_PID")
+	require.Equal(t, region.GCP_US_EAST_1B, created.Version.Region, "expected the collection to be stamped with HONU_REGION")
+
+	// Shut down so that the store is closed before the temporary directory is removed.
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	require.NoError(t, srv.Shutdown(ctx), "expected the server to shut down without error")
+	requireServeReturns(t, served)
+	requireStoreClosed(t, dataPath)
+}
 
 func TestShutdown(t *testing.T) {
 	srv, conf := newServer(t)
