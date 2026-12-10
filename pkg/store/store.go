@@ -43,8 +43,10 @@ var (
 // serialized through the store. Additionally the Store maintains all of the indexes
 // associated with the database, and maintains all constraints such as uniqueness.
 type Store struct {
-	conf config.StoreConfig
-	db   *bbolt.DB
+	conf   config.StoreConfig
+	db     *bbolt.DB
+	pid    lamport.PID   // the process ID stamped on every version the store writes
+	region region.Region // the region stamped on every version the store writes
 }
 
 // Open a new Store with the provided configuration. Only one Store can be opened for a
@@ -53,9 +55,19 @@ type Store struct {
 // opened and the existing data will be used. If the database does not exist, it will
 // be created. The Store can then be used by multiple goroutines, to sequence access
 // to disk.
+//
+// The PID and region in the configuration identify the replica; the store stamps them
+// on every version that it writes. The configuration is validated before the database
+// is opened so that a store cannot be opened without a valid identity.
 func Open(conf *config.Config) (s *Store, err error) {
+	if err = conf.Validate(); err != nil {
+		return nil, err
+	}
+
 	s = &Store{
-		conf: conf.Store,
+		conf:   conf.Store,
+		pid:    lamport.PID(conf.PID),
+		region: conf.Region,
 	}
 
 	// TODO: better open with options.
@@ -227,8 +239,8 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	// Update the collection info to set the ID and creation time.
 	info.ID = ulid.MakeSecure()
 	info.Version = &metadata.Version{
-		Scalar:    lamport.Next(nil),
-		Region:    region.ProcessRegion(),
+		Scalar:    s.pid.Next(nil),
+		Region:    s.region,
 		Parent:    nil,
 		Tombstone: false,
 		Created:   time.Now(),
@@ -434,7 +446,7 @@ func (s *Store) Drop(identifier any) (err error) {
 
 	// Create the tombstone version for the collection to replicate the deletion.
 	// Modify the current collection inline to prevent an allocation.
-	meta.Tombstone(lamport.ProcessID(), region.ProcessRegion())
+	meta.Tombstone(s.pid, s.region)
 
 	var tdata object.Object
 	if tdata, err = object.MarshalSystem(&meta); err != nil {

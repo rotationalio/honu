@@ -33,6 +33,8 @@ func TestCollectionsAndDrop(t *testing.T) {
 	for _, name := range names {
 		info := &metadata.Collection{Name: name}
 		require.NoError(t, db.New(info), "could not create collection %q", name)
+		require.Equal(t, uint32(testPID), info.Version.Scalar.PID, "expected collection %q to be stamped with the store's PID", name)
+		require.Equal(t, testRegion, info.Version.Region, "expected collection %q to be stamped with the store's region", name)
 		ids[name] = info.ID
 	}
 
@@ -82,6 +84,8 @@ func TestCollectionsAndDrop(t *testing.T) {
 			versions := storedVersions(t, db, ids[tc.collection])
 			require.Len(t, versions, 1, "expected only the tombstone version of %q to remain", tc.collection)
 			require.True(t, versions[0].IsTombstone(), "expected the remaining version of %q to be a tombstone", tc.collection)
+			require.Equal(t, uint32(testPID), versions[0].Version.Scalar.PID, "expected the tombstone of %q to be stamped with the store's PID", tc.collection)
+			require.Equal(t, testRegion, versions[0].Version.Region, "expected the tombstone of %q to be stamped with the store's region", tc.collection)
 
 			if tc.latest != nil {
 				require.NotNil(t, versions[0].Version.Parent, "expected the tombstone of %q to have a parent version", tc.collection)
@@ -104,20 +108,24 @@ func TestCollectionsAndDrop(t *testing.T) {
 	}
 }
 
+// The identity of the store opened by openCollectionsStore. These are variables
+// because the x/region package declares its regions as variables.
+var (
+	testPID    = lamport.PID(8)
+	testRegion = region.DEVELOPMENT
+)
+
 // Opens a writable store in a temporary directory for the collection tests.
 func openCollectionsStore(t *testing.T) *store.Store {
 	t.Helper()
 	conf := config.Config{
-		PID: uint32(8),
+		PID:    uint32(testPID),
+		Region: testRegion,
 		Store: config.StoreConfig{
 			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
 			ReadOnly: false,
 		},
 	}
-
-	// Creating and dropping collections requires the process ID and region for versioning.
-	lamport.SetProcessID(conf.PID)
-	region.SetProcessRegion(region.DEVELOPMENT)
 
 	db, err := store.Open(&conf)
 	require.NoError(t, err, "could not open the store")
@@ -139,8 +147,8 @@ func putVersions(t *testing.T, db *store.Store, collectionID ulid.ULID, n int) (
 		for i := 1; i <= n; i++ {
 			next := *latest
 			next.Version = &metadata.Version{
-				Scalar:  lamport.ProcessID().Next(&latest.Version.Scalar),
-				Region:  region.ProcessRegion(),
+				Scalar:  testPID.Next(&latest.Version.Scalar),
+				Region:  testRegion,
 				Parent:  &latest.Version.Scalar,
 				Created: latest.Created,
 			}

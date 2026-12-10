@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 //===========================================================================
@@ -33,6 +35,7 @@ func TestWriteableStore(t *testing.T) {
 	tests := &honuTestSuite{
 		conf: config.Config{
 			PID:         1,
+			Region:      region.DEVELOPMENT,
 			Maintenance: false,
 			Config: logger.Config{
 				LogLevel:   logger.LevelDecoder(logger.LevelError),
@@ -64,6 +67,7 @@ func TestReadonlyStore(t *testing.T) {
 	tests := &honuTestSuite{
 		conf: config.Config{
 			PID:         1,
+			Region:      region.DEVELOPMENT,
 			Maintenance: false,
 			Config: logger.Config{
 				LogLevel:   logger.LevelDecoder(logger.LevelError),
@@ -181,10 +185,45 @@ func Example_system_names() {
 	// honu colnameidx (1984-03-19T12:08:28Z)
 }
 
+func TestOpenInvalidIdentity(t *testing.T) {
+	// Regression: the store stamps its PID and region on every version it writes, so
+	// it must not open with a PID of 0 (reserved for system versions) or no region.
+	testCases := []struct {
+		name   string
+		pid    uint32
+		region region.Region
+		issue  string
+	}{
+		{"ZeroPID", 0, region.DEVELOPMENT, "pid must not be 0"},
+		{"UnknownRegion", 8, region.UNKNOWN, "region must be a known region"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := config.Config{
+				PID:    tc.pid,
+				Region: tc.region,
+				Store: config.StoreConfig{
+					DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+				},
+			}
+
+			db, err := store.Open(&conf)
+			require.ErrorContains(t, err, tc.issue, "expected the store to reject an invalid identity")
+			require.Nil(t, db, "expected no store to be returned when the identity is invalid")
+
+			// The identity is validated before the database is opened.
+			_, err = os.Stat(conf.Store.DataPath)
+			require.ErrorIs(t, err, os.ErrNotExist, "expected no database file to be created when the identity is invalid")
+		})
+	}
+}
+
 func TestInitializedEmpty(t *testing.T) {
 	// Test Setup
 	conf := config.Config{
-		PID: uint32(8),
+		PID:    uint32(8),
+		Region: region.DEVELOPMENT,
 		Store: config.StoreConfig{
 			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
 			ReadOnly: false,
