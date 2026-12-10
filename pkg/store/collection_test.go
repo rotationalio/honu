@@ -161,7 +161,9 @@ func TestReplicaIdentity(t *testing.T) {
 // Regression: Store.Has and Tx.Collection searched with the bare collection ID, but
 // stored keys start with the key version byte, so Has never found a collection and
 // Tx.Collection returned ErrRepairCollection for a valid one. Tx.Collection also read
-// the first version of the collection instead of the latest.
+// the first version of the collection instead of the latest. Store.Collection returned
+// nil without an error. All three lookups must agree: they find the latest version of
+// a live collection by name or by ID, and a missing or dropped collection is not found.
 func TestCollectionLookups(t *testing.T) {
 	db := openCollectionsStore(t)
 
@@ -176,61 +178,79 @@ func TestCollectionLookups(t *testing.T) {
 	require.NoError(t, db.New(geese), "could not create the geese collection")
 	require.NoError(t, db.Drop(geese.ID), "could not drop the geese collection")
 
-	t.Run("Has", func(t *testing.T) {
-		tests := []struct {
-			name       string
-			identifier any
-			expected   bool
-		}{
-			{"by name", "ducks", true},
-			{"by ID", ducks.ID, true},
-			{"unknown name", "swans", false},
-			{"unknown ID", ulid.MakeSecure(), false},
-		}
+	tests := []struct {
+		name       string
+		identifier any
+		err        error // nil if the lookup finds the latest version of ducks
+	}{
+		{"by name", "ducks", nil},
+		{"by ID", ducks.ID, nil},
+		{"unknown name", "swans", errors.ErrNoCollection},
+		{"unknown ID", ulid.MakeSecure(), errors.ErrNoCollection},
+		{"dropped by name", "geese", errors.ErrNoCollection},
+		{"dropped by ID", geese.ID, errors.ErrNoCollection},
+		{"system ID", store.SystemCollections, errors.ErrCollectionIdentifier},
+		{"zero ID", ulid.Zero, errors.ErrCollectionIdentifier},
+		{"unsupported type", 42, errors.ErrCollectionIdentifier},
+		{"invalid name", "two words", errors.ErrNameChar},
+	}
 
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
+	// requireLatestDucks checks that a lookup returned the latest version of ducks.
+	requireLatestDucks := func(t *testing.T, c *metadata.Collection) {
+		t.Helper()
+		require.Equal(t, ducks.ID, c.ID, "expected the lookup to return the requested collection")
+		require.Equal(t, latest.Version.Scalar, c.Version.Scalar, "expected the lookup to return the latest version of the collection")
+		require.Equal(t, latest.Flags, c.Flags, "expected the metadata of the latest version, not the first")
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("Has", func(t *testing.T) {
 				exists, err := db.Has(tc.identifier)
+				if tc.err != nil && !errors.Is(tc.err, errors.ErrNoCollection) {
+					require.ErrorIs(t, err, tc.err, "expected Has to reject the identifier")
+					return
+				}
+
+				// Has reports a missing or dropped collection as false, not as an error.
 				require.NoError(t, err, "expected Has to look up the collection without error")
-				require.Equal(t, tc.expected, exists, "expected Has to report whether the collection is stored")
+				require.Equal(t, tc.err == nil, exists, "expected Has to report whether the collection exists")
 			})
-		}
-	})
 
-	t.Run("TxCollection", func(t *testing.T) {
-		tests := []struct {
-			name       string
-			identifier any
-			err        error
-		}{
-			{"by name", "ducks", nil},
-			{"by ID", ducks.ID, nil},
-			{"unknown name", "swans", errors.ErrNoCollection},
-			{"unknown ID", ulid.MakeSecure(), errors.ErrNoCollection},
-			{"dropped by name", "geese", errors.ErrNoCollection},
-			{"dropped by ID", geese.ID, errors.ErrNoCollection},
-		}
+			t.Run("Collection", func(t *testing.T) {
+				c, err := db.Collection(tc.identifier)
+				if tc.err != nil {
+					require.ErrorIs(t, err, tc.err, "expected Collection to fail with the expected error")
+					require.Nil(t, c, "expected no collection to be returned when the lookup fails")
+					return
+				}
 
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
+				require.NoError(t, err, "expected Collection to find the collection")
+				requireLatestDucks(t, c)
+			})
+
+			t.Run("TxCollection", func(t *testing.T) {
 				tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
 				require.NoError(t, err, "could not begin a read-only transaction")
 				defer tx.Rollback()
 
 				c, err := tx.Collection(tc.identifier)
 				if tc.err != nil {
-					require.ErrorIs(t, err, tc.err, "expected the lookup to fail with the expected error")
+					require.ErrorIs(t, err, tc.err, "expected Tx.Collection to fail with the expected error")
 					require.Nil(t, c, "expected no collection to be returned when the lookup fails")
 					return
 				}
 
 				require.NoError(t, err, "expected the transaction to open the collection")
-				require.Equal(t, ducks.ID, c.ID, "expected the transaction to open the requested collection")
-				require.Equal(t, latest.Version.Scalar, c.Version.Scalar, "expected the transaction to open the latest version of the collection")
-				require.Equal(t, latest.Flags, c.Flags, "expected the metadata of the latest version, not the first")
+				requireLatestDucks(t, &c.Collection)
+
+				// A second open in the same transaction returns the cached collection.
+				again, err := tx.Collection(tc.identifier)
+				require.NoError(t, err, "expected the transaction to open the collection again")
+				require.Same(t, c, again, "expected the second open to return the cached collection")
 			})
-		}
-	})
+		})
+	}
 }
 
 // The identity of the store opened by openCollectionsStore. These are variables

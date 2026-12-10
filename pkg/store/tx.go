@@ -7,7 +7,7 @@ import (
 	berrors "go.etcd.io/bbolt/errors"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
-	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/ulid"
 )
 
@@ -71,9 +71,9 @@ func (t *Tx) Rollback() error {
 	return t.rollbackErr
 }
 
-// Collection retrieves a bucket by name if a string is supplied by looking the name up
-// in the collections name index or by ID if a ulid.ULID. If the collection does not
-// exist an error is returned.
+// Collection opens the latest version of a collection by name if a string is supplied
+// or by ID if a ulid.ULID. If the collection does not exist or has been dropped, an
+// ErrNoCollection error is returned.
 func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 	if t.closed {
 		return nil, errors.ErrTxClosed
@@ -84,49 +84,23 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 		return nil, err
 	}
 
-	var (
-		collectionID   ulid.ULID
-		collectionName string
-	)
-
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
+	// Resolve the ID first so that a collection already opened in this transaction
+	// is returned from the cache without decoding its metadata again.
+	var collectionID ulid.ULID
+	if collectionID, err = resolveCollectionID(t.cmbkt, identifier); err != nil {
 		return nil, err
 	}
 
-	// If a name was specified, look up the ID in the name index.
-	if collectionID.IsZero() {
-		if v := t.cmnames.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
-			return nil, errors.ErrNoCollection
-		}
-	}
-
-	// Check the cache of opened collections first.
 	if c, ok := t.collections[collectionID]; ok {
 		return c, nil
 	}
 
-	// Get the latest version of the collection metadata. Stored keys start with the
-	// key version byte, so the search uses the key prefix rather than the bare ID.
-	key, data := latestVersion(t.cmbkt, collectionID)
-	if key == nil {
-		return nil, errors.ErrNoCollection
+	var meta *metadata.Collection
+	if meta, err = latestCollection(t.cmbkt, collectionID); err != nil {
+		return nil, err
 	}
 
-	c = &Collection{}
-	if err = object.UnmarshalSystem(object.Object(data), &c.Collection); err != nil {
-		logger.Error("failed to unmarshal collection metadata", logger.Err(err))
-		return nil, errors.ErrRepairCollection
-	}
-
-	// A dropped collection's latest version is a tombstone, and its bucket is deleted.
-	if c.IsTombstone() {
-		return nil, errors.ErrNoCollection
-	}
-
+	c = &Collection{Collection: *meta}
 	if c.bkt = t.tx.Bucket(collectionID[:]); c.bkt == nil {
 		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection

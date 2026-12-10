@@ -299,50 +299,36 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 }
 
 // Has returns true if the collection with the specified ID or name exists in the store.
+// A dropped collection does not exist, even though its tombstone version is stored.
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Has(identifier any) (exists bool, err error) {
-	var (
-		collectionID   ulid.ULID
-		collectionName string
-	)
-
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
-		return false, err
-	}
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(false); err != nil {
 		return false, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 
-	collections := tx.Bucket(SystemCollections[:])
-
-	// If a name was provided, look up the ID first.
-	if collectionID.IsZero() {
-		nameIndex := collections.Bucket(SystemCollectionNames[:])
-		if v := nameIndex.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
+	if _, err = lookupCollection(tx.Bucket(SystemCollections[:]), identifier); err != nil {
+		if errors.Is(err, errors.ErrNoCollection) {
 			return false, nil
 		}
+		return false, err
 	}
-
-	// The collection exists if at least one version of it is stored. Stored keys
-	// start with the key version byte, so the search uses the key prefix rather than
-	// the bare collection ID.
-	key, _ := latestVersion(collections, collectionID)
-	return key != nil, nil
+	return true, nil
 }
 
-// Collection returns the latest metadata version fo the specified collection using its
-// identifier (e.g. either the collection ID or name). If the collection does not exist,
-// an ErrNoCollection error is returned.
+// Collection returns the latest metadata version of the specified collection using its
+// identifier (e.g. either the collection ID or name). If the collection does not exist
+// or has been dropped, an ErrNoCollection error is returned.
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Collection(identifier any) (info *metadata.Collection, err error) {
-	return info, nil
+	var tx *bbolt.Tx
+	if tx, err = s.db.Begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	return lookupCollection(tx.Bucket(SystemCollections[:]), identifier)
 }
 
 // Modifies the metadata of an existing collection; the collection should either have
@@ -375,17 +361,6 @@ func (s *Store) Modify(info *metadata.Collection) error {
 //
 // TODO: check permissions and ACLs to ensure the user is allowed to drop the collection.
 func (s *Store) Drop(identifier any) (err error) {
-	var (
-		collectionID   ulid.ULID
-		collectionName string
-	)
-
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
-		return err
-	}
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
@@ -394,31 +369,13 @@ func (s *Store) Drop(identifier any) (err error) {
 
 	collections := tx.Bucket(SystemCollections[:])
 
-	// If a name was provided, look up the ID first.
-	if collectionID.IsZero() {
-		nameIndex := collections.Bucket(SystemCollectionNames[:])
-		if v := nameIndex.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
-			return errors.ErrNoCollection
-		}
-	}
-
 	// Fetch the latest version of the collection meta so that the tombstone is the
-	// next version after it. A collection whose latest version is a tombstone has
-	// already been dropped.
-	var meta metadata.Collection
-	if key, data := latestVersion(collections, collectionID); key == nil {
-		return errors.ErrNoCollection
-	} else {
-		if err = object.UnmarshalSystem(object.Object(data), &meta); err != nil {
-			return fmt.Errorf("could not unmarshal collection meta: %w", err)
-		}
+	// next version after it. A collection that has already been dropped is not found.
+	var meta *metadata.Collection
+	if meta, err = lookupCollection(collections, identifier); err != nil {
+		return err
 	}
-
-	if meta.IsTombstone() {
-		return errors.ErrNoCollection
-	}
+	collectionID := meta.ID
 
 	// Remove the name from the name index.
 	nameIndex := collections.Bucket(SystemCollectionNames[:])
@@ -446,7 +403,7 @@ func (s *Store) Drop(identifier any) (err error) {
 	meta.Tombstone(s.pid, s.region)
 
 	var tdata object.Object
-	if tdata, err = object.MarshalSystem(&meta); err != nil {
+	if tdata, err = object.MarshalSystem(meta); err != nil {
 		return fmt.Errorf("could not marshal tombstone collection meta: %w", err)
 	}
 
