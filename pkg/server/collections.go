@@ -91,8 +91,10 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request, q http
 			collection.ID = id
 		}
 	case string:
+		// A different name in the body is a rename, which is not allowed because the
+		// collection ID is derived from the name. A rename by ID is rejected by Modify.
 		if collection.Name != "" && collection.Name != id {
-			render.Error(w, r, errors.ErrNameMismatch)
+			render.Error(w, r, errors.ErrNameImmutable)
 			return
 		} else {
 			collection.Name = id
@@ -133,6 +135,7 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request, q http
 			return
 		}
 	case "truncate":
+		// TODO: truncate is deferred past v1; the store returns ErrNotImplemented.
 		if err = s.db.Truncate(identifier); err != nil {
 			render.Error(w, r, err)
 			return
@@ -144,6 +147,8 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request, q http
 		render.Error(w, r, errors.Status(http.StatusBadRequest, "invalid operation parameter"))
 		return
 	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
