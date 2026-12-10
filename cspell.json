@@ -10,7 +10,8 @@
         "ulid",
         "ulids",
         "ULID",
-        "uvarint"
+        "uvarint",
+        "slugified"
     ],
     "ignoreWords": [
         "honuagent",
