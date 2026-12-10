@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -389,6 +390,106 @@ func TestNoCollectionNameIndex(t *testing.T) {
 	requireNoNestedBuckets(t, "drop")
 }
 
+// Modify writes a new version of a collection whose parent is the current version. The
+// store manages the ID, name, version, timestamps, and indexes, and names are immutable
+// because the ID is derived from the name.
+func TestModifyCollection(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	owner := ulid.MakeSecure()
+	tests := []struct {
+		name     string
+		identify func(c *metadata.Collection) *metadata.Collection // the info passed to Modify
+	}{
+		{"by ID", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{ID: c.ID}
+		}},
+		{"by name", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{Name: c.Name}
+		}},
+		{"by ID and name", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{ID: c.ID, Name: c.Name}
+		}},
+	}
+
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := &metadata.Collection{Name: fmt.Sprintf("ducks_%d", i)}
+			require.NoError(t, db.New(orig), "could not create the collection to modify")
+
+			// Set the fields the caller may change, and the fields the store manages to
+			// values that must be overridden.
+			info := tc.identify(orig)
+			info.Owner = owner
+			info.Flags = 7
+			info.Version = &metadata.Version{Scalar: lamport.Scalar{PID: 99, VID: 99}}
+			info.Indexes = []*metadata.Index{{ID: ulid.MakeSecure(), Name: "ignored"}}
+			info.Created = time.Time{}
+
+			require.NoError(t, db.Modify(info), "expected the collection to be modified")
+			require.Equal(t, orig.ID, info.ID, "expected the modified collection to keep its ID")
+			require.Equal(t, orig.Name, info.Name, "expected the modified collection to keep its name")
+			require.Equal(t, owner, info.Owner, "expected the owner to be modified")
+			require.Equal(t, uint8(7), info.Flags, "expected the flags to be modified")
+			require.Empty(t, info.Indexes, "expected the indexes in the request to be ignored")
+			require.True(t, orig.Created.Equal(info.Created), "expected the creation time to be kept")
+			require.True(t, info.Modified.After(orig.Modified), "expected the modification time to be updated")
+
+			// The new version follows the original version and is stamped by this store.
+			require.NotNil(t, info.Version.Parent, "expected the new version to have a parent")
+			require.Equal(t, orig.Version.Scalar, *info.Version.Parent, "expected the parent of the new version to be the original version")
+			require.True(t, info.Version.Scalar.After(&orig.Version.Scalar), "expected the new version to be later than the original version")
+			require.Equal(t, uint32(testPID), info.Version.Scalar.PID, "expected the new version to be stamped with the store's PID")
+			require.Equal(t, testRegion, info.Version.Region, "expected the new version to be stamped with the store's region")
+
+			// Both versions are stored and a lookup returns the new version.
+			versions := storedVersions(t, db, orig.ID)
+			require.Len(t, versions, 2, "expected the original and the modified versions to be stored")
+			require.Equal(t, orig.Version.Scalar, versions[0].Version.Scalar, "expected the original version to be kept")
+
+			c, err := db.Collection(orig.ID)
+			require.NoError(t, err, "could not look up the modified collection")
+			require.Equal(t, info.Version.Scalar, c.Version.Scalar, "expected a lookup to return the modified version")
+			require.Equal(t, uint8(7), c.Flags, "expected a lookup to return the modified flags")
+		})
+	}
+
+	t.Run("Errors", func(t *testing.T) {
+		geese := &metadata.Collection{Name: "geese"}
+		require.NoError(t, db.New(geese), "could not create the geese collection")
+
+		swans := &metadata.Collection{Name: "swans"}
+		require.NoError(t, db.New(swans), "could not create the swans collection")
+		require.NoError(t, db.Drop(swans.ID), "could not drop the swans collection")
+
+		tests := []struct {
+			name string
+			info *metadata.Collection
+			err  error
+		}{
+			{"rename", &metadata.Collection{ID: geese.ID, Name: "herons"}, errors.ErrNameImmutable},
+			{"unknown name", &metadata.Collection{Name: "herons"}, errors.ErrNoCollection},
+			{"unknown ID", &metadata.Collection{ID: ulid.MakeSecure()}, errors.ErrNoCollection},
+			{"dropped by name", &metadata.Collection{Name: "swans"}, errors.ErrNoCollection},
+			{"dropped by ID", &metadata.Collection{ID: swans.ID}, errors.ErrNoCollection},
+			{"system ID", &metadata.Collection{ID: store.SystemCollections}, errors.ErrCollectionIdentifier},
+			{"no identifier", &metadata.Collection{}, errors.ErrCollectionIdentifier},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				require.ErrorIs(t, db.Modify(tc.info), tc.err, "expected Modify to fail with the expected error")
+			})
+		}
+
+		// A failed modify writes nothing.
+		require.Len(t, storedVersions(t, db, geese.ID), 1, "expected a rejected rename not to write a version")
+		c, err := db.Collection("geese")
+		require.NoError(t, err, "expected geese to be found by its original name after a rejected rename")
+		require.Equal(t, geese.Version.Scalar, c.Version.Scalar, "expected geese to keep its original version after a rejected rename")
+	})
+}
+
 // The identity of the store opened by openCollectionsStore. These are variables
 // because the x/region package declares its regions as variables.
 var (
@@ -421,8 +522,8 @@ func openStore(t *testing.T, pid lamport.PID, rgn region.Region) *store.Store {
 	return db
 }
 
-// Writes n newer versions of the collection directly to the collections bucket, since
-// modifying a collection is not implemented yet, and returns the latest version. Each
+// Writes n newer versions of the collection directly to the collections bucket, so
+// that the lookup tests do not depend on Modify, and returns the latest version. Each
 // version's flags are its number so that the versions can be told apart.
 func putVersions(t *testing.T, db *store.Store, collectionID ulid.ULID, n int) (latest *metadata.Collection) {
 	t.Helper()

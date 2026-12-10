@@ -341,10 +341,76 @@ func (s *Store) Collection(identifier any) (info *metadata.Collection, err error
 	return lookupCollection(tx.Bucket(SystemCollections[:]), identifier)
 }
 
-// Modifies the metadata of an existing collection; the collection should either have
-// an ID or a name for reference and must already exist in the store.
-func (s *Store) Modify(info *metadata.Collection) error {
-	return errors.ErrNotImplemented
+// Modifies the metadata of an existing collection by writing a new version whose parent
+// is the current version. The collection is identified by its ID if one is set and by
+// its name otherwise. ErrNoCollection is returned if the collection does not exist or
+// has been dropped.
+//
+// Collection names are immutable because the ID is derived from the name, so
+// ErrNameImmutable is returned if the name is set and differs from the stored name.
+// The store sets the ID, name, version, creation, and modification time; values set in
+// the collection info are overridden without error. The stored indexes are kept and
+// any indexes in the info are ignored, since creating or dropping an index requires
+// building or deleting its bucket.
+//
+// NOTE: the info is modified to hold the new version, so the caller can use it after
+// the call.
+// TODO: check permissions and ACLs to ensure the user is allowed to modify the collection.
+func (s *Store) Modify(info *metadata.Collection) (err error) {
+	// Readonly checks
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var identifier any = info.Name
+	if !info.ID.IsZero() {
+		identifier = info.ID
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.db.Begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	collections := tx.Bucket(SystemCollections[:])
+
+	var prev *metadata.Collection
+	if prev, err = lookupCollection(collections, identifier); err != nil {
+		return err
+	}
+
+	// A rename can only be detected when the collection is identified by its ID; a
+	// lookup by name only finds a collection that has that name.
+	if info.Name != "" && info.Name != prev.Name {
+		return errors.ErrNameImmutable
+	}
+
+	// Set the fields that are managed by the store.
+	info.ID = prev.ID
+	info.Name = prev.Name
+	info.Indexes = prev.Indexes
+	info.Created = prev.Created
+	info.Version = &metadata.Version{
+		Scalar:    s.pid.Next(&prev.Version.Scalar),
+		Region:    s.region,
+		Parent:    &prev.Version.Scalar,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	info.Modified = info.Version.Created
+
+	var data object.Object
+	if data, err = object.MarshalSystem(info); err != nil {
+		return fmt.Errorf("could not marshal collection metadata %s: %w", info.Name, err)
+	}
+
+	key := keys.New(info.ID, &info.Version.Scalar)
+	if err = collections.Put(key, data); err != nil {
+		return fmt.Errorf("could not store collection metadata %s: %w", info.Name, err)
+	}
+
+	return tx.Commit()
 }
 
 // Drop a collection, removing it from the store and deleting all of its contained

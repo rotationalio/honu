@@ -25,6 +25,7 @@ var (
 	ErrCreateID             = Status(http.StatusBadRequest, "cannot specify ID when creating new object")
 	ErrIDMismatch           = Status(http.StatusBadRequest, "specified ID does not match resource ID")
 	ErrNameMismatch         = Status(http.StatusBadRequest, "specified name does not match resource name")
+	ErrNameImmutable        = Status(http.StatusBadRequest, "collection names cannot be changed")
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
 )
 
