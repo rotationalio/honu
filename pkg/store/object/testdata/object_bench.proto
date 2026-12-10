@@ -1,0 +1,94 @@
+// Protocol buffers equivalent of object.Object used only to benchmark lani against
+// protocol buffers (see object_protobuf_bench_test.go). The generated code is written
+// to a _test.go file so that the protobuf dependency is only required by the benchmark.
+//
+// To regenerate, from the pkg/store/object directory run:
+//
+//   protoc -I . --go_out=. --go_opt=paths=source_relative testdata/object_bench.proto
+//   mv testdata/object_bench.pb.go object_pb_test.go
+//
+// The metadata messages are copied from pkg/metadata/testdata/metadata_bench.proto
+// because generated code in a _test.go file cannot be imported by another package.
+// ULIDs are 16 byte fields, enums and uint8 values are uint32 varints, and timestamps
+// use the well known google.protobuf.Timestamp type.
+syntax = "proto3";
+
+package honu.bench.object.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "go.rtnl.ai/honu/pkg/store/object;object_test";
+
+// Mirrors the layout of an object.Object: the storage version, the object data, then
+// the metadata of the object.
+message PBObject {
+    uint32 storage_version = 1;
+    bytes data = 2;
+    PBMetadata metadata = 3;
+}
+
+message PBMetadata {
+    bytes object_id = 1;
+    bytes collection_id = 2;
+    PBVersion version = 3;
+    PBSchemaVersion schema = 4;
+    string mime = 5;
+    bytes owner = 6;
+    bytes group = 7;
+    uint32 permissions = 8;
+    repeated PBAccessControl acl = 9;
+    repeated uint32 write_regions = 10;
+    PBPublisher publisher = 11;
+    PBEncryption encryption = 12;
+    PBCompression compression = 13;
+    uint32 flags = 14;
+    google.protobuf.Timestamp created = 15;
+    google.protobuf.Timestamp modified = 16;
+}
+
+message PBScalar {
+    uint32 pid = 1;
+    uint64 vid = 2;
+}
+
+message PBVersion {
+    PBScalar scalar = 1;
+    uint32 region = 2;
+    PBScalar parent = 3;
+    bool tombstone = 4;
+    google.protobuf.Timestamp created = 5;
+}
+
+message PBSchemaVersion {
+    string name = 1;
+    uint32 major = 2;
+    uint32 minor = 3;
+    uint32 patch = 4;
+}
+
+message PBAccessControl {
+    bytes client_id = 1;
+    uint32 permissions = 2;
+}
+
+message PBPublisher {
+    bytes publisher_id = 1;
+    bytes client_id = 2;
+    bytes ipaddress = 3;
+    string user_agent = 4;
+}
+
+message PBEncryption {
+    string public_key_id = 1;
+    bytes encryption_key = 2;
+    bytes hmac_secret = 3;
+    bytes signature = 4;
+    uint32 sealing_algorithm = 5;
+    uint32 encryption_algorithm = 6;
+    uint32 signature_algorithm = 7;
+}
+
+message PBCompression {
+    uint32 algorithm = 1;
+    int64 level = 2;
+}

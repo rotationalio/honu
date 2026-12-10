@@ -1,6 +1,8 @@
 package region_test
 
 import (
+	"bytes"
+	"io"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -166,27 +168,98 @@ func TestJSON(t *testing.T) {
 func TestLani(t *testing.T) {
 	regions := region.List()
 
-	for _, r := range regions {
-		require.Equal(t, 5, r.Size())
+	t.Run("Region", func(t *testing.T) {
+		for _, r := range regions {
+			// Region IDs are 7 digit integers that are encoded as 3 byte uvarints.
+			require.Equal(t, lani.SizeUvarint(uint64(r)), r.Size(), "expected region %v size to be the exact length of its uvarint", r)
 
-		data, err := lani.Marshal(r)
-		require.NoError(t, err, "failed to marshal region %v with lani", r)
+			data, err := lani.Marshal(r)
+			require.NoError(t, err, "failed to marshal region %v with lani", r)
 
-		var unmarshaled region.Region
-		err = lani.Unmarshal(data, &unmarshaled)
-		require.NoError(t, err, "failed to unmarshal region %v with lani", r)
-		require.Equal(t, r, unmarshaled, "unmarshaled region does not match original for region %v with lani", r)
-	}
+			var unmarshaled region.Region
+			err = lani.Unmarshal(data, &unmarshaled)
+			require.NoError(t, err, "failed to unmarshal region %v with lani", r)
+			require.Equal(t, r, unmarshaled, "unmarshaled region does not match original for region %v with lani", r)
+		}
+	})
 
-	require.Equal(t, 10+(5*len(regions)), regions.Size())
+	t.Run("Regions", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			regions region.Regions
+			size    int
+		}{
+			{"nil", nil, 1},
+			{"single", region.Regions{region.LKE_US_EAST_1A}, 1 + region.LKE_US_EAST_1A.Size()},
+			{"all", regions, regions.Size()},
+		}
 
-	data, err := lani.Marshal(regions)
-	require.NoError(t, err, "failed to marshal regions list with lani")
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				require.Equal(t, tc.size, tc.regions.Size(), "expected the exact encoded size of the regions list")
 
-	var unmarshaled region.Regions
-	err = lani.Unmarshal(data, &unmarshaled)
-	require.NoError(t, err, "failed to unmarshal regions list with lani")
-	require.Equal(t, regions, unmarshaled, "unmarshaled regions list does not match original with lani")
+				data, err := lani.Marshal(tc.regions)
+				require.NoError(t, err, "failed to marshal regions list with lani")
+
+				var unmarshaled region.Regions
+				err = lani.Unmarshal(data, &unmarshaled)
+				require.NoError(t, err, "failed to unmarshal regions list with lani")
+				require.Equal(t, tc.regions, unmarshaled, "unmarshaled regions list does not match original with lani")
+			})
+		}
+	})
+
+	t.Run("Binary", func(t *testing.T) {
+		for _, r := range regions {
+			data, err := r.MarshalBinary()
+			require.NoError(t, err, "failed to marshal region %v as binary", r)
+
+			var unmarshaled region.Region
+			require.NoError(t, unmarshaled.UnmarshalBinary(data), "failed to unmarshal region %v from binary", r)
+			require.Equal(t, r, unmarshaled, "binary unmarshaled region does not match original for region %v", r)
+		}
+
+		data, err := regions.MarshalBinary()
+		require.NoError(t, err, "failed to marshal regions list as binary")
+
+		var unmarshaled region.Regions
+		require.NoError(t, unmarshaled.UnmarshalBinary(data), "failed to unmarshal regions list from binary")
+		require.Equal(t, regions, unmarshaled, "binary unmarshaled regions list does not match original")
+	})
+
+	t.Run("Stream", func(t *testing.T) {
+		var buf bytes.Buffer
+		for _, r := range regions {
+			_, err := r.WriteTo(&buf)
+			require.NoError(t, err, "failed to write region %v to the stream", r)
+		}
+
+		_, err := regions.WriteTo(&buf)
+		require.NoError(t, err, "failed to write regions list to the stream")
+
+		for _, r := range regions {
+			var read region.Region
+			_, err := read.ReadFrom(&buf)
+			require.NoError(t, err, "failed to read region %v from the stream", r)
+			require.Equal(t, r, read, "region read from the stream does not match the original")
+		}
+
+		var read region.Regions
+		_, err = read.ReadFrom(&buf)
+		require.NoError(t, err, "failed to read regions list from the stream")
+		require.Equal(t, regions, read, "regions list read from the stream does not match the original")
+
+		_, err = read.ReadFrom(&buf)
+		require.ErrorIs(t, err, io.EOF, "expected io.EOF when the stream is exhausted")
+	})
+
+	t.Run("Corrupt", func(t *testing.T) {
+		// Regression: an untrusted list length larger than the data must not be
+		// used to allocate the list; decoding must fail without a panic.
+		data := []byte{0x0b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x01, 0x02}
+		var unmarshaled region.Regions
+		require.Error(t, unmarshaled.UnmarshalBinary(data), "expected an error decoding a regions list whose length exceeds the data")
+	})
 }
 
 func addSpaces(s string) string {

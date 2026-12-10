@@ -1,7 +1,8 @@
 package metadata
 
 import (
-	"encoding/binary"
+	"encoding"
+	"io"
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -32,8 +33,14 @@ type Collection struct {
 	Modified     time.Time        `json:"modified" msg:"modified"`
 }
 
-var _ lani.Encodable = (*Collection)(nil)
-var _ lani.Decodable = (*Collection)(nil)
+var (
+	_ lani.Encodable             = (*Collection)(nil)
+	_ lani.Decodable             = (*Collection)(nil)
+	_ encoding.BinaryMarshaler   = (*Collection)(nil)
+	_ encoding.BinaryUnmarshaler = (*Collection)(nil)
+	_ io.WriterTo                = (*Collection)(nil)
+	_ io.ReaderFrom              = (*Collection)(nil)
+)
 
 // Returns the name of the collection if it is set, otherwise returns the ULID.
 func (c *Collection) String() string {
@@ -41,6 +48,11 @@ func (c *Collection) String() string {
 		return c.Name
 	}
 	return c.ID.String()
+}
+
+// Returns true if the collection version is a tombstone, e.g. the collection was dropped.
+func (c *Collection) IsTombstone() bool {
+	return c.Version != nil && c.Version.Tombstone
 }
 
 func (c *Collection) Validate() (err error) {
@@ -75,22 +87,21 @@ func (c *Collection) Tombstone(pid lamport.PID, region region.Region) {
 	c.Modified = tombstone.Created
 }
 
-// The static size of a zero valued Collection object; see TestCollectionSize for details.
-const collectionStaticSize = 115
-
 func (c *Collection) Size() (s int) {
-	s = collectionStaticSize
+	// ID (ULID) and Name
+	s = 16 + sizeBytes(len(c.Name))
 
-	// Name length
-	s += len([]byte(c.Name))
-
-	// Version size
+	// Nilable structs are encoded with a not nil bool followed by the struct.
+	s += 1
 	if c.Version != nil {
 		s += c.Version.Size()
 	}
 
-	// ACL List
-	s += len(c.ACL) * binary.MaxVarintLen64
+	// Owner and Group (ULIDs) and Permissions (uint8)
+	s += 16 + 16 + 1
+
+	// ACL list length followed by each access control struct
+	s += lani.SizeUvarint(uint64(len(c.ACL)))
 	for _, ac := range c.ACL {
 		s += 1
 		if ac != nil {
@@ -98,32 +109,33 @@ func (c *Collection) Size() (s int) {
 		}
 	}
 
-	// Write Regions List
-	s += len(c.WriteRegions) * binary.MaxVarintLen64
-	s += len(c.WriteRegions) * binary.MaxVarintLen32
+	s += c.WriteRegions.Size()
 
-	// Publisher size
+	s += 1
 	if c.Publisher != nil {
 		s += c.Publisher.Size()
 	}
 
-	// Schema size
+	s += 1
 	if c.Schema != nil {
 		s += c.Schema.Size()
 	}
 
-	// Encryption size
+	s += 1
 	if c.Encryption != nil {
 		s += c.Encryption.Size()
 	}
 
-	// Compression size
+	s += 1
 	if c.Compression != nil {
 		s += c.Compression.Size()
 	}
 
-	// Indexes List
-	s += len(c.Indexes) * binary.MaxVarintLen64
+	// Flags (uint8)
+	s += 1
+
+	// Indexes list length followed by each index struct
+	s += lani.SizeUvarint(uint64(len(c.Indexes)))
 	for _, idx := range c.Indexes {
 		s += 1
 		if idx != nil {
@@ -131,6 +143,8 @@ func (c *Collection) Size() (s int) {
 		}
 	}
 
+	s += lani.SizeTime(c.Created)
+	s += lani.SizeTime(c.Modified)
 	return
 }
 
@@ -278,17 +292,19 @@ func (c *Collection) Decode(d *lani.Decoder) (err error) {
 		return err
 	}
 
-	// Decode all ACLs
+	// Decode all ACLs; the count is untrusted so the list grows as it is decoded.
+	c.ACL = nil
 	if nACLs > 0 {
-		c.ACL = make([]*AccessControl, nACLs)
+		c.ACL = make([]*AccessControl, 0, preallocate(nACLs))
 		for i := uint64(0); i < nACLs; i++ {
-			c.ACL[i] = &AccessControl{}
-			if isNil, err = d.DecodeStruct(c.ACL[i]); err != nil {
+			ac := &AccessControl{}
+			if isNil, err = d.DecodeStruct(ac); err != nil {
 				return err
 			}
 			if isNil {
-				c.ACL[i] = nil
+				ac = nil
 			}
+			c.ACL = append(c.ACL, ac)
 		}
 	}
 
@@ -330,17 +346,19 @@ func (c *Collection) Decode(d *lani.Decoder) (err error) {
 		return err
 	}
 
-	// Decode all Indexes
+	// Decode all Indexes; the count is untrusted so the list grows as it is decoded.
+	c.Indexes = nil
 	if nIndexes > 0 {
-		c.Indexes = make([]*Index, nIndexes)
+		c.Indexes = make([]*Index, 0, preallocate(nIndexes))
 		for i := uint64(0); i < nIndexes; i++ {
-			c.Indexes[i] = &Index{}
-			if isNil, err = d.DecodeStruct(c.Indexes[i]); err != nil {
+			idx := &Index{}
+			if isNil, err = d.DecodeStruct(idx); err != nil {
 				return err
 			}
 			if isNil {
-				c.Indexes[i] = nil
+				idx = nil
 			}
+			c.Indexes = append(c.Indexes, idx)
 		}
 	}
 
@@ -353,4 +371,24 @@ func (c *Collection) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (c *Collection) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(c)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (c *Collection) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, c)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (c *Collection) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, c)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (c *Collection) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, c)
 }

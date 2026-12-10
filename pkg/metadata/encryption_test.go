@@ -1,7 +1,6 @@
 package metadata_test
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -10,24 +9,27 @@ import (
 func TestEncryption(t *testing.T) {
 	// Compute the static size of the Encryption struct
 	var staticSize int
-	staticSize += binary.MaxVarintLen64 // Length of PublicKeyID
-	staticSize += binary.MaxVarintLen64 // Length of EncryptionKey
-	staticSize += binary.MaxVarintLen64 // Length of HMACSecret
-	staticSize += binary.MaxVarintLen64 // Length of Signature
-	staticSize += 3                     // SealingAlgorithm, EncryptionAlgorithm, SignatureAlgorithm (all uint8)
+	staticSize += 1 // Length of PublicKeyID
+	staticSize += 1 // Length of EncryptionKey
+	staticSize += 1 // Length of HMACSecret
+	staticSize += 1 // Length of Signature
+	staticSize += 3 // SealingAlgorithm, EncryptionAlgorithm, SignatureAlgorithm (all uint8)
 
 	// Create a test generic case and execute the tests
 	testCase := &TestCase{
 		Name:        "Encryption",
 		Fixture:     "encryption.json",
 		StaticSize:  staticSize,
-		FixtureSize: 197,
+		FixtureSize: 161,
 		New:         func() TestObject { return &metadata.Encryption{} },
 	}
 
 	t.Run("StaticSize", testCase.TestStaticSize)
 	t.Run("VariableSize", testCase.TestVariableSize)
 	t.Run("Serialization", testCase.TestSerialization)
+	t.Run("Binary", testCase.TestBinary)
+	t.Run("Stream", testCase.TestStream)
+	t.Run("Reuse", testCase.TestReuse)
 }
 
 func TestEncryptionAlgorithm(t *testing.T) {

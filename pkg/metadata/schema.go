@@ -1,6 +1,9 @@
 package metadata
 
 import (
+	"encoding"
+	"io"
+
 	"go.rtnl.ai/honu/pkg/lani"
 )
 
@@ -15,15 +18,20 @@ type SchemaVersion struct {
 	Patch uint32 `json:"patch" msg:"patch"`
 }
 
-var _ lani.Encodable = (*SchemaVersion)(nil)
-var _ lani.Decodable = (*SchemaVersion)(nil)
-
-// The static size of a zero valued SchemaVersion object; see TestSchemaVersionSize for details.
-const schemaVersionStaticSize = 25
+var (
+	_ lani.Encodable             = (*SchemaVersion)(nil)
+	_ lani.Decodable             = (*SchemaVersion)(nil)
+	_ encoding.BinaryMarshaler   = (*SchemaVersion)(nil)
+	_ encoding.BinaryUnmarshaler = (*SchemaVersion)(nil)
+	_ io.WriterTo                = (*SchemaVersion)(nil)
+	_ io.ReaderFrom              = (*SchemaVersion)(nil)
+)
 
 func (o *SchemaVersion) Size() (s int) {
-	s = schemaVersionStaticSize
-	s += len([]byte(o.Name))
+	s = sizeBytes(len(o.Name))
+	s += lani.SizeUvarint(uint64(o.Major))
+	s += lani.SizeUvarint(uint64(o.Minor))
+	s += lani.SizeUvarint(uint64(o.Patch))
 	return
 }
 
@@ -70,4 +78,24 @@ func (o *SchemaVersion) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *SchemaVersion) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *SchemaVersion) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *SchemaVersion) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *SchemaVersion) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }

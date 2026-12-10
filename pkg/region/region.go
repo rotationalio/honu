@@ -1,9 +1,10 @@
 package region
 
 import (
-	"encoding/binary"
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -104,11 +105,17 @@ func (r *Region) UnmarshalJSON(data []byte) (err error) {
 // Encoding and Decoding
 //===========================================================================
 
-var _ lani.Encodable = Region(0)
-var _ lani.Decodable = (*Region)(nil)
+var (
+	_ lani.Encodable             = Region(0)
+	_ lani.Decodable             = (*Region)(nil)
+	_ encoding.BinaryMarshaler   = Region(0)
+	_ encoding.BinaryUnmarshaler = (*Region)(nil)
+	_ io.WriterTo                = Region(0)
+	_ io.ReaderFrom              = (*Region)(nil)
+)
 
 func (r Region) Size() int {
-	return binary.MaxVarintLen32
+	return lani.SizeUvarint(uint64(r))
 }
 
 func (r Region) Encode(e *lani.Encoder) (n int, err error) {
@@ -125,12 +132,44 @@ func (r *Region) Decode(d *lani.Decoder) (err error) {
 	return nil
 }
 
-var _ lani.Encodable = Regions(nil)
-var _ lani.Decodable = (*Regions)(nil)
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (r Region) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(r)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (r *Region) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, r)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (r Region) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, r)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from rd using lani.ReadFrom.
+func (r *Region) ReadFrom(rd io.Reader) (int64, error) {
+	return lani.ReadFrom(rd, r)
+}
+
+var (
+	_ lani.Encodable             = Regions(nil)
+	_ lani.Decodable             = (*Regions)(nil)
+	_ encoding.BinaryMarshaler   = Regions(nil)
+	_ encoding.BinaryUnmarshaler = (*Regions)(nil)
+	_ io.WriterTo                = Regions(nil)
+	_ io.ReaderFrom              = (*Regions)(nil)
+)
+
+// The maximum number of regions to preallocate when decoding; the length of the
+// list is untrusted so the list grows as it is decoded beyond this capacity.
+const maxPreallocate = 64
 
 func (r Regions) Size() (s int) {
-	s += binary.MaxVarintLen64
-	s += len(r) * binary.MaxVarintLen32
+	s = lani.SizeUvarint(uint64(len(r)))
+	for _, region := range r {
+		s += region.Size()
+	}
 	return s
 }
 
@@ -157,13 +196,39 @@ func (r *Regions) Decode(d *lani.Decoder) (err error) {
 		return err
 	}
 
-	*r = make(Regions, length)
-	for i := range *r {
+	// An empty list is decoded as nil so that a nil list round trips.
+	*r = nil
+	if length == 0 {
+		return nil
+	}
+
+	*r = make(Regions, 0, min(length, maxPreallocate))
+	for i := uint64(0); i < length; i++ {
 		var v uint32
 		if v, err = d.DecodeUint32(); err != nil {
 			return err
 		}
-		(*r)[i] = Region(v)
+		*r = append(*r, Region(v))
 	}
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (r Regions) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(r)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (r *Regions) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, r)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (r Regions) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, r)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from rd using lani.ReadFrom.
+func (r *Regions) ReadFrom(rd io.Reader) (int64, error) {
+	return lani.ReadFrom(rd, r)
 }

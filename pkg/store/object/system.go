@@ -8,9 +8,10 @@ import (
 // object since these objects are themselves metadata. System objects are used entirely
 // for the store's internal management and are not user-facing.
 func MarshalSystem(obj lani.Encodable) (_ Object, err error) {
-	// Create an encoder of the correct size that requires no allocations.
+	// Create an encoder of the correct size that requires no allocations: the storage
+	// version byte, the not nil bool and the object, then the nil metadata bool.
 	encoder := lani.Encoder{}
-	encoder.Grow(2 + obj.Size())
+	encoder.Grow(3 + obj.Size())
 
 	// Write the storage version to the encoder
 	if _, err = encoder.EncodeUint8(StorageVersion); err != nil {

@@ -3,9 +3,9 @@ package lamport
 import (
 	"bytes"
 	"encoding"
-	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 
@@ -36,9 +36,9 @@ var (
 	_    encoding.BinaryUnmarshaler = (*Scalar)(nil)
 	_    encoding.TextMarshaler     = (*Scalar)(nil)
 	_    encoding.TextUnmarshaler   = (*Scalar)(nil)
+	_    io.WriterTo                = (*Scalar)(nil)
+	_    io.ReaderFrom              = (*Scalar)(nil)
 )
-
-const scalarSize = binary.MaxVarintLen32 + binary.MaxVarintLen64
 
 var (
 	ErrInvalidFormat = errors.New("could not parse text representation of a scalar")
@@ -100,7 +100,7 @@ func (s *Scalar) After(o *Scalar) bool {
 }
 
 func (s *Scalar) Size() int {
-	return scalarSize
+	return lani.SizeUvarint(uint64(s.PID)) + lani.SizeUvarint(s.VID)
 }
 
 func (s *Scalar) Encode(e *lani.Encoder) (n int, err error) {
@@ -130,20 +130,24 @@ func (s *Scalar) Decode(d *lani.Decoder) (err error) {
 	return nil
 }
 
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
 func (s *Scalar) MarshalBinary() ([]byte, error) {
-	e := &lani.Encoder{}
-	e.Grow(s.Size())
-
-	if _, err := s.Encode(e); err != nil {
-		return nil, err
-	}
-
-	return e.Bytes(), nil
+	return lani.Marshal(s)
 }
 
-func (s *Scalar) UnmarshalBinary(data []byte) (err error) {
-	d := lani.NewDecoder(data)
-	return s.Decode(d)
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (s *Scalar) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, s)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (s *Scalar) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, s)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (s *Scalar) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, s)
 }
 
 func (s *Scalar) MarshalText() (_ []byte, err error) {

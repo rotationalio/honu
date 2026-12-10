@@ -1,8 +1,10 @@
 package metadata
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -27,14 +29,18 @@ type Compression struct {
 	Level     int64                `json:"level,omitempty" msg:"level,omitempty"`
 }
 
-var _ lani.Encodable = (*Compression)(nil)
-var _ lani.Decodable = (*Compression)(nil)
-
-// The static size of a zero valued Compression object; see TestCompressionSize for details.
-const compressionStaticSize = 11
+var (
+	_ lani.Encodable             = (*Compression)(nil)
+	_ lani.Decodable             = (*Compression)(nil)
+	_ encoding.BinaryMarshaler   = (*Compression)(nil)
+	_ encoding.BinaryUnmarshaler = (*Compression)(nil)
+	_ io.WriterTo                = (*Compression)(nil)
+	_ io.ReaderFrom              = (*Compression)(nil)
+)
 
 func (o *Compression) Size() int {
-	return compressionStaticSize
+	// Algorithm (uint8) followed by the Level varint
+	return 1 + lani.SizeVarint(o.Level)
 }
 
 func (o *Compression) Encode(e *lani.Encoder) (n int, err error) {
@@ -64,6 +70,26 @@ func (o *Compression) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Compression) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Compression) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Compression) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Compression) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }
 
 func ParseCompressionAlgorithm(s string) (CompressionAlgorithm, error) {

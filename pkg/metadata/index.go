@@ -1,8 +1,10 @@
 package metadata
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -38,14 +40,18 @@ var indexTypeNames = [8]string{
 	"VECTOR", "SEARCH", "COLUMN", "BLOOM",
 }
 
-var _ lani.Encodable = (*Index)(nil)
-var _ lani.Decodable = (*Index)(nil)
-
-// The static size of a zero valued Index object; see TestIndexSize for details.
-const indexStaticSize = 29
+var (
+	_ lani.Encodable             = (*Index)(nil)
+	_ lani.Decodable             = (*Index)(nil)
+	_ encoding.BinaryMarshaler   = (*Index)(nil)
+	_ encoding.BinaryUnmarshaler = (*Index)(nil)
+	_ io.WriterTo                = (*Index)(nil)
+	_ io.ReaderFrom              = (*Index)(nil)
+)
 
 func (o *Index) Size() int {
-	size := indexStaticSize + len(o.Name)
+	// ID (ULID), Name, Type (uint8), and the Field and Ref not nil bools
+	size := 16 + sizeBytes(len(o.Name)) + 1 + 2
 	if o.Field != nil {
 		size += o.Field.Size()
 	}
@@ -117,6 +123,26 @@ func (o *Index) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Index) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Index) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Index) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Index) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }
 
 func ParseIndexType(s string) (IndexType, error) {

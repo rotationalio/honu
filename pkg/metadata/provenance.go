@@ -1,6 +1,8 @@
 package metadata
 
 import (
+	"encoding"
+	"io"
 	"net"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -18,16 +20,19 @@ type Publisher struct {
 	UserAgent   string    `json:"user_agent,omitempty" msg:"user_agent,omitempty"`
 }
 
-var _ lani.Encodable = (*Publisher)(nil)
-var _ lani.Decodable = (*Publisher)(nil)
-
-// The static size of a zero valued Publisher object; see TestPublisherSize for details.
-const publisherStaticSize = 52
+var (
+	_ lani.Encodable             = (*Publisher)(nil)
+	_ lani.Decodable             = (*Publisher)(nil)
+	_ encoding.BinaryMarshaler   = (*Publisher)(nil)
+	_ encoding.BinaryUnmarshaler = (*Publisher)(nil)
+	_ io.WriterTo                = (*Publisher)(nil)
+	_ io.ReaderFrom              = (*Publisher)(nil)
+)
 
 func (o *Publisher) Size() (s int) {
-	s = publisherStaticSize
-	s += len(o.IPAddress)
-	s += len([]byte(o.UserAgent))
+	s = 16 + 16 // PublisherID and ClientID (ULIDs)
+	s += sizeBytes(len(o.IPAddress))
+	s += sizeBytes(len(o.UserAgent))
 	return
 }
 
@@ -76,4 +81,24 @@ func (o *Publisher) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Publisher) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Publisher) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Publisher) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Publisher) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }

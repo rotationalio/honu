@@ -21,4 +21,7 @@ func TestAccessControl(t *testing.T) {
 	t.Run("StaticSize", testCase.TestStaticSize)
 	t.Run("VariableSize", testCase.TestVariableSize)
 	t.Run("Serialization", testCase.TestSerialization)
+	t.Run("Binary", testCase.TestBinary)
+	t.Run("Stream", testCase.TestStream)
+	t.Run("Reuse", testCase.TestReuse)
 }

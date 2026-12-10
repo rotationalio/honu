@@ -2,8 +2,10 @@ package lani
 
 import (
 	"encoding/binary"
+	"math"
 	"reflect"
 	"time"
+	"uuid"
 
 	"go.rtnl.ai/ulid"
 )
@@ -13,13 +15,27 @@ const (
 	smallBufferSize = 64
 )
 
+// The earliest and latest times that can be represented as int64 unix nanoseconds.
+var (
+	minTime = time.Unix(0, math.MinInt64)
+	maxTime = time.Unix(0, math.MaxInt64)
+)
+
 // Encoder is similar to a bytes.Buffer in that it maintains an internal buffer that
 // it keeps at the largest capacity its seen for repeated encodings. To use the
 // Encoder, sequentially encode values or objects to the buffer then read the encoded
 // data using the Bytes() method.
+//
+// The encoder reuses its buffer: the slice returned by Bytes() is only valid until
+// the next call to an Encode method, Grow, or Reset. Copy the slice if the data is
+// needed after the encoder is written to again.
 type Encoder struct {
 	buf []byte
 	off int
+}
+
+func NewEncoder(buf []byte) *Encoder {
+	return &Encoder{buf: buf, off: 0}
 }
 
 //===========================================================================
@@ -28,6 +44,12 @@ type Encoder struct {
 
 // Bytes returns the data encoded so far and advances the offset so that the same
 // buffer can be reused for additional encoding in the future.
+//
+// The slice that is returned aliases the encoder's buffer and is valid only until
+// the next call to an Encode method, Grow, or Reset, any of which may overwrite it
+// (as with bytes.Buffer). The slice also shares the spare capacity of the buffer,
+// so appending to it may overwrite data that is encoded afterwards. Copy the slice,
+// e.g. with bytes.Clone, to retain or modify the data.
 func (e *Encoder) Bytes() []byte {
 	if e.empty() {
 		// If empty, reset to recover space
@@ -60,8 +82,8 @@ func (e *Encoder) Grow(n int) {
 // Encode a frame to the underlying byte slice consisting of the length of the
 // byte array and the specified byte array to be written.
 func (e *Encoder) Encode(p []byte) (int, error) {
-	// Ensure we have capacity to write the frame (length + bytes)
-	size := len(p) + binary.MaxVarintLen64
+	// Ensure we have capacity to write exactly the frame (length + bytes)
+	size := SizeUvarint(uint64(len(p))) + len(p)
 	m, ok := e.tryGrowByReslice(size)
 	if !ok {
 		m = e.grow(size)
@@ -70,9 +92,8 @@ func (e *Encoder) Encode(p []byte) (int, error) {
 	// Write the length portion of the frame
 	i := binary.PutUvarint(e.buf[m:], uint64(len(p)))
 
-	// Copy in the data and truncate any extra capacity
+	// Copy in the data
 	n := copy(e.buf[m+i:], p)
-	e.buf = e.buf[:m+n+i]
 	return n + i, nil
 }
 
@@ -85,10 +106,10 @@ func (e *Encoder) EncodeString(s string) (int, error) {
 // Encode a string slice as a multi-frame where the first component is the length
 // of the slice and the following components are individual string frames.
 func (e *Encoder) EncodeStringSlice(strs []string) (b int, err error) {
-	// Compute the size needed to encode the string array
-	size := (len(strs) + 1) * binary.MaxVarintLen64
+	// Compute the exact size needed to encode the string array
+	size := SizeUvarint(uint64(len(strs)))
 	for _, s := range strs {
-		size += len([]byte(s))
+		size += SizeUvarint(uint64(len(s))) + len(s)
 	}
 
 	m, ok := e.tryGrowByReslice(size)
@@ -106,11 +127,10 @@ func (e *Encoder) EncodeStringSlice(strs []string) (b int, err error) {
 	// Encode the strings in the string slice
 	for _, s := range strs {
 		// Encode the string frame length
-		sb := []byte(s)
-		j := binary.PutUvarint(e.buf[m:], uint64(len(sb)))
+		j := binary.PutUvarint(e.buf[m:], uint64(len(s)))
 
-		// Copy in the string and truncate extra
-		n := copy(e.buf[m+j:], sb)
+		// Copy in the string
+		n := copy(e.buf[m+j:], s)
 		m += n + j
 		b += n + j
 	}
@@ -147,37 +167,37 @@ func (e *Encoder) EncodeUint8(c uint8) (int, error) {
 
 // Encode a Uint32 to the underlying buffer.
 func (e *Encoder) EncodeUint32(n uint32) (int, error) {
-	m, ok := e.tryGrowByReslice(binary.MaxVarintLen32)
+	// Ensure we have capacity to write exactly the bytes of the varint
+	// NOTE: widening incurs no performance cost, but writing a Uint32 as a Uint64
+	// would require an additional allocation and copy.
+	size := SizeUvarint(uint64(n))
+	m, ok := e.tryGrowByReslice(size)
 	if !ok {
-		m = e.grow(binary.MaxVarintLen32)
+		m = e.grow(size)
 	}
-
-	i := binary.PutUvarint(e.buf[m:], uint64(n))
-	e.buf = e.buf[:m+i]
-	return i, nil
+	return binary.PutUvarint(e.buf[m:], uint64(n)), nil
 }
 
 // Encode a Uint64 to the underlying buffer.
 func (e *Encoder) EncodeUint64(n uint64) (int, error) {
-	m, ok := e.tryGrowByReslice(binary.MaxVarintLen64)
+	// Ensure we have capacity to write exactly the bytes of the varint
+	size := SizeUvarint(n)
+	m, ok := e.tryGrowByReslice(size)
 	if !ok {
-		m = e.grow(binary.MaxVarintLen64)
+		m = e.grow(size)
 	}
-
-	i := binary.PutUvarint(e.buf[m:], n)
-	e.buf = e.buf[:m+i]
-	return i, nil
+	return binary.PutUvarint(e.buf[m:], n), nil
 }
 
+// Encode an Int64 to the underlying buffer.
 func (e *Encoder) EncodeInt64(n int64) (int, error) {
-	m, ok := e.tryGrowByReslice(binary.MaxVarintLen64)
+	// Ensure we have capacity to write exactly the bytes of the varint
+	size := SizeVarint(n)
+	m, ok := e.tryGrowByReslice(size)
 	if !ok {
-		m = e.grow(binary.MaxVarintLen64)
+		m = e.grow(size)
 	}
-
-	i := binary.PutVarint(e.buf[m:], n)
-	e.buf = e.buf[:m+i]
-	return i, nil
+	return binary.PutVarint(e.buf[m:], n), nil
 }
 
 // Encode a fixed number of bytes without a frame to the underlying buffer. We
@@ -196,13 +216,33 @@ func (e *Encoder) EncodeULID(u ulid.ULID) (int, error) {
 	return e.EncodeFixed(u[:])
 }
 
-// Encode a timestamp as a unix epoch int64 with nanoseconds resolution.
-// Shortcut for EncodeInt64(t.UnixNano())
+// Encode a UUID which is always 16 bytes to the frame.
+// Shortcut for EncodeFixed(u[:])
+func (e *Encoder) EncodeUUID(u uuid.UUID) (int, error) {
+	return e.EncodeFixed(u[:])
+}
+
+// Encode a timestamp as a unix epoch int64 with nanoseconds resolution; the zero
+// time is encoded as 0.
+//
+// Returns ErrUnrepresentableTime without writing anything if the timestamp would
+// not be decoded as the same instant in time: when it is outside of the range of
+// int64 unix nanoseconds (before 1677-09-21 or after 2262-04-11) or when it is the
+// unix epoch itself, because 0 is reserved for the zero time.
 func (e *Encoder) EncodeTime(t time.Time) (int, error) {
 	if t.IsZero() {
 		return e.EncodeInt64(0)
 	}
-	return e.EncodeInt64(t.UnixNano())
+
+	if t.Before(minTime) || t.After(maxTime) {
+		return 0, ErrUnrepresentableTime
+	}
+
+	ns := t.UnixNano()
+	if ns == 0 {
+		return 0, ErrUnrepresentableTime
+	}
+	return e.EncodeInt64(ns)
 }
 
 // Encode a struct (must implement the Encodable interface) as a bool indicating
@@ -290,14 +330,15 @@ func (e *Encoder) grow(n int) int {
 	// Find the space or allocate new space if necessary
 	c := cap(e.buf)
 	if n <= c/2-m {
-		// Try to slide data down instead of allocating a new slice
-		// TODO: is this case ever possible to reach? It is untested right now.
+		// Slide data down instead of allocating a new slice. This is reached when
+		// more than half of the buffer has been read by Bytes() and both the unread
+		// data and the n new bytes fit into half of the capacity.
 		copy(e.buf, e.buf[e.off:])
 	} else if c > maxInt-c-n {
 		// If we can't grow the slice then we need to panic
 		panic(ErrTooLarge)
 	} else {
-		// Allocate just enough for the n bytes we need
+		// Allocate space for the n bytes we need, at least doubling the capacity
 		e.buf = growSlice(e.buf[e.off:], e.off+n)
 	}
 
@@ -317,8 +358,10 @@ func (e *Encoder) tryGrowByReslice(n int) (int, bool) {
 	return 0, false
 }
 
-// growSlice grows b by n, preserving the original content of b but not doubling the
-// capacity as the buffer in the standard library does.
+// growSlice grows b by n, preserving the original content of b. The capacity is at
+// least doubled so that repeated writes are amortized, as the buffer in the standard
+// library does; a buffer with no capacity is allocated with exactly n bytes so that
+// Grow(Size()) on a new encoder does not allocate more than is needed.
 func growSlice(b []byte, n int) []byte {
 	defer func() {
 		if recover() != nil {
@@ -326,7 +369,12 @@ func growSlice(b []byte, n int) []byte {
 		}
 	}()
 
-	buf := append([]byte(nil), make([]byte, len(b)+n)...)
+	c := len(b) + n
+	if c < 2*cap(b) {
+		c = 2 * cap(b)
+	}
+
+	buf := append([]byte(nil), make([]byte, c)...)
 	copy(buf, b)
 	return buf[:len(b)]
 }

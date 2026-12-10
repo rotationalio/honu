@@ -1,8 +1,10 @@
 package metadata
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -29,14 +31,18 @@ const (
 	VectorField
 )
 
-var _ lani.Encodable = (*Field)(nil)
-var _ lani.Decodable = (*Field)(nil)
-
-// The static size of a zero valued Field object; see TestFieldSize for details.
-const fieldStaticSize = 27
+var (
+	_ lani.Encodable             = (*Field)(nil)
+	_ lani.Decodable             = (*Field)(nil)
+	_ encoding.BinaryMarshaler   = (*Field)(nil)
+	_ encoding.BinaryUnmarshaler = (*Field)(nil)
+	_ io.WriterTo                = (*Field)(nil)
+	_ io.ReaderFrom              = (*Field)(nil)
+)
 
 func (o *Field) Size() int {
-	return fieldStaticSize + len(o.Name)
+	// Name, Type (uint8), and Collection (ULID)
+	return sizeBytes(len(o.Name)) + 1 + 16
 }
 
 func (o *Field) Encode(e *lani.Encoder) (n int, err error) {
@@ -75,6 +81,26 @@ func (o *Field) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Field) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Field) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Field) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Field) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }
 
 var fieldTypeNames = [9]string{

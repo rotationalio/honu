@@ -8,7 +8,6 @@ import (
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
-	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store/keys"
@@ -145,19 +144,57 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 		return nil, errors.ErrNotInitialized
 	}
 
-	bucket.ForEach(func(key, data []byte) error {
-		// Skip system collections.
-		if bytes.HasPrefix(key, SystemPrefix[:]) {
+	// Keys are sorted by collection ID then by version, so the versions of each
+	// collection are contiguous and the latest version is the last one. Only the
+	// latest version of each collection is decoded.
+	var latest []byte
+	emit := func() error {
+		if latest == nil {
 			return nil
 		}
 
-		var c *metadata.Collection
-		if err := lani.Unmarshal(data, c); err != nil {
+		// Collection metadata is stored as a system object (see New).
+		c := &metadata.Collection{}
+		if err := object.UnmarshalSystem(object.Object(latest), c); err != nil {
 			return err
 		}
+
+		// Dropped collections are not returned.
+		if c.IsTombstone() {
+			return nil
+		}
+
 		collections = append(collections, c)
 		return nil
-	})
+	}
+
+	var prefix []byte
+	cursor := bucket.Cursor()
+	for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
+		// Skip nested buckets such as the name index, which have nil values, and
+		// any key that is not a collection version key.
+		if data == nil || keys.Key(key).Check() != nil {
+			continue
+		}
+
+		// Skip system collections; the object ID follows the key version byte.
+		if bytes.HasPrefix(key[1:], SystemPrefix[:]) {
+			continue
+		}
+
+		// The previous collection's versions are complete when the prefix changes.
+		if prefix != nil && !bytes.HasPrefix(key, prefix) {
+			if err = emit(); err != nil {
+				return nil, err
+			}
+		}
+
+		prefix, latest = keys.Key(key).ObjectPrefix(), data
+	}
+
+	if err = emit(); err != nil {
+		return nil, err
+	}
 
 	return collections, nil
 }
@@ -358,15 +395,20 @@ func (s *Store) Drop(identifier any) (err error) {
 		}
 	}
 
-	// Fetch the collection meta to get its current version.
+	// Fetch the latest version of the collection meta so that the tombstone is the
+	// next version after it. A collection whose latest version is a tombstone has
+	// already been dropped.
 	var meta metadata.Collection
-	cursor := collections.Cursor()
-	if key, data := cursor.Seek(collectionID[:]); key == nil || !bytes.HasPrefix(key, collectionID[:]) {
+	if key, data := latestVersion(collections, collectionID); key == nil {
 		return errors.ErrNoCollection
 	} else {
-		if err = lani.Unmarshal(data, &meta); err != nil {
+		if err = object.UnmarshalSystem(object.Object(data), &meta); err != nil {
 			return fmt.Errorf("could not unmarshal collection meta: %w", err)
 		}
+	}
+
+	if meta.IsTombstone() {
+		return errors.ErrNoCollection
 	}
 
 	// Remove the name from the name index.
@@ -375,8 +417,16 @@ func (s *Store) Drop(identifier any) (err error) {
 		return fmt.Errorf("could not remove collection name from index: %w", err)
 	}
 
-	// Delete all collection versions.
-	for key, _ := cursor.Seek(collectionID[:]); key != nil && bytes.HasPrefix(key, collectionID[:]); key, _ = cursor.Next() {
+	// Delete all collection versions. The keys are collected first because deleting
+	// from the bucket while iterating over it with a cursor can skip keys.
+	var versions [][]byte
+	prefix := keys.New(collectionID, nil).ObjectPrefix()
+	cursor := collections.Cursor()
+	for key, _ := cursor.Seek(prefix); key != nil && bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
+		versions = append(versions, bytes.Clone(key))
+	}
+
+	for _, key := range versions {
 		if err = collections.Delete(key); err != nil {
 			return fmt.Errorf("could not delete collection version: %w", err)
 		}
@@ -594,4 +644,17 @@ func (s *Store) check() (err error) {
 	}
 
 	return err
+}
+
+// Returns the key and data of the latest version of the collection with the specified
+// ID in the collections bucket, or nil if no version of the collection is stored. Keys
+// are sorted by collection ID then by version (VID then PID, the same ordering as
+// lamport.Compare), so the latest version is the last key with the collection prefix.
+func latestVersion(collections *bbolt.Bucket, collectionID ulid.ULID) (key, data []byte) {
+	prefix := keys.New(collectionID, nil).ObjectPrefix()
+	cursor := collections.Cursor()
+	for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cursor.Next() {
+		key, data = k, v
+	}
+	return key, data
 }

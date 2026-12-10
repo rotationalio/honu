@@ -1,7 +1,8 @@
 package metadata
 
 import (
-	"encoding/binary"
+	"encoding"
+	"io"
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -46,8 +47,14 @@ func (m *Metadata) IsTombstone() bool {
 // Metadata Serialization
 //===========================================================================
 
-var _ lani.Encodable = (*Metadata)(nil)
-var _ lani.Decodable = (*Metadata)(nil)
+var (
+	_ lani.Encodable             = (*Metadata)(nil)
+	_ lani.Decodable             = (*Metadata)(nil)
+	_ encoding.BinaryMarshaler   = (*Metadata)(nil)
+	_ encoding.BinaryUnmarshaler = (*Metadata)(nil)
+	_ io.WriterTo                = (*Metadata)(nil)
+	_ io.ReaderFrom              = (*Metadata)(nil)
+)
 
 func (o *Metadata) Key() keys.Key {
 	if o.key == nil {
@@ -56,27 +63,28 @@ func (o *Metadata) Key() keys.Key {
 	return o.key
 }
 
-// The static size of a zero valued Metadata object; see TestMetadataSize for details.
-const metadataStaticSize = 121
-
 func (o *Metadata) Size() (s int) {
-	s = metadataStaticSize
+	// ObjectID and CollectionID (ULIDs)
+	s = 16 + 16
 
-	// Version size
+	// Nilable structs are encoded with a not nil bool followed by the struct.
+	s += 1
 	if o.Version != nil {
 		s += o.Version.Size()
 	}
 
-	// SchemaVersion size
+	s += 1
 	if o.Schema != nil {
 		s += o.Schema.Size()
 	}
 
-	// Length of MIME string
-	s += len([]byte(o.MIME))
+	s += sizeBytes(len(o.MIME))
 
-	// ACL List
-	s += len(o.ACL) * binary.MaxVarintLen64
+	// Owner and Group (ULIDs) and Permissions (uint8)
+	s += 16 + 16 + 1
+
+	// ACL list length followed by each access control struct
+	s += lani.SizeUvarint(uint64(len(o.ACL)))
 	for _, ac := range o.ACL {
 		s += 1
 		if ac != nil {
@@ -84,24 +92,28 @@ func (o *Metadata) Size() (s int) {
 		}
 	}
 
-	// Write Regions List
-	s += len(o.WriteRegions) * binary.MaxVarintLen32
+	s += o.WriteRegions.Size()
 
-	// Publisher size
+	s += 1
 	if o.Publisher != nil {
 		s += o.Publisher.Size()
 	}
 
-	// Encryption size
+	s += 1
 	if o.Encryption != nil {
 		s += o.Encryption.Size()
 	}
 
-	// Compression size
+	s += 1
 	if o.Compression != nil {
 		s += o.Compression.Size()
 	}
 
+	// Flags (uint8)
+	s += 1
+
+	s += lani.SizeTime(o.Created)
+	s += lani.SizeTime(o.Modified)
 	return
 }
 
@@ -200,6 +212,9 @@ func (o *Metadata) Encode(e *lani.Encoder) (n int, err error) {
 }
 
 func (o *Metadata) Decode(d *lani.Decoder) (err error) {
+	// The cached key is computed from the previously decoded fields.
+	o.key = nil
+
 	// Setup nested structs
 	o.Version = &Version{}
 	o.Schema = &SchemaVersion{}
@@ -250,17 +265,19 @@ func (o *Metadata) Decode(d *lani.Decoder) (err error) {
 		return err
 	}
 
-	// Decode all ACLs
+	// Decode all ACLs; the count is untrusted so the list grows as it is decoded.
+	o.ACL = nil
 	if nACLs > 0 {
-		o.ACL = make([]*AccessControl, nACLs)
+		o.ACL = make([]*AccessControl, 0, preallocate(nACLs))
 		for i := uint64(0); i < nACLs; i++ {
-			o.ACL[i] = &AccessControl{}
-			if isNil, err = d.DecodeStruct(o.ACL[i]); err != nil {
+			ac := &AccessControl{}
+			if isNil, err = d.DecodeStruct(ac); err != nil {
 				return err
 			}
 			if isNil {
-				o.ACL[i] = nil
+				ac = nil
 			}
+			o.ACL = append(o.ACL, ac)
 		}
 	}
 
@@ -299,4 +316,24 @@ func (o *Metadata) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Metadata) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Metadata) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Metadata) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Metadata) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }

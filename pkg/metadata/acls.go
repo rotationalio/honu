@@ -1,6 +1,9 @@
 package metadata
 
 import (
+	"encoding"
+	"io"
+
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/ulid"
 )
@@ -14,8 +17,14 @@ type AccessControl struct {
 	Permissions uint8     `json:"permissions" msg:"permissions"`
 }
 
-var _ lani.Encodable = &AccessControl{}
-var _ lani.Decodable = &AccessControl{}
+var (
+	_ lani.Encodable             = (*AccessControl)(nil)
+	_ lani.Decodable             = (*AccessControl)(nil)
+	_ encoding.BinaryMarshaler   = (*AccessControl)(nil)
+	_ encoding.BinaryUnmarshaler = (*AccessControl)(nil)
+	_ io.WriterTo                = (*AccessControl)(nil)
+	_ io.ReaderFrom              = (*AccessControl)(nil)
+)
 
 const accessControlStaticSize = 17 // 16 bytes for ULID + 1 byte for permissions
 
@@ -48,4 +57,24 @@ func (o *AccessControl) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *AccessControl) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *AccessControl) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *AccessControl) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *AccessControl) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }
