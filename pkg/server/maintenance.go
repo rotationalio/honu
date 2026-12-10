@@ -19,7 +19,7 @@ func (s *Server) Maintenance() middleware.Middleware {
 			return func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
 				render.Negotiate(r).Render(http.StatusServiceUnavailable, w, &api.StatusReply{
 					Status:  serverStatusMaintenance,
-					Version: pkg.Version(),
+					Version: pkg.Version(false),
 					Uptime:  time.Since(s.started).String(),
 				})
 			}

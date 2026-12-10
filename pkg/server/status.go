@@ -33,7 +33,7 @@ func (s *Server) Status(w http.ResponseWriter, r *http.Request, _ httprouter.Par
 
 	render.Negotiate(r).Render(http.StatusOK, w, &api.StatusReply{
 		Status:  state,
-		Version: pkg.Version(),
+		Version: pkg.Version(false),
 		Uptime:  time.Since(s.started).String(),
 	})
 }
