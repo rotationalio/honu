@@ -86,18 +86,29 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 
 	// Resolve the ID first so that a collection already opened in this transaction
 	// is returned from the cache without decoding its metadata again.
-	var collectionID ulid.ULID
-	if collectionID, err = resolveCollectionID(t.cmbkt, identifier); err != nil {
+	var (
+		collectionID ulid.ULID
+		name         string
+	)
+
+	if collectionID, name, err = resolveCollectionID(identifier); err != nil {
 		return nil, err
 	}
 
 	if c, ok := t.collections[collectionID]; ok {
+		if !matchesName(&c.Collection, name) {
+			return nil, errors.ErrNoCollection
+		}
 		return c, nil
 	}
 
 	var meta *metadata.Collection
 	if meta, err = latestCollection(t.cmbkt, collectionID); err != nil {
 		return nil, err
+	}
+
+	if !matchesName(meta, name) {
+		return nil, errors.ErrNoCollection
 	}
 
 	c = &Collection{Collection: *meta}

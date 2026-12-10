@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
@@ -138,6 +139,11 @@ func TestReplicaIdentity(t *testing.T) {
 		ids[i] = info.ID
 	}
 
+	// Replicas derive the collection ID from the name, so they agree on it.
+	for i, r := range replicas {
+		require.Equal(t, store.CollectionID("ducks"), ids[i], "expected replica %s to derive the collection ID from its name", r.name)
+	}
+
 	for i, r := range replicas {
 		t.Run(r.name, func(t *testing.T) {
 			db := stores[i]
@@ -251,6 +257,110 @@ func TestCollectionLookups(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A collection that was dropped can be created again with the same name. The derived
+// ID is the same, so the new collection must be written as the next version after the
+// tombstone; a replica that receives both versions then keeps the creation, which is
+// the later write.
+func TestRecreateCollection(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	first := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(first), "could not create the ducks collection")
+	require.Equal(t, store.CollectionID("ducks"), first.ID, "expected the collection ID to be derived from its name")
+	require.Nil(t, first.Version.Parent, "expected the first version of a new collection to have no parent")
+
+	// A live collection cannot be created again.
+	again := &metadata.Collection{Name: "ducks"}
+	require.ErrorIs(t, db.New(again), errors.ErrCollectionExists, "expected creating an existing collection to fail")
+
+	require.NoError(t, db.Drop("ducks"), "could not drop the ducks collection")
+	tombstone := storedVersions(t, db, first.ID)[0]
+	require.True(t, tombstone.IsTombstone(), "expected the dropped collection to leave a tombstone")
+
+	second := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(second), "expected a dropped collection to be created again")
+	require.Equal(t, first.ID, second.ID, "expected the recreated collection to derive the same ID")
+	require.NotNil(t, second.Version.Parent, "expected the recreated collection to follow the tombstone")
+	require.Equal(t, tombstone.Version.Scalar, *second.Version.Parent, "expected the parent of the recreated collection to be the tombstone")
+	require.True(t, second.Version.Scalar.After(&tombstone.Version.Scalar), "expected the recreated collection to be a later version than the tombstone")
+
+	// The tombstone and the new version are stored, and the new version is the latest.
+	versions := storedVersions(t, db, first.ID)
+	require.Len(t, versions, 2, "expected the tombstone and the recreated collection to be stored")
+	require.Equal(t, second.Version.Scalar, versions[1].Version.Scalar, "expected the recreated collection to be the latest version")
+
+	exists, err := db.Has("ducks")
+	require.NoError(t, err, "could not check whether the recreated collection exists")
+	require.True(t, exists, "expected the recreated collection to exist")
+
+	c, err := db.Collection("ducks")
+	require.NoError(t, err, "could not look up the recreated collection")
+	require.False(t, c.IsTombstone(), "expected the lookup to return the recreated collection, not the tombstone")
+
+	// The collection bucket was deleted by the drop and must be created again.
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+	_, err = tx.Collection("ducks")
+	require.NoError(t, err, "expected the recreated collection to have a bucket for its objects")
+}
+
+// Two names can derive the same ID if their hashes collide. A lookup by one name must
+// not return the collection with the other name, and the second name cannot be created
+// while the first exists. A real collision is impractical to find, so the test stores a
+// collection under the ID derived from another name.
+func TestCollectionNameCollision(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	// Store "herons" under the ID derived from "swans", as a hash collision would.
+	collisionID := store.CollectionID("swans")
+	herons := &metadata.Collection{
+		ID:   collisionID,
+		Name: "herons",
+		Version: &metadata.Version{
+			Scalar:  testPID.Next(nil),
+			Region:  testRegion,
+			Created: time.Now(),
+		},
+	}
+
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		data, err := object.MarshalSystem(herons)
+		require.NoError(t, err, "could not marshal the colliding collection")
+		require.NoError(t, tx.Bucket(store.SystemCollections[:]).Put(keys.New(collisionID, &herons.Version.Scalar), data), "could not store the colliding collection")
+		_, err = tx.CreateBucket(collisionID[:])
+		require.NoError(t, err, "could not create the bucket of the colliding collection")
+		return nil
+	})
+	require.NoError(t, err, "could not write the colliding collection")
+
+	exists, err := db.Has("swans")
+	require.NoError(t, err, "could not check whether swans exists")
+	require.False(t, exists, "expected swans not to exist when another name has its ID")
+
+	_, err = db.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected a lookup by name not to return a collection with another name")
+
+	c, err := db.Collection(collisionID)
+	require.NoError(t, err, "expected a lookup by ID to return the stored collection")
+	require.Equal(t, "herons", c.Name, "expected a lookup by ID to return the collection stored under the ID")
+
+	// Within a transaction, the name is checked whether or not the collection is cached.
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+
+	_, err = tx.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected the transaction not to open a collection with another name")
+	_, err = tx.Collection(collisionID)
+	require.NoError(t, err, "expected the transaction to open the stored collection by ID")
+	_, err = tx.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected the transaction not to return a cached collection with another name")
+
+	require.ErrorIs(t, db.New(&metadata.Collection{Name: "swans"}), errors.ErrCollectionExists, "expected a colliding name not to be created while the other collection exists")
+	require.ErrorIs(t, db.Drop("swans"), errors.ErrNoCollection, "expected dropping by a colliding name not to drop the other collection")
 }
 
 // The identity of the store opened by openCollectionsStore. These are variables

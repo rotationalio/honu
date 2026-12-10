@@ -151,33 +151,34 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 
 // Returns the ID of the collection with the specified identifier (an ID or a name),
-// without checking that the collection exists or has not been dropped. A name is looked
-// up in the name index, and ErrNoCollection is returned if it is not indexed.
-func resolveCollectionID(collections *bbolt.Bucket, identifier any) (collectionID ulid.ULID, err error) {
-	var name string
+// without checking that the collection exists or has been dropped. A name is resolved
+// by deriving its ID (see CollectionID), and is also returned so that the caller can
+// check that the stored collection has that name (see matchesName).
+func resolveCollectionID(identifier any) (collectionID ulid.ULID, name string, err error) {
 	if collectionID, name, err = collectionIdentifier(identifier); err != nil {
-		return ulid.Zero, err
+		return ulid.Zero, "", err
 	}
 
 	if collectionID.IsZero() {
-		nameIndex := collections.Bucket(SystemCollectionNames[:])
-		v := nameIndex.Get([]byte(name))
-		if v == nil {
-			return ulid.Zero, errors.ErrNoCollection
-		}
-		copy(collectionID[:], v)
+		collectionID = CollectionID(name)
 	}
-
-	return collectionID, nil
+	return collectionID, name, nil
 }
 
-// Returns the latest version of the collection with the specified ID. ErrNoCollection
-// is returned if no version is stored or if the latest version is a tombstone (the
-// collection was dropped), and ErrRepairCollection if the version cannot be decoded.
-func latestCollection(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *metadata.Collection, err error) {
+// Returns true if the collection was looked up by ID (name is empty) or if its name is
+// the name it was looked up by. Two names can derive the same ID if their hashes
+// collide, and a lookup by one name must not return the collection with the other.
+func matchesName(meta *metadata.Collection, name string) bool {
+	return name == "" || meta.Name == name
+}
+
+// Returns the latest stored version of the collection with the specified ID, which
+// may be a tombstone, or nil if no version is stored. ErrRepairCollection is returned
+// if the version cannot be decoded.
+func latestCollectionVersion(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *metadata.Collection, err error) {
 	key, data := latestVersion(collections, collectionID)
 	if key == nil {
-		return nil, errors.ErrNoCollection
+		return nil, nil
 	}
 
 	meta = &metadata.Collection{}
@@ -185,8 +186,18 @@ func latestCollection(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *
 		logger.Error("failed to unmarshal collection metadata", slog.String("collectionID", collectionID.String()), logger.Err(err))
 		return nil, errors.ErrRepairCollection
 	}
+	return meta, nil
+}
 
-	if meta.IsTombstone() {
+// Returns the latest version of the collection with the specified ID. ErrNoCollection
+// is returned if no version is stored or if the latest version is a tombstone (the
+// collection was dropped), and ErrRepairCollection if the version cannot be decoded.
+func latestCollection(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *metadata.Collection, err error) {
+	if meta, err = latestCollectionVersion(collections, collectionID); err != nil {
+		return nil, err
+	}
+
+	if meta == nil || meta.IsTombstone() {
 		return nil, errors.ErrNoCollection
 	}
 	return meta, nil
@@ -196,11 +207,23 @@ func latestCollection(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *
 // or a name). ErrNoCollection is returned if the collection does not exist or has been
 // dropped.
 func lookupCollection(collections *bbolt.Bucket, identifier any) (meta *metadata.Collection, err error) {
-	var collectionID ulid.ULID
-	if collectionID, err = resolveCollectionID(collections, identifier); err != nil {
+	var (
+		collectionID ulid.ULID
+		name         string
+	)
+
+	if collectionID, name, err = resolveCollectionID(identifier); err != nil {
 		return nil, err
 	}
-	return latestCollection(collections, collectionID)
+
+	if meta, err = latestCollection(collections, collectionID); err != nil {
+		return nil, err
+	}
+
+	if !matchesName(meta, name) {
+		return nil, errors.ErrNoCollection
+	}
+	return meta, nil
 }
 
 // Returns either an ULID or a name from the specified identifier, returning an error

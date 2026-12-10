@@ -211,9 +211,15 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	return collections, nil
 }
 
-// Creates a new collection with the given name and associates it with a unique ID.
-// The name is case-insensitive and should be unique within the store. It must contain
-// only no spaces or punctuation and cannot start with a number.
+// Creates a new collection with the given name. The collection ID is derived from the
+// name (see CollectionID), so replicas that create the same collection independently
+// agree on its ID. The name is case-sensitive and must be unique within the store. It
+// must not contain spaces or punctuation other than underscores and dashes, and cannot
+// start with a number or a dash.
+//
+// If a collection with the same name was dropped, the new collection is written as the
+// next version after the tombstone, so that the creation replicates as a newer version
+// than the drop. ErrCollectionExists is returned if the collection already exists.
 //
 // This method will set the collection version, ID, creation, and modification time;
 // any data already set in the collection info will be overridden without error.
@@ -236,18 +242,6 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 		return errors.ErrCreateID
 	}
 
-	// Update the collection info to set the ID and creation time.
-	info.ID = ulid.MakeSecure()
-	info.Version = &metadata.Version{
-		Scalar:    s.pid.Next(nil),
-		Region:    s.region,
-		Parent:    nil,
-		Tombstone: false,
-		Created:   time.Now(),
-	}
-	info.Created = info.Version.Created
-	info.Modified = info.Version.Created
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
@@ -259,11 +253,34 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	collections := tx.Bucket(SystemCollections[:])
 	nameIndex := collections.Bucket(SystemCollectionNames[:])
 
-	// Ensure the collection name is unique by checking the name index.
-	// NOTE: the collection ID should be unique by ULID generation.
-	if v := nameIndex.Get([]byte(info.Name)); v != nil {
-		return errors.ErrCollectionExists
+	// The ID is derived from the name, so a stored version with this ID is either this
+	// collection or one that was dropped. A live collection with a different name has
+	// a colliding hash and blocks the creation too.
+	info.ID = CollectionID(info.Name)
+
+	var prev *metadata.Collection
+	if prev, err = latestCollectionVersion(collections, info.ID); err != nil {
+		return err
 	}
+
+	var parent *lamport.Scalar
+	if prev != nil {
+		if !prev.IsTombstone() {
+			return errors.ErrCollectionExists
+		}
+		parent = &prev.Version.Scalar
+	}
+
+	// Update the collection info to set the version and creation time.
+	info.Version = &metadata.Version{
+		Scalar:    s.pid.Next(parent),
+		Region:    s.region,
+		Parent:    parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	info.Created = info.Version.Created
+	info.Modified = info.Version.Created
 
 	// Add name to the name index.
 	if err = nameIndex.Put([]byte(info.Name), info.ID[:]); err != nil {
