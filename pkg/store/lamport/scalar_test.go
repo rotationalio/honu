@@ -1,7 +1,9 @@
 package lamport_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"math/rand/v2"
 	"sort"
 	"testing"
@@ -75,7 +77,31 @@ func TestScalar(t *testing.T) {
 		vers := &Scalar{42, 198}
 		data, err := vers.MarshalBinary()
 		require.NoError(t, err, "could not marshal scalar as a binary value")
-		require.Equal(t, []byte{0x2a, 0xc6, 0x1}, data)
+		// The binary format is a lani frame: the uvarint size of the encoding followed
+		// by the uvarint PID and VID.
+		require.Equal(t, []byte{0x03, 0x2a, 0xc6, 0x1}, data, "unexpected binary encoding of the scalar")
+		require.Equal(t, 3, vers.Size(), "expected the scalar size to be the exact length of its encoding")
+	})
+
+	t.Run("Stream", func(t *testing.T) {
+		scalars := []*Scalar{{}, {42, 198}, {1, 1 << 40}, {^uint32(0), ^uint64(0)}}
+
+		var buf bytes.Buffer
+		for _, s := range scalars {
+			n, err := s.WriteTo(&buf)
+			require.NoError(t, err, "could not write scalar %s to the stream", s)
+			require.Equal(t, int64(1+s.Size()), n, "expected the frame to be the size byte followed by the scalar")
+		}
+
+		for _, s := range scalars {
+			cmp := &Scalar{}
+			_, err := cmp.ReadFrom(&buf)
+			require.NoError(t, err, "could not read scalar %s from the stream", s)
+			require.Equal(t, s, cmp, "scalar read from the stream does not match the original")
+		}
+
+		_, err := (&Scalar{}).ReadFrom(&buf)
+		require.ErrorIs(t, err, io.EOF, "expected io.EOF when the stream is exhausted")
 	})
 
 	t.Run("JSON", func(t *testing.T) {

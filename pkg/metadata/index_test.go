@@ -1,7 +1,6 @@
 package metadata_test
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -10,23 +9,26 @@ import (
 func TestIndex(t *testing.T) {
 	// Compute the static size of the Index struct
 	var staticSize int
-	staticSize += 16                    // ID (ULID) is fixed length.
-	staticSize += binary.MaxVarintLen64 // Length of Name
-	staticSize += 1                     // Type (uint8) is fixed length.
-	staticSize += 2                     // Field and Ref not nil
+	staticSize += 16 // ID (ULID) is fixed length.
+	staticSize += 1  // Length of Name
+	staticSize += 1  // Type (uint8) is fixed length.
+	staticSize += 2  // Field and Ref not nil
 
 	// Create a test generic case and execute the tests
 	testCase := &TestCase{
 		Name:        "Index",
 		Fixture:     "index.json",
 		StaticSize:  staticSize,
-		FixtureSize: 104,
+		FixtureSize: 77,
 		New:         func() TestObject { return &metadata.Index{} },
 	}
 
 	t.Run("StaticSize", testCase.TestStaticSize)
 	t.Run("VariableSize", testCase.TestVariableSize)
 	t.Run("Serialization", testCase.TestSerialization)
+	t.Run("Binary", testCase.TestBinary)
+	t.Run("Stream", testCase.TestStream)
+	t.Run("Reuse", testCase.TestReuse)
 }
 
 func TestIndexType(t *testing.T) {

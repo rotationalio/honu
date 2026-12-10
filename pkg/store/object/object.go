@@ -22,9 +22,10 @@ type Object []byte
 // Create an object for storage by writing the metadata and the data into a new byte
 // slice ready for storage on disk.
 func Marshal(meta *metadata.Metadata, data []byte) (_ Object, err error) {
-	// Create an encoder of the correct size that requires no allocations.
+	// Create an encoder of the correct size that requires no allocations: the storage
+	// version byte, the length prefixed data, then the not nil bool and the metadata.
 	encoder := lani.Encoder{}
-	encoder.Grow(1 + binary.MaxVarintLen64 + meta.Size() + len(data))
+	encoder.Grow(1 + lani.SizeUvarint(uint64(len(data))) + len(data) + 1 + meta.Size())
 
 	// Write the storage version to the encoder
 	if _, err = encoder.EncodeUint8(StorageVersion); err != nil {

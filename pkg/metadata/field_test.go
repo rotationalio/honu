@@ -1,7 +1,6 @@
 package metadata_test
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -10,22 +9,25 @@ import (
 func TestField(t *testing.T) {
 	// Compute the size of a Field struct
 	var staticSize int
-	staticSize += binary.MaxVarintLen64 // Length of Name
-	staticSize += 1                     // Type (uint8) is fixed length.
-	staticSize += 16                    // Collection (ULID) is fixed length.
+	staticSize += 1  // Length of Name
+	staticSize += 1  // Type (uint8) is fixed length.
+	staticSize += 16 // Collection (ULID) is fixed length.
 
 	// Create a test generic case and execute the tests
 	testCase := &TestCase{
 		Name:        "Field",
 		Fixture:     "field.json",
 		StaticSize:  staticSize,
-		FixtureSize: 36,
+		FixtureSize: 27,
 		New:         func() TestObject { return &metadata.Field{} },
 	}
 
 	t.Run("StaticSize", testCase.TestStaticSize)
 	t.Run("VariableSize", testCase.TestVariableSize)
 	t.Run("Serialization", testCase.TestSerialization)
+	t.Run("Binary", testCase.TestBinary)
+	t.Run("Stream", testCase.TestStream)
+	t.Run("Reuse", testCase.TestReuse)
 }
 
 func TestFieldType(t *testing.T) {

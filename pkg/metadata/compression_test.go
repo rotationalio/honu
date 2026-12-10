@@ -1,7 +1,6 @@
 package metadata_test
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -9,21 +8,24 @@ import (
 
 func TestCompression(t *testing.T) {
 	var staticSize int
-	staticSize += 1                     // Algorithm (uint8)
-	staticSize += binary.MaxVarintLen64 // Level (int64)
+	staticSize += 1 // Algorithm (uint8)
+	staticSize += 1 // Level (int64)
 
 	// Create a test generic case and execute the tests
 	testCase := &TestCase{
 		Name:        "Compression",
 		Fixture:     "compression.json",
 		StaticSize:  staticSize,
-		FixtureSize: 11,
+		FixtureSize: 2,
 		New:         func() TestObject { return &metadata.Compression{} },
 	}
 
 	t.Run("StaticSize", testCase.TestStaticSize)
 	t.Run("VariableSize", testCase.TestVariableSize)
 	t.Run("Serialization", testCase.TestSerialization)
+	t.Run("Binary", testCase.TestBinary)
+	t.Run("Stream", testCase.TestStream)
+	t.Run("Reuse", testCase.TestReuse)
 }
 
 func TestCompressionAlgorithm(t *testing.T) {

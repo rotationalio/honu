@@ -1,6 +1,8 @@
 package metadata
 
 import (
+	"encoding"
+	"io"
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -20,22 +22,27 @@ type Version struct {
 	Created   time.Time       `json:"created" msg:"created"`
 }
 
-var _ lani.Encodable = (*Version)(nil)
-var _ lani.Decodable = (*Version)(nil)
-
-// The static size of a zero valued Version object; see TestVersionSize for details.
-const versionStaticSize = 12
+var (
+	_ lani.Encodable             = (*Version)(nil)
+	_ lani.Decodable             = (*Version)(nil)
+	_ encoding.BinaryMarshaler   = (*Version)(nil)
+	_ encoding.BinaryUnmarshaler = (*Version)(nil)
+	_ io.WriterTo                = (*Version)(nil)
+	_ io.ReaderFrom              = (*Version)(nil)
+)
 
 func (o *Version) Size() (s int) {
-	s = versionStaticSize
+	s = o.Scalar.Size()
+	s += o.Region.Size()
 
-	// Scalar is technically static, but we add its size here in case there are changes
-	// to the Scalar struct in the future (e.g. a promotion of integers).
-	s += o.Scalar.Size()
-
+	// Parent not nil bool followed by the parent scalar
+	s += 1
 	if o.Parent != nil {
 		s += o.Parent.Size()
 	}
+
+	s += 1 // Tombstone bool
+	s += lani.SizeTime(o.Created)
 	return
 }
 
@@ -100,4 +107,24 @@ func (o *Version) Decode(d *lani.Decoder) (err error) {
 	}
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Version) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Version) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Version) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Version) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }

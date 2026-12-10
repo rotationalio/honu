@@ -6,7 +6,11 @@
         "honudb",
         "confire",
         "bbolt",
-        "lani"
+        "lani",
+        "ulid",
+        "ulids",
+        "ULID",
+        "uvarint"
     ],
     "ignoreWords": [
         "honuagent",

@@ -3,7 +3,9 @@ package lani
 import (
 	"encoding/binary"
 	"io"
+	"math"
 	"time"
+	"uuid"
 
 	"go.rtnl.ai/ulid"
 )
@@ -38,13 +40,8 @@ func (d *Decoder) Decode() (out []byte, err error) {
 		return nil, nil
 	}
 
-	// Find the stop index:
+	// Find the stop index: readLength ensures that it is within the data.
 	j := d.i + rl
-
-	// Ensure we've got enough data for the read
-	if j > len(d.buf) {
-		return nil, io.ErrUnexpectedEOF
-	}
 
 	// Read the data
 	out = make([]byte, rl)
@@ -57,11 +54,18 @@ func (d *Decoder) Decode() (out []byte, err error) {
 
 // Decode a string frame from the underlying byte slice as a frame (see Decode).
 func (d *Decoder) DecodeString() (_ string, err error) {
-	var out []byte
-	if out, err = d.Decode(); err != nil {
+	var rl int
+	if rl, err = d.readLength(); err != nil {
 		return "", err
 	}
-	return string(out), nil
+
+	// Convert the bytes of the frame directly so that they are only copied once;
+	// readLength ensures that the frame is within the data.
+	out := string(d.buf[d.i : d.i+rl])
+
+	// Advance the read index
+	d.i += rl
+	return out, nil
 }
 
 // Decode a string slice from the underlying buffer where the string slice is a
@@ -123,7 +127,8 @@ func (d *Decoder) DecodeUint8() (uint8, error) {
 	return d.DecodeByte()
 }
 
-// Decode a uint32 from the underlying buffer
+// Decode a uint32 from the underlying buffer; a value that does not fit into 32
+// bits is an error and is not truncated.
 func (d *Decoder) DecodeUint32() (uint32, error) {
 	if d.i >= len(d.buf) {
 		return 0, io.EOF
@@ -135,9 +140,9 @@ func (d *Decoder) DecodeUint32() (uint32, error) {
 		j = len(d.buf)
 	}
 
-	// Decode the Uvarint
+	// Decode the Uvarint; its five bytes can hold up to 35 bits.
 	v, k := binary.Uvarint(d.buf[d.i:j])
-	if k <= 0 {
+	if k <= 0 || v > math.MaxUint32 {
 		return 0, ErrParseVarInt
 	}
 
@@ -189,20 +194,66 @@ func (d *Decoder) DecodeInt64() (int64, error) {
 	return v, nil
 }
 
-// Decode n fixed bytes from the buffer without using a frame
+// Decode n fixed bytes from the buffer without using a frame. Returns
+// ErrNegativeLength if n is negative and nil without an error if n is zero, even
+// when all of the data has been decoded, because no bytes are encoded for it.
+//
+// The slice that is returned is a copy of the bytes, as the slice returned by
+// Decode is: it does not alias the data that the decoder was created with, so it
+// can be retained and modified after that data is overwritten. ReadFrom relies on
+// this to decode from a read buffer that it reuses for the next frame.
 func (d *Decoder) DecodeFixed(n int) ([]byte, error) {
+	if n < 0 {
+		return nil, ErrNegativeLength
+	}
+
+	if n == 0 {
+		return nil, nil
+	}
+
 	if d.i >= len(d.buf) {
 		return nil, io.EOF
 	}
 
-	j := d.i + n
-	if j > len(d.buf) {
+	// Compare n to the bytes that remain: adding it to the index can overflow.
+	if n > len(d.buf)-d.i {
 		return nil, io.ErrUnexpectedEOF
 	}
 
-	out := d.buf[d.i:j]
+	// Copy the bytes; n has been checked against the data so it is safe to allocate.
+	out := make([]byte, n)
+	copy(out, d.buf[d.i:])
+
+	// Advance the read index
 	d.i += n
 	return out, nil
+}
+
+// Decode fixed bytes from the buffer into dst without using a frame and without
+// allocating: exactly len(dst) bytes are decoded, so a struct decodes an array
+// field in place with DecodeFixedTo(s.field[:]). As with DecodeFixed, nothing is
+// decoded and no error is returned if dst is empty, even when all of the data has
+// been decoded, because no bytes are encoded for it.
+//
+// If an error is returned then nothing has been decoded and dst is not modified:
+// io.EOF if all of the data has been decoded and io.ErrUnexpectedEOF if fewer
+// bytes than len(dst) remain.
+func (d *Decoder) DecodeFixedTo(dst []byte) error {
+	if len(dst) == 0 {
+		return nil
+	}
+
+	if d.i >= len(d.buf) {
+		return io.EOF
+	}
+
+	if len(dst) > len(d.buf)-d.i {
+		return io.ErrUnexpectedEOF
+	}
+
+	// Copy the bytes and advance the read index
+	d.i += copy(dst, d.buf[d.i:])
+	return nil
 }
 
 // Decode a ULID as 16 fixed bytes from the underlying buffer.
@@ -216,6 +267,21 @@ func (d *Decoder) DecodeULID() (ulid.ULID, error) {
 	}
 
 	out := ulid.ULID(d.buf[d.i : d.i+16])
+	d.i += 16
+	return out, nil
+}
+
+// Decode a UUID as 16 fixed bytes from the underlying buffer.
+func (d *Decoder) DecodeUUID() (uuid.UUID, error) {
+	if d.i >= len(d.buf) {
+		return uuid.UUID{}, io.EOF
+	}
+
+	if d.i+16 > len(d.buf) {
+		return uuid.UUID{}, io.ErrUnexpectedEOF
+	}
+
+	out := uuid.UUID(d.buf[d.i : d.i+16])
 	d.i += 16
 	return out, nil
 }
@@ -274,6 +340,15 @@ func (d *Decoder) readLength() (int, error) {
 	rl, k := binary.Uvarint(d.buf[d.i:j])
 	if k <= 0 {
 		return -1, ErrNoLength
+	}
+
+	// The length cannot be more than the bytes that remain after it: a frame is
+	// that many bytes, a string slice is at least one byte per string and a PID
+	// slice is 16 bytes per PID. Checking
+	// it here stops a malformed length from overflowing an int or sizing an
+	// allocation; the length is not read when it is longer than the data.
+	if rl > uint64(len(d.buf)-d.i-k) {
+		return -1, io.ErrUnexpectedEOF
 	}
 
 	// Advance the read index and return the read length

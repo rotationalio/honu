@@ -1,8 +1,11 @@
 package metadata_test
 
 import (
+	"bytes"
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -20,6 +23,10 @@ import (
 type TestObject interface {
 	lani.Encodable
 	lani.Decodable
+	encoding.BinaryMarshaler
+	encoding.BinaryUnmarshaler
+	io.WriterTo
+	io.ReaderFrom
 }
 
 type TestCase struct {
@@ -51,13 +58,102 @@ func (tc *TestCase) TestSerialization(t *testing.T) {
 	data, err := lani.Marshal(obj)
 	require.NoError(t, err, "could not marshal %s", tc.Name)
 
+	// lani requires Size to be exact; the frame is the uvarint size then the encoding.
+	size := obj.Size()
+	require.Len(t, data, lani.SizeUvarint(uint64(size))+size, "expected %s marshaled frame length to match its Size", tc.Name)
+
 	cmp := tc.New()
 	err = lani.Unmarshal(data, cmp)
 	require.NoError(t, err, "could not unmarshal %s", tc.Name)
 	require.Equal(t, obj, cmp, "deserialized %s does not match original", tc.Name)
 }
 
-func loadFixture(t *testing.T, name string, v interface{}) {
+// Tests the encoding.BinaryMarshaler and encoding.BinaryUnmarshaler interfaces.
+func (tc *TestCase) TestBinary(t *testing.T) {
+	t.Helper()
+	obj := tc.New()
+	loadFixture(t, tc.Fixture, obj)
+
+	data, err := obj.MarshalBinary()
+	require.NoError(t, err, "could not marshal %s as binary", tc.Name)
+
+	expected, err := lani.Marshal(obj)
+	require.NoError(t, err, "could not marshal %s with lani", tc.Name)
+	require.Equal(t, expected, data, "expected MarshalBinary to produce the same bytes as lani.Marshal for %s", tc.Name)
+
+	cmp := tc.New()
+	require.NoError(t, cmp.UnmarshalBinary(data), "could not unmarshal %s from binary", tc.Name)
+	require.Equal(t, obj, cmp, "binary unmarshaled %s does not match original", tc.Name)
+
+	// Trailing data must be rejected to detect corruption.
+	require.ErrorIs(t, tc.New().UnmarshalBinary(append(data, 0x00)), lani.ErrTrailingData, "expected trailing data after %s to be rejected", tc.Name)
+
+	// Truncated data must be rejected without a panic.
+	require.Error(t, tc.New().UnmarshalBinary(data[:len(data)-1]), "expected truncated %s data to be rejected", tc.Name)
+}
+
+// Tests the io.WriterTo and io.ReaderFrom interfaces by writing multiple frames to a
+// stream and reading them back in order.
+func (tc *TestCase) TestStream(t *testing.T) {
+	t.Helper()
+	objs := []TestObject{tc.New(), tc.New(), tc.New()}
+	loadFixture(t, tc.Fixture, objs[0])
+	loadFixture(t, tc.Fixture, objs[2])
+
+	var (
+		buf     bytes.Buffer
+		written int64
+	)
+
+	for _, obj := range objs {
+		n, err := obj.WriteTo(&buf)
+		require.NoError(t, err, "could not write %s to the stream", tc.Name)
+
+		size := obj.Size()
+		require.Equal(t, int64(lani.SizeUvarint(uint64(size))+size), n, "expected WriteTo to report the number of bytes in the %s frame", tc.Name)
+		written += n
+	}
+	require.Equal(t, written, int64(buf.Len()), "expected the stream to contain every byte written")
+
+	var read int64
+	for i, obj := range objs {
+		cmp := tc.New()
+		n, err := cmp.ReadFrom(&buf)
+		require.NoError(t, err, "could not read %s %d from the stream", tc.Name, i)
+		require.Equal(t, obj, cmp, "read %s %d does not match the original", tc.Name, i)
+		read += n
+	}
+	require.Equal(t, written, read, "expected ReadFrom to read exactly the bytes that were written")
+
+	// The stream is exhausted so no more frames can be read.
+	n, err := tc.New().ReadFrom(&buf)
+	require.ErrorIs(t, err, io.EOF, "expected io.EOF when no more %s frames are in the stream", tc.Name)
+	require.Zero(t, n, "expected no bytes to be read from an exhausted stream")
+}
+
+// Regression test: decoding into an object that was previously decoded must not
+// leave behind any state (e.g. list entries) from the previous decoding.
+func (tc *TestCase) TestReuse(t *testing.T) {
+	t.Helper()
+	obj := tc.New()
+	loadFixture(t, tc.Fixture, obj)
+
+	full, err := obj.MarshalBinary()
+	require.NoError(t, err, "could not marshal fixture %s", tc.Name)
+
+	empty, err := tc.New().MarshalBinary()
+	require.NoError(t, err, "could not marshal zero valued %s", tc.Name)
+
+	reused := tc.New()
+	require.NoError(t, reused.UnmarshalBinary(full), "could not unmarshal fixture %s", tc.Name)
+	require.NoError(t, reused.UnmarshalBinary(empty), "could not unmarshal zero valued %s into reused object", tc.Name)
+
+	expected := tc.New()
+	require.NoError(t, expected.UnmarshalBinary(empty), "could not unmarshal zero valued %s", tc.Name)
+	require.Equal(t, expected, reused, "expected reused %s to contain no state from the previous decoding", tc.Name)
+}
+
+func loadFixture(t *testing.T, name string, v any) {
 	path := filepath.Join("testdata", name)
 	f, err := os.Open(path)
 	require.NoError(t, err, "could not open %s", path)

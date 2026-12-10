@@ -1,8 +1,10 @@
 package metadata
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"go.rtnl.ai/honu/pkg/lani"
@@ -33,18 +35,21 @@ type Encryption struct {
 	SignatureAlgorithm  EncryptionAlgorithm `json:"signature_algorithm,omitempty" msg:"signature_algorithm,omitempty"`
 }
 
-var _ lani.Encodable = (*Encryption)(nil)
-var _ lani.Decodable = (*Encryption)(nil)
-
-// The static size of a zero valued Encryption object; see TestEncryptionSize for details.
-const encryptionStaticSize = 43
+var (
+	_ lani.Encodable             = (*Encryption)(nil)
+	_ lani.Decodable             = (*Encryption)(nil)
+	_ encoding.BinaryMarshaler   = (*Encryption)(nil)
+	_ encoding.BinaryUnmarshaler = (*Encryption)(nil)
+	_ io.WriterTo                = (*Encryption)(nil)
+	_ io.ReaderFrom              = (*Encryption)(nil)
+)
 
 func (o *Encryption) Size() (s int) {
-	s = encryptionStaticSize
-	s += len([]byte(o.PublicKeyID))
-	s += len(o.EncryptionKey)
-	s += len(o.HMACSecret)
-	s += len(o.Signature)
+	s += sizeBytes(len(o.PublicKeyID))
+	s += sizeBytes(len(o.EncryptionKey))
+	s += sizeBytes(len(o.HMACSecret))
+	s += sizeBytes(len(o.Signature))
+	s += 3 // SealingAlgorithm, EncryptionAlgorithm, SignatureAlgorithm (uint8)
 	return
 }
 
@@ -122,6 +127,26 @@ func (o *Encryption) Decode(d *lani.Decoder) (err error) {
 	o.SignatureAlgorithm = EncryptionAlgorithm(a)
 
 	return nil
+}
+
+// MarshalBinary implements encoding.BinaryMarshaler using lani.Marshal.
+func (o *Encryption) MarshalBinary() ([]byte, error) {
+	return lani.Marshal(o)
+}
+
+// UnmarshalBinary implements encoding.BinaryUnmarshaler using lani.Unmarshal.
+func (o *Encryption) UnmarshalBinary(data []byte) error {
+	return lani.Unmarshal(data, o)
+}
+
+// WriteTo implements io.WriterTo by writing a lani frame to w using lani.WriteTo.
+func (o *Encryption) WriteTo(w io.Writer) (int64, error) {
+	return lani.WriteTo(w, o)
+}
+
+// ReadFrom implements io.ReaderFrom by reading a lani frame from r using lani.ReadFrom.
+func (o *Encryption) ReadFrom(r io.Reader) (int64, error) {
+	return lani.ReadFrom(r, o)
 }
 
 func ParseEncryptionAlgorithm(s string) (EncryptionAlgorithm, error) {
