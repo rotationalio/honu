@@ -54,7 +54,7 @@ type Store struct {
 // opened and the existing data will be used. If the database does not exist, it will
 // be created. The Store can then be used by multiple goroutines, to sequence access
 // to disk.
-func Open(conf config.Config) (s *Store, err error) {
+func Open(conf *config.Config) (s *Store, err error) {
 	s = &Store{
 		conf: conf.Store,
 	}

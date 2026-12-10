@@ -4,57 +4,38 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/store"
 )
-
-func init() {
-	// Initialize zerolog with GCP logging requirements
-	zerolog.TimeFieldFormat = time.RFC3339
-	zerolog.TimestampFieldName = logger.GCPFieldKeyTime
-	zerolog.MessageFieldName = logger.GCPFieldKeyMsg
-
-	// Add the severity hook for GCP logging
-	var gcpHook logger.SeverityHook
-	log.Logger = zerolog.New(os.Stdout).Hook(gcpHook).With().Timestamp().Logger()
-}
 
 // Create a new Honu database server/replica instance using the specified configuration.
 // This function is the main entry point to initializing a honudb instance and should
 // be called rather than constructing a server directly. This method ensures that the
 // configuration is correctly loaded from the environment, that the logging defaults
 // are set correctly, and that any observability tools are correctly configured.
-func New(conf config.Config) (s *Server, err error) {
+func New(conf *config.Config) (s *Server, err error) {
 	// Load the default configuration from the environment
-	if conf.IsZero() {
+	if conf == nil {
 		if conf, err = config.New(); err != nil {
 			return nil, err
 		}
 	}
 
-	// Set the global level
-	zerolog.SetGlobalLevel(conf.GetLogLevel())
-
-	// Set human readable logging if specified.
-	if conf.ConsoleLog {
-		console := zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339}
-		log.Logger = zerolog.New(console).With().Timestamp().Logger()
-	}
+	// Configure the global logger (level, console, and google cloud logging).
+	logger.Configure(conf.Config)
 
 	// Create the server and prepare to serve.
 	s = &Server{
-		conf: conf,
+		conf: *conf,
 		errc: make(chan error, 1),
 	}
 
@@ -130,7 +111,7 @@ func (s *Server) Serve() (err error) {
 		}
 	}()
 
-	log.Info().Str("url", s.URL()).Msg("honu database server started")
+	logger.Info("honu database server started", slog.String("url", s.URL()))
 	return <-s.errc
 }
 
@@ -143,7 +124,7 @@ func (s *Server) serve(sock net.Listener) error {
 }
 
 func (s *Server) Shutdown() (err error) {
-	log.Info().Msg("gracefully shutting down honu database server")
+	logger.Info("gracefully shutting down honu database server")
 	s.SetStatus(false, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -164,7 +145,7 @@ func (s *Server) SetStatus(health, ready bool) {
 	s.healthy = health
 	s.ready = ready
 	s.Unlock()
-	log.Debug().Bool("health", health).Bool("ready", ready).Msg("server status set")
+	logger.Debug("server status set", slog.Bool("health", health), slog.Bool("ready", ready))
 }
 
 // URL returns the endpoint of the server as determined by the configuration and the

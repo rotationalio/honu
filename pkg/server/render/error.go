@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/rs/zerolog/log"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/mime"
 )
 
@@ -59,7 +59,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	}
 
 	if err != nil {
-		log.Error().Err(err).Msg("could not write error response")
+		logger.Error("could not write error response", logger.Err(err))
 		Text(statusError.Code, w, statusError.Reply.Error)
 	}
 }

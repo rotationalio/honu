@@ -1,17 +1,17 @@
 package main
 
 import (
-	"log"
 	"os"
 	"text/tabwriter"
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server"
 
 	"github.com/joho/godotenv"
-	confire "github.com/rotationalio/confire/usage"
 	"github.com/urfave/cli/v2"
+	confire "go.rtnl.ai/confire/usage"
 )
 
 func main() {
@@ -48,7 +48,7 @@ func main() {
 	}
 
 	if err := app.Run(os.Args); err != nil {
-		log.Fatal(err)
+		logger.Fatal("could not run honudb", logger.Err(err))
 	}
 }
 
@@ -57,13 +57,8 @@ func main() {
 //===========================================================================
 
 func serve(c *cli.Context) (err error) {
-	var conf config.Config
-	if conf, err = config.New(); err != nil {
-		return cli.Exit(err, 1)
-	}
-
 	var honu *server.Server
-	if honu, err = server.New(conf); err != nil {
+	if honu, err = server.New(nil); err != nil {
 		return cli.Exit(err, 1)
 	}
 
