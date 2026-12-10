@@ -72,6 +72,6 @@ func TestError(t *testing.T) {
 
 	t.Run("StringPanic", func(t *testing.T) {
 		m := MIME(65499)
-		require.Panics(t, func() { m.String() })
+		require.Panics(t, func() { _ = m.String() })
 	})
 }

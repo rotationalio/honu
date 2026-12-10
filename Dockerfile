@@ -1,5 +1,5 @@
 # Dynamic Builds
-ARG BUILDER_IMAGE=golang:1.25-bookworm
+ARG BUILDER_IMAGE=golang:1.27-bookworm
 ARG FINAL_IMAGE=debian:bookworm-slim
 
 # Build stage
