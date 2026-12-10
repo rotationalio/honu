@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"go.rtnl.ai/honu/pkg/lani"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 //===========================================================================
@@ -92,7 +92,7 @@ func (o *Metadata) Size() (s int) {
 		}
 	}
 
-	s += o.WriteRegions.Size()
+	s += sizeRegions(o.WriteRegions)
 
 	s += 1
 	if o.Publisher != nil {
@@ -173,7 +173,7 @@ func (o *Metadata) Encode(e *lani.Encoder) (n int, err error) {
 		n += m
 	}
 
-	if m, err = o.WriteRegions.Encode(e); err != nil {
+	if m, err = encodeRegions(e, o.WriteRegions); err != nil {
 		return n + m, err
 	}
 	n += m
@@ -281,7 +281,7 @@ func (o *Metadata) Decode(d *lani.Decoder) (err error) {
 		}
 	}
 
-	if err = o.WriteRegions.Decode(d); err != nil {
+	if o.WriteRegions, err = decodeRegions(d); err != nil {
 		return err
 	}
 

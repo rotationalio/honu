@@ -10,12 +10,12 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // Regression tests: collection metadata is stored as a system object keyed by the

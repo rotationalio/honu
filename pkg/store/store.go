@@ -9,11 +9,11 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/region"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // System collections, indexes, and users are used for internal database management and
