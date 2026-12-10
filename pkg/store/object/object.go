@@ -15,7 +15,7 @@ const StorageVersion uint8 = 1
 
 // An object is the serial data that's written to the underlying storage and is composed
 // of a one byte version indicator, the length of the document data, the document data,
-// and the metadata serialized in a format that can be easily unmarshaled and marshed
+// and the metadata serialized in a format that can be easily unmarshaled and marshaled
 // without requiring copying of data into multiple byte slices.
 type Object []byte
 

@@ -153,7 +153,8 @@ func (tc *TestCase) TestReuse(t *testing.T) {
 	require.Equal(t, expected, reused, "expected reused %s to contain no state from the previous decoding", tc.Name)
 }
 
-func loadFixture(t *testing.T, name string, v any) {
+func loadFixture(t testing.TB, name string, v any) {
+	t.Helper()
 	path := filepath.Join("testdata", name)
 	f, err := os.Open(path)
 	require.NoError(t, err, "could not open %s", path)
