@@ -5,6 +5,7 @@ import (
 
 	"go.rtnl.ai/confire"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/x/region"
 )
 
 // All environment variables will have this prefix unless otherwise defined in struct
@@ -20,7 +21,8 @@ type Config struct {
 	// The logger config is embedded (rather than a named field) so that confire uses
 	// the honu prefix for its environment variables, e.g. HONU_LOG_LEVEL.
 	logger.Config
-	PID          uint32        `required:"true" desc:"the unique process id for this replica"`
+	PID          uint32        `required:"true" desc:"the unique process id for this replica (must not be 0)"`
+	Region       region.Region `required:"true" desc:"the region this replica runs in, by name (e.g. gcp-us-east-1b) or code"`
 	Maintenance  bool          `default:"false" desc:"if true, the replica will start in maintenance mode"`
 	BindAddr     string        `split_words:"true" default:":3264" desc:"the ip address and port to bind the honu database server on"`
 	ReadTimeout  time.Duration `split_words:"true" default:"20s" desc:"amount of time allowed to read request headers before server decides the request is too slow"`
@@ -30,9 +32,8 @@ type Config struct {
 }
 
 type StoreConfig struct {
-	ReadOnly    bool   `default:"false" split_words:"false" desc:"open the the underlying data store in read-only mode"`
-	DataPath    string `required:"true" split_words:"true" desc:"path to directory where data is stored (created if it doesn't exist)"`
-	Concurrency uint32 `default:"1024" desc:"number of concurrent read/write locks allowed for managing transactions"`
+	ReadOnly bool   `default:"false" split_words:"false" desc:"open the underlying data store in read-only mode"`
+	DataPath string `required:"true" split_words:"true" desc:"path to the database file, which is created if missing; its directory must already exist"`
 }
 
 func New() (conf *Config, err error) {
@@ -45,6 +46,18 @@ func New() (conf *Config, err error) {
 
 // Custom validations are added here, particularly validations that require one or more
 // fields to be processed before the validation occurs.
+//
+// The PID and region identify the versions that this replica writes, so they are
+// checked here as well as by the required tags: a Config that is constructed directly
+// rather than loaded from the environment is only checked by Validate.
 func (c Config) Validate() (err error) {
+	if c.PID == 0 {
+		err = confire.Join(err, confire.Invalid("", "pid", "must not be 0, which is reserved for system versions"))
+	}
+
+	if c.Region == region.UNKNOWN {
+		err = confire.Join(err, confire.Invalid("", "region", "must be a known region other than UNKNOWN"))
+	}
+
 	return err
 }

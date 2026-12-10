@@ -24,5 +24,6 @@
 # PR Instructions
 - If working on shortcut story make sure the branch is sc-XXXX/feature where XXXX is the story number and feature is a slugified short description of the feature.
 - If working on a shortcut story make sure FIXES SC-XXXX is in the body of the git commit message.
+- When working on a story, make sure it is added to the current sprint, and assigned the owner Benjamin Bengfort if not already assigned, move it to the working on it column in shortcut. Ensure all stories being worked on have an effort estimate of 1, 2, 3, 5, 8, or 13 points.
 - Use conventional commits to describe the type of change, prefix the PR title with [FEAT] for features or [FIX] for bug fixes. You can also use the [CHORE], [DOCS], [STYLE], [REFACTOR], [PERF], and [TEST] prefixes where appropriate.
 - Always run `staticcheck ./...` and `go test -race ./...` before committing.

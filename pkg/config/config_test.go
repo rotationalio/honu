@@ -5,25 +5,27 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/confire"
 	"go.rtnl.ai/confire/contest"
 	"go.rtnl.ai/confire/env"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/x/region"
 )
 
 var testEnv = contest.Env{
-	"HONU_PID":               "24",
-	"HONU_MAINTENANCE":       "true",
-	"HONU_LOG_LEVEL":         "debug",
-	"HONU_CONSOLE_LOG":       "true",
-	"HONU_GOOGLE_LOG":        "true",
-	"HONU_BIND_ADDR":         "127.0.0.1:443",
-	"HONU_READ_TIMEOUT":      "2m",
-	"HONU_WRITE_TIMEOUT":     "4m",
-	"HONU_IDLE_TIMEOUT":      "60m",
-	"HONU_STORE_READONLY":    "true",
-	"HONU_STORE_DATA_PATH":   "/tmp/honu",
-	"HONU_STORE_CONCURRENCY": "512",
+	"HONU_PID":             "24",
+	"HONU_REGION":          "gcp-us-east-1b",
+	"HONU_MAINTENANCE":     "true",
+	"HONU_LOG_LEVEL":       "debug",
+	"HONU_CONSOLE_LOG":     "true",
+	"HONU_GOOGLE_LOG":      "true",
+	"HONU_BIND_ADDR":       "127.0.0.1:443",
+	"HONU_READ_TIMEOUT":    "2m",
+	"HONU_WRITE_TIMEOUT":   "4m",
+	"HONU_IDLE_TIMEOUT":    "60m",
+	"HONU_STORE_READONLY":  "true",
+	"HONU_STORE_DATA_PATH": "/tmp/honu",
 }
 
 // This config should always pass validation and should match the testEnv.
@@ -34,15 +36,15 @@ var validConfig = &config.Config{
 		GoogleLog:  true,
 	},
 	PID:          24,
+	Region:       region.GCP_US_EAST_1B,
 	Maintenance:  true,
 	BindAddr:     "127.0.0.1:443",
 	ReadTimeout:  2 * time.Minute,
 	WriteTimeout: 4 * time.Minute,
 	IdleTimeout:  60 * time.Minute,
 	Store: config.StoreConfig{
-		ReadOnly:    true,
-		DataPath:    "/tmp/honu",
-		Concurrency: 512,
+		ReadOnly: true,
+		DataPath: "/tmp/honu",
 	},
 }
 
@@ -60,7 +62,7 @@ func TestConfig(t *testing.T) {
 func TestDefaults(t *testing.T) {
 	// Clear all honu environment variables then set only the required ones.
 	t.Cleanup(testEnv.Clear())
-	t.Cleanup(testEnv.Set("HONU_PID", "HONU_STORE_DATA_PATH"))
+	t.Cleanup(testEnv.Set("HONU_PID", "HONU_REGION", "HONU_STORE_DATA_PATH"))
 
 	conf, err := config.New()
 	require.NoError(t, err, "expected config to be valid with only the required values set")
@@ -72,15 +74,15 @@ func TestDefaults(t *testing.T) {
 			GoogleLog:  false,
 		},
 		PID:          24,
+		Region:       region.GCP_US_EAST_1B,
 		Maintenance:  false,
 		BindAddr:     ":3264",
 		ReadTimeout:  20 * time.Second,
 		WriteTimeout: 20 * time.Second,
 		IdleTimeout:  10 * time.Minute,
 		Store: config.StoreConfig{
-			ReadOnly:    false,
-			DataPath:    "/tmp/honu",
-			Concurrency: 1024,
+			ReadOnly: false,
+			DataPath: "/tmp/honu",
 		},
 	}
 	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
@@ -94,8 +96,9 @@ func TestRequired(t *testing.T) {
 		missing []string
 	}{
 		{"PID", []string{"HONU_PID"}, []string{"PID"}},
+		{"Region", []string{"HONU_REGION"}, []string{"Region"}},
 		{"DataPath", []string{"HONU_STORE_DATA_PATH"}, []string{"DataPath"}},
-		{"Both", []string{"HONU_PID", "HONU_STORE_DATA_PATH"}, []string{"PID", "DataPath"}},
+		{"All", []string{"HONU_PID", "HONU_REGION", "HONU_STORE_DATA_PATH"}, []string{"PID", "Region", "DataPath"}},
 	}
 
 	for _, tc := range testCases {
@@ -124,7 +127,8 @@ func TestInvalid(t *testing.T) {
 		{"HONU_GOOGLE_LOG", "notabool"},
 		{"HONU_PID", "-1"},
 		{"HONU_READ_TIMEOUT", "20"},
-		{"HONU_STORE_CONCURRENCY", "many"},
+		{"HONU_REGION", "mars"},
+		{"HONU_REGION", "9999999"},
 	}
 
 	for _, tc := range testCases {
@@ -146,6 +150,79 @@ func TestInvalid(t *testing.T) {
 		_, err := config.New()
 		require.ErrorIs(t, err, logger.ErrUnknownLevel, "expected the log level decoder error to be wrapped")
 	})
+}
+
+func TestValidate(t *testing.T) {
+	// Validate is tested on configs constructed directly, since the store validates
+	// configs that were not loaded from the environment.
+	testCases := []struct {
+		name   string
+		pid    uint32
+		region region.Region
+		fields []string
+	}{
+		{"Valid", 24, region.GCP_US_EAST_1B, nil},
+		{"ZeroPID", 0, region.GCP_US_EAST_1B, []string{"pid"}},
+		{"UnknownRegion", 24, region.UNKNOWN, []string{"region"}},
+		{"Both", 0, region.UNKNOWN, []string{"pid", "region"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := *validConfig
+			conf.PID = tc.pid
+			conf.Region = tc.region
+
+			err := conf.Validate()
+			if len(tc.fields) == 0 {
+				require.NoError(t, err, "expected a config with a nonzero PID and a known region to be valid")
+				return
+			}
+
+			require.ElementsMatch(t, tc.fields, invalidFields(t, err), "expected every identity problem to be reported against its field")
+		})
+	}
+
+	t.Run("Environment", func(t *testing.T) {
+		// A zero PID or an UNKNOWN region set in the environment fails both the
+		// required check and Validate; the Validate error must be in the result.
+		envCases := []struct {
+			key   string
+			value string
+			issue string
+		}{
+			{"HONU_PID", "0", "pid must not be 0"},
+			{"HONU_REGION", "unknown", "region must be a known region other than UNKNOWN"},
+			{"HONU_REGION", "0", "region must be a known region other than UNKNOWN"},
+		}
+
+		for _, tc := range envCases {
+			t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+				t.Cleanup(testEnv.Set())
+				t.Cleanup(contest.Env{tc.key: tc.value}.Set())
+
+				conf, err := config.New()
+				require.ErrorContains(t, err, tc.issue, "expected config.New to report the Validate error for %s=%s", tc.key, tc.value)
+				require.Nil(t, conf, "expected no config to be returned when validation fails")
+			})
+		}
+	})
+}
+
+// Returns the fields named by a confire validation error, which is a single
+// InvalidConfig when there is one problem and ValidationErrors when there are more.
+func invalidFields(t *testing.T, err error) (fields []string) {
+	t.Helper()
+	if verrs, ok := confire.ValidationErrors(err); ok {
+		for _, verr := range verrs {
+			fields = append(fields, verr.Field())
+		}
+		return fields
+	}
+
+	cerr, ok := confire.InvalidConfig(err)
+	require.True(t, ok, "expected a confire validation error, got %T: %v", err, err)
+	return []string{cerr.Field()}
 }
 
 func TestEnvironmentVariables(t *testing.T) {

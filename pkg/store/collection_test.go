@@ -110,9 +110,8 @@ func openCollectionsStore(t *testing.T) *store.Store {
 	conf := config.Config{
 		PID: uint32(8),
 		Store: config.StoreConfig{
-			DataPath:    filepath.Join(t.TempDir(), "honu-test.db"),
-			ReadOnly:    false,
-			Concurrency: 16,
+			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			ReadOnly: false,
 		},
 	}
 

@@ -43,9 +43,8 @@ func TestWriteableStore(t *testing.T) {
 			WriteTimeout: 5 * time.Second,
 			IdleTimeout:  5 * time.Second,
 			Store: config.StoreConfig{
-				ReadOnly:    false,
-				DataPath:    filepath.Join(t.TempDir(), "honu-test.db"),
-				Concurrency: 128,
+				ReadOnly: false,
+				DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
 			},
 		},
 	}
@@ -75,9 +74,8 @@ func TestReadonlyStore(t *testing.T) {
 			WriteTimeout: 5 * time.Second,
 			IdleTimeout:  5 * time.Second,
 			Store: config.StoreConfig{
-				ReadOnly:    true,
-				DataPath:    filepath.Join(t.TempDir(), "honu-test.db"),
-				Concurrency: 128,
+				ReadOnly: true,
+				DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
 			},
 		},
 	}
@@ -188,9 +186,8 @@ func TestInitializedEmpty(t *testing.T) {
 	conf := config.Config{
 		PID: uint32(8),
 		Store: config.StoreConfig{
-			DataPath:    filepath.Join(t.TempDir(), "honu-test.db"),
-			ReadOnly:    false,
-			Concurrency: 16,
+			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			ReadOnly: false,
 		},
 	}
 
