@@ -330,14 +330,11 @@ func (s *Store) Has(identifier any) (exists bool, err error) {
 		}
 	}
 
-	// collectionID is the prefix, we need to look to see if any objects start with
-	// that prefix, because that will indicate that there is at least one version of
-	// the collection stored in the database.
-	cursor := collections.Cursor()
-	key, _ := cursor.Seek(collectionID[:])
-	exists = key != nil && bytes.HasPrefix(key, collectionID[:])
-
-	return exists, err
+	// The collection exists if at least one version of it is stored. Stored keys
+	// start with the key version byte, so the search uses the key prefix rather than
+	// the bare collection ID.
+	key, _ := latestVersion(collections, collectionID)
+	return key != nil, nil
 }
 
 // Collection returns the latest metadata version fo the specified collection using its
@@ -469,7 +466,7 @@ func (s *Store) Drop(identifier any) (err error) {
 }
 
 // Truncate a collection, removing all of its contained objects and versions, but
-// keeping the collection and its indexes intact. This is fundamenally different to the
+// keeping the collection and its indexes intact. This is fundamentally different to the
 // Collection.Empty method which adds a new tombstone version to remove objects from
 // the collection but keeps the version history intact.
 //

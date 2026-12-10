@@ -1,14 +1,12 @@
 package store
 
 import (
-	"bytes"
 	"log/slog"
 
 	"go.etcd.io/bbolt"
 	berrors "go.etcd.io/bbolt/errors"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
-	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -21,6 +19,7 @@ type Tx struct {
 	commitErr   error
 
 	// Collections metadata bucket and names index.
+	// cSpell: ignore cmbkt cmnames
 	cmbkt   *bbolt.Bucket
 	cmnames *bbolt.Bucket
 
@@ -110,33 +109,31 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 		return c, nil
 	}
 
-	// Initialize the collection and cache it
-	c = &Collection{
-		bkt: t.tx.Bucket(collectionID[:]),
+	// Get the latest version of the collection metadata. Stored keys start with the
+	// key version byte, so the search uses the key prefix rather than the bare ID.
+	key, data := latestVersion(t.cmbkt, collectionID)
+	if key == nil {
+		return nil, errors.ErrNoCollection
 	}
 
-	if c.bkt == nil {
-		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
+	c = &Collection{}
+	if err = object.UnmarshalSystem(object.Object(data), &c.Collection); err != nil {
+		logger.Error("failed to unmarshal collection metadata", logger.Err(err))
 		return nil, errors.ErrRepairCollection
 	}
 
-	// Get the latest metadata for the collection.
-	cursor := t.cmbkt.Cursor()
-	key, meta := cursor.Seek(collectionID[:])
-	if key != nil && bytes.HasPrefix(key, collectionID[:]) {
-		c.Collection = metadata.Collection{}
-		if err = object.UnmarshalSystem(object.Object(meta), &c.Collection); err != nil {
-			logger.Error("failed to unmarshal collection metadata", logger.Err(err))
-			return nil, errors.ErrRepairCollection
-		}
-	} else {
-		logger.Error("collection metadata does not exist", slog.String("collectionID", collectionID.String()))
+	// A dropped collection's latest version is a tombstone, and its bucket is deleted.
+	if c.IsTombstone() {
+		return nil, errors.ErrNoCollection
+	}
+
+	if c.bkt = t.tx.Bucket(collectionID[:]); c.bkt == nil {
+		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection
 	}
 
 	t.collections[collectionID] = c
 	return c, nil
-
 }
 
 // Has returns true if the object with the specified ID has any version (including

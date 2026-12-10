@@ -158,6 +158,81 @@ func TestReplicaIdentity(t *testing.T) {
 	}
 }
 
+// Regression: Store.Has and Tx.Collection searched with the bare collection ID, but
+// stored keys start with the key version byte, so Has never found a collection and
+// Tx.Collection returned ErrRepairCollection for a valid one. Tx.Collection also read
+// the first version of the collection instead of the latest.
+func TestCollectionLookups(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Give ducks three versions so that the lookups must find the latest one.
+	latest := putVersions(t, db, ducks.ID, 2)
+
+	// Geese is dropped so that a dropped collection can be looked up.
+	geese := &metadata.Collection{Name: "geese"}
+	require.NoError(t, db.New(geese), "could not create the geese collection")
+	require.NoError(t, db.Drop(geese.ID), "could not drop the geese collection")
+
+	t.Run("Has", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			identifier any
+			expected   bool
+		}{
+			{"by name", "ducks", true},
+			{"by ID", ducks.ID, true},
+			{"unknown name", "swans", false},
+			{"unknown ID", ulid.MakeSecure(), false},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				exists, err := db.Has(tc.identifier)
+				require.NoError(t, err, "expected Has to look up the collection without error")
+				require.Equal(t, tc.expected, exists, "expected Has to report whether the collection is stored")
+			})
+		}
+	})
+
+	t.Run("TxCollection", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			identifier any
+			err        error
+		}{
+			{"by name", "ducks", nil},
+			{"by ID", ducks.ID, nil},
+			{"unknown name", "swans", errors.ErrNoCollection},
+			{"unknown ID", ulid.MakeSecure(), errors.ErrNoCollection},
+			{"dropped by name", "geese", errors.ErrNoCollection},
+			{"dropped by ID", geese.ID, errors.ErrNoCollection},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+				require.NoError(t, err, "could not begin a read-only transaction")
+				defer tx.Rollback()
+
+				c, err := tx.Collection(tc.identifier)
+				if tc.err != nil {
+					require.ErrorIs(t, err, tc.err, "expected the lookup to fail with the expected error")
+					require.Nil(t, c, "expected no collection to be returned when the lookup fails")
+					return
+				}
+
+				require.NoError(t, err, "expected the transaction to open the collection")
+				require.Equal(t, ducks.ID, c.ID, "expected the transaction to open the requested collection")
+				require.Equal(t, latest.Version.Scalar, c.Version.Scalar, "expected the transaction to open the latest version of the collection")
+				require.Equal(t, latest.Flags, c.Flags, "expected the metadata of the latest version, not the first")
+			})
+		}
+	})
+}
+
 // The identity of the store opened by openCollectionsStore. These are variables
 // because the x/region package declares its regions as variables.
 var (
