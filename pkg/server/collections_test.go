@@ -1,0 +1,307 @@
+package server_test
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/api/v1"
+	honuerrors "go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/server"
+	"go.rtnl.ai/honu/pkg/store"
+	"go.rtnl.ai/ulid"
+)
+
+// Exercises the five collection routes (List, Create, Retrieve, Update, and Delete) in
+// every content type that the collection routes support. The steps run in order
+// against one server per content type, because each step depends on the state that
+// the steps before it leave behind.
+func TestCollections(t *testing.T) {
+	for _, codec := range codecs {
+		t.Run(codec.name, func(t *testing.T) {
+			srv, _ := newServer(t)
+			serve(t, srv)
+			c := &collectionsClient{srv: srv, codec: codec}
+
+			var created *metadata.Collection
+
+			t.Run("ListEmpty", func(t *testing.T) {
+				rep := c.do(t, http.MethodGet, "/v1/collections", nil)
+				c.requireStatus(t, rep, http.StatusOK)
+				require.Empty(t, codec.decodeList(t, rep.Body), "expected a new server to have no collections")
+			})
+
+			t.Run("Create", func(t *testing.T) {
+				rep := c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "ducks", Flags: 1})
+				c.requireStatus(t, rep, http.StatusCreated)
+
+				created = &metadata.Collection{}
+				codec.decode(t, rep.Body, created)
+				require.Equal(t, store.CollectionID("ducks"), created.ID, "expected the collection ID to be derived from its name")
+				require.Equal(t, "ducks", created.Name, "expected the created collection to have the requested name")
+				require.Equal(t, uint8(1), created.Flags, "expected the created collection to have the requested flags")
+				require.NotNil(t, created.Version, "expected the created collection to have a version")
+				require.Nil(t, created.Version.Parent, "expected the first version of the collection to have no parent")
+			})
+
+			t.Run("Retrieve", func(t *testing.T) {
+				for _, path := range []string{"/v1/collections/" + created.ID.String(), "/v1/collections/ducks"} {
+					rep := c.do(t, http.MethodGet, path, nil)
+					c.requireStatus(t, rep, http.StatusOK)
+
+					retrieved := &metadata.Collection{}
+					codec.decode(t, rep.Body, retrieved)
+					require.Equal(t, created.ID, retrieved.ID, "expected %s to retrieve the created collection", path)
+					require.Equal(t, created.Version.Scalar, retrieved.Version.Scalar, "expected %s to retrieve the latest version", path)
+				}
+			})
+
+			t.Run("Update", func(t *testing.T) {
+				// Update by name, then by ID, so that both forms of the route are used
+				// and the second update follows the first.
+				parent := created.Version.Scalar
+				for i, path := range []string{"/v1/collections/ducks", "/v1/collections/" + created.ID.String()} {
+					flags := uint8(i + 2)
+					rep := c.do(t, http.MethodPut, path, &metadata.Collection{Flags: flags})
+					c.requireStatus(t, rep, http.StatusOK)
+
+					updated := &metadata.Collection{}
+					codec.decode(t, rep.Body, updated)
+					require.Equal(t, created.ID, updated.ID, "expected %s to update the collection", path)
+					require.Equal(t, "ducks", updated.Name, "expected %s to keep the collection name", path)
+					require.Equal(t, flags, updated.Flags, "expected %s to update the flags", path)
+
+					// The update is stored as a new version whose parent is the version
+					// that it modified.
+					require.NotNil(t, updated.Version.Parent, "expected the update by %s to have a parent version", path)
+					require.Equal(t, parent, *updated.Version.Parent, "expected the update by %s to follow the previous version", path)
+					require.True(t, updated.Version.Scalar.After(&parent), "expected the update by %s to be a later version", path)
+
+					retrieved := &metadata.Collection{}
+					rep = c.do(t, http.MethodGet, "/v1/collections/ducks", nil)
+					c.requireStatus(t, rep, http.StatusOK)
+					codec.decode(t, rep.Body, retrieved)
+					require.Equal(t, updated.Version.Scalar, retrieved.Version.Scalar, "expected the update by %s to be the latest version", path)
+					require.Equal(t, flags, retrieved.Flags, "expected the update by %s to be stored", path)
+
+					parent = updated.Version.Scalar
+				}
+				created.Version.Scalar = parent
+			})
+
+			t.Run("List", func(t *testing.T) {
+				rep := c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"})
+				c.requireStatus(t, rep, http.StatusCreated)
+
+				rep = c.do(t, http.MethodGet, "/v1/collections", nil)
+				c.requireStatus(t, rep, http.StatusOK)
+
+				names := make(map[string]*metadata.Collection)
+				for _, collection := range codec.decodeList(t, rep.Body) {
+					names[collection.Name] = collection
+				}
+				require.Len(t, names, 2, "expected both collections to be listed once")
+				require.Contains(t, names, "geese", "expected the new collection to be listed")
+				require.Contains(t, names, "ducks", "expected the updated collection to be listed")
+				require.Equal(t, created.Version.Scalar, names["ducks"].Version.Scalar, "expected the latest version of ducks to be listed")
+			})
+
+			t.Run("Delete", func(t *testing.T) {
+				rep := c.do(t, http.MethodDelete, "/v1/collections/ducks?operation=drop", nil)
+				c.requireStatus(t, rep, http.StatusNoContent)
+				body, err := io.ReadAll(rep.Body)
+				require.NoError(t, err, "could not read the delete response body")
+				require.Empty(t, body, "expected the delete response to have no body")
+
+				rep = c.do(t, http.MethodGet, "/v1/collections/ducks", nil)
+				c.requireError(t, rep, honuerrors.ErrNoCollection)
+
+				rep = c.do(t, http.MethodGet, "/v1/collections", nil)
+				c.requireStatus(t, rep, http.StatusOK)
+				listed := codec.decodeList(t, rep.Body)
+				require.Len(t, listed, 1, "expected the dropped collection not to be listed")
+				require.Equal(t, "geese", listed[0].Name, "expected only the remaining collection to be listed")
+
+				// A dropped collection can be created again with the same name.
+				rep = c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "ducks"})
+				c.requireStatus(t, rep, http.StatusCreated)
+			})
+
+			t.Run("Errors", func(t *testing.T) {
+				tests := []struct {
+					name   string
+					method string
+					path   string
+					body   *metadata.Collection
+					err    error
+				}{
+					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, honuerrors.ErrCollectionExists},
+					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, honuerrors.ErrCreateID},
+					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, honuerrors.ErrNameChar},
+					{"retrieve unknown name", http.MethodGet, "/v1/collections/swans", nil, honuerrors.ErrNoCollection},
+					{"retrieve unknown ID", http.MethodGet, "/v1/collections/" + ulid.MakeSecure().String(), nil, honuerrors.ErrNoCollection},
+					{"rename by name", http.MethodPut, "/v1/collections/geese", &metadata.Collection{Name: "swans"}, honuerrors.ErrNameImmutable},
+					{"rename by ID", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{Name: "swans"}, honuerrors.ErrNameImmutable},
+					{"update ID mismatch", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{ID: store.CollectionID("ducks")}, honuerrors.ErrIDMismatch},
+					{"update unknown", http.MethodPut, "/v1/collections/swans", &metadata.Collection{}, honuerrors.ErrNoCollection},
+					{"drop unknown", http.MethodDelete, "/v1/collections/swans?operation=drop", nil, honuerrors.ErrNoCollection},
+					{"truncate", http.MethodDelete, "/v1/collections/geese?operation=truncate", nil, honuerrors.ErrNotImplemented},
+					{"delete without operation", http.MethodDelete, "/v1/collections/geese", nil, honuerrors.Status(http.StatusBadRequest, "missing operation parameter")},
+					{"delete invalid operation", http.MethodDelete, "/v1/collections/geese?operation=shred", nil, honuerrors.Status(http.StatusBadRequest, "invalid operation parameter")},
+				}
+
+				for _, tc := range tests {
+					t.Run(tc.name, func(t *testing.T) {
+						var body any
+						if tc.body != nil {
+							body = tc.body
+						}
+						rep := c.do(t, tc.method, tc.path, body)
+						c.requireError(t, rep, tc.err)
+					})
+				}
+			})
+		})
+	}
+}
+
+//===========================================================================
+// Codecs
+//===========================================================================
+
+// A codec writes request bodies and reads response bodies in one content type.
+type codec struct {
+	name        string
+	contentType mime.MIME
+	encode      func(t *testing.T, v any) []byte
+	decode      func(t *testing.T, body io.Reader, v any)
+	decodeList  func(t *testing.T, body io.Reader) []*metadata.Collection
+}
+
+var codecs = []codec{
+	{
+		name:        "JSON",
+		contentType: mime.JSON,
+		encode: func(t *testing.T, v any) []byte {
+			t.Helper()
+			data, err := json.Marshal(v)
+			require.NoError(t, err, "could not encode the request body as JSON")
+			return data
+		},
+		decode: func(t *testing.T, body io.Reader, v any) {
+			t.Helper()
+			require.NoError(t, json.NewDecoder(body).Decode(v), "expected the response body to be JSON")
+		},
+		decodeList: func(t *testing.T, body io.Reader) (out []*metadata.Collection) {
+			t.Helper()
+			data, err := io.ReadAll(body)
+			require.NoError(t, err, "could not read the response body")
+			require.NotEqual(t, "null", string(bytes.TrimSpace(data)), "expected a list to be a JSON array, not null")
+			require.NoError(t, json.Unmarshal(data, &out), "expected the response body to be a JSON array")
+			return out
+		},
+	},
+	{
+		name:        "Lani",
+		contentType: mime.HONU,
+		encode: func(t *testing.T, v any) []byte {
+			t.Helper()
+			encodable, ok := v.(lani.Encodable)
+			require.True(t, ok, "expected the request body to be lani encodable")
+			data, err := lani.Marshal(encodable)
+			require.NoError(t, err, "could not encode the request body as a lani frame")
+			return data
+		},
+		decode: func(t *testing.T, body io.Reader, v any) {
+			t.Helper()
+			decodable, ok := v.(lani.Decodable)
+			require.True(t, ok, "expected the response value to be lani decodable")
+			data, err := io.ReadAll(body)
+			require.NoError(t, err, "could not read the response body")
+			require.NoError(t, lani.Unmarshal(data, decodable), "expected the response body to be exactly one lani frame")
+		},
+		decodeList: func(t *testing.T, body io.Reader) (out []*metadata.Collection) {
+			t.Helper()
+			reader := bufio.NewReader(body)
+			for {
+				collection := &metadata.Collection{}
+				_, err := lani.ReadFrom(reader, collection)
+				if errors.Is(err, io.EOF) {
+					return out
+				}
+				require.NoError(t, err, "expected the response body to be a stream of lani frames")
+				out = append(out, collection)
+			}
+		},
+	},
+}
+
+//===========================================================================
+// Client Helpers
+//===========================================================================
+
+// Sends requests to the collection routes in the content type of its codec.
+type collectionsClient struct {
+	srv   *server.Server
+	codec codec
+}
+
+// Sends a request whose body, if not nil, is encoded with the codec, and accepts a
+// response in the codec's content type. The body is closed when the test ends.
+func (c *collectionsClient) do(t *testing.T, method, path string, body any) *http.Response {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(c.codec.encode(t, body))
+	}
+
+	req, err := http.NewRequest(method, c.srv.URL()+path, reader)
+	require.NoError(t, err, "could not create the %s %s request", method, path)
+	req.Header.Set("Accept", c.codec.contentType.String())
+	if body != nil {
+		req.Header.Set("Content-Type", c.codec.contentType.String())
+	}
+
+	rep, err := http.DefaultClient.Do(req)
+	require.NoError(t, err, "expected the server to respond to %s %s", method, path)
+	t.Cleanup(func() { rep.Body.Close() })
+	return rep
+}
+
+// Requires the status code, and that a response with a body is in the codec's content
+// type. If the status code does not match, the error reply is included in the message.
+func (c *collectionsClient) requireStatus(t *testing.T, rep *http.Response, code int) {
+	t.Helper()
+	if rep.StatusCode != code && rep.StatusCode >= 400 {
+		reply := &api.Reply{}
+		c.codec.decode(t, rep.Body, reply)
+		require.Equal(t, code, rep.StatusCode, "unexpected status code with error %q", reply.Error)
+	}
+
+	require.Equal(t, code, rep.StatusCode, "unexpected status code")
+	if code != http.StatusNoContent {
+		require.Equal(t, c.codec.contentType.ContentType(), rep.Header.Get("Content-Type"), "expected the response in the accepted content type")
+	}
+}
+
+// Requires that the response is the error reply for err, in the codec's content type.
+func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err error) {
+	t.Helper()
+	expected := &api.StatusError{}
+	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
+	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
+	require.Equal(t, c.codec.contentType.ContentType(), rep.Header.Get("Content-Type"), "expected the error reply in the accepted content type")
+
+	reply := &api.Reply{}
+	c.codec.decode(t, rep.Body, reply)
+	require.False(t, reply.Success, "expected the error reply not to be successful")
+	require.Contains(t, reply.Error, expected.Reply.Error, "expected the error reply to describe %v", err)
+}
