@@ -1,4 +1,6 @@
-package api
+// Package client implements the Go client for the HonuDB v1 REST API. The types that
+// are sent over the wire are defined in pkg/api/v1, which the server also uses.
+package client
 
 import (
 	"bytes"
@@ -9,22 +11,26 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"time"
 
-	"go.rtnl.ai/honu/pkg/api/v1/credentials"
+	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
 )
 
 const (
-	userAgent    = "HonuDB API Client/v1"
-	accept       = "application/json"
-	acceptLang   = "en-US,en"
-	acceptEncode = "gzip, deflate, br"
-	contentType  = "application/json; charset=utf-8"
+	userAgent   = "HonuDB API Client/v1"
+	accept      = "application/honu+lani"
+	acceptLang  = "en-US,en"
+	contentType = "application/honu+lani"
 )
+
+// Client defines the service interface for interacting with the HonuDB service.
+type Client interface {
+	Status(context.Context) (*api.StatusReply, error)
+	WaitForReady(context.Context) error
+}
 
 // New creates a new APIv1 client that implements the Client interface.
 func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
@@ -47,11 +53,6 @@ func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
 			CheckRedirect: nil,
 			Timeout:       30 * time.Second,
 		}
-
-		// Create cookie jar for CSRF
-		if c.client.Jar, err = cookiejar.New(nil); err != nil {
-			return nil, fmt.Errorf("could not create cookiejar: %w", err)
-		}
 	}
 
 	return c, nil
@@ -59,9 +60,8 @@ func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
 
 // APIv1 implements the v1 Client interface for making requests to a honudb replica.
 type APIv1 struct {
-	endpoint *url.URL                // the base url for all requests
-	client   *http.Client            // used to make http requests to the server
-	creds    credentials.Credentials // used to authenticate requests with the server
+	endpoint *url.URL     // the base url for all requests
+	client   *http.Client // used to make http requests to the server
 }
 
 // Ensure the APIv1 implements the Client interface
@@ -73,7 +73,7 @@ var _ Client = &APIv1{}
 
 const statusEP = "/v1/status"
 
-func (s *APIv1) Status(ctx context.Context) (out *StatusReply, err error) {
+func (s *APIv1) Status(ctx context.Context) (out *api.StatusReply, err error) {
 	// Make the HTTP request
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodGet, statusEP, nil, nil); err != nil {
@@ -93,7 +93,7 @@ func (s *APIv1) Status(ctx context.Context) (out *StatusReply, err error) {
 	}
 
 	// Deserialize the JSON data from the response
-	out = &StatusReply{}
+	out = &api.StatusReply{}
 	if err = json.NewDecoder(rep.Body).Decode(out); err != nil {
 		return nil, fmt.Errorf("could not deserialize status reply: %s", err)
 	}
@@ -137,7 +137,7 @@ func (s *APIv1) WaitForReady(ctx context.Context) (err error) {
 		defer rep.Body.Close()
 
 		if rep.StatusCode < 200 || rep.StatusCode >= 300 {
-			return false, &StatusError{Code: rep.StatusCode, Reply: Reply{Success: false, Error: http.StatusText(rep.StatusCode)}}
+			return false, &api.StatusError{Code: rep.StatusCode, Reply: api.Reply{Success: false, Error: http.StatusText(rep.StatusCode)}}
 		}
 		return true, nil
 	}
@@ -163,7 +163,7 @@ func (s *APIv1) WaitForReady(ctx context.Context) (err error) {
 // REST Resource Methods
 //===========================================================================
 
-func (s *APIv1) Create(ctx context.Context, endpoint string, in, out interface{}) (err error) {
+func (s *APIv1) Create(ctx context.Context, endpoint string, in, out any) (err error) {
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodPost, endpoint, in, nil); err != nil {
 		return err
@@ -175,7 +175,7 @@ func (s *APIv1) Create(ctx context.Context, endpoint string, in, out interface{}
 	return nil
 }
 
-func (s *APIv1) Detail(ctx context.Context, endpoint string, out interface{}) (err error) {
+func (s *APIv1) Retrieve(ctx context.Context, endpoint string, out any) (err error) {
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodGet, endpoint, nil, nil); err != nil {
 		return err
@@ -187,7 +187,7 @@ func (s *APIv1) Detail(ctx context.Context, endpoint string, out interface{}) (e
 	return nil
 }
 
-func (s *APIv1) Update(ctx context.Context, endpoint string, in, out interface{}) (err error) {
+func (s *APIv1) Update(ctx context.Context, endpoint string, in, out any) (err error) {
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodPut, endpoint, in, nil); err != nil {
 		return err
@@ -215,7 +215,7 @@ func (s *APIv1) Delete(ctx context.Context, endpoint string) (err error) {
 // Helper Methods
 //===========================================================================
 
-func (s *APIv1) NewRequest(ctx context.Context, method, path string, data interface{}, params *url.Values) (req *http.Request, err error) {
+func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, params *url.Values) (req *http.Request, err error) {
 	// Resolve the URL reference from the path
 	url := s.endpoint.ResolveReference(&url.URL{Path: path})
 	if params != nil && len(*params) > 0 {
@@ -242,7 +242,6 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data interf
 	req.Header.Add("User-Agent", userAgent)
 	req.Header.Add("Accept", accept)
 	req.Header.Add("Accept-Language", acceptLang)
-	req.Header.Add("Accept-Encoding", acceptEncode)
 	req.Header.Add("Content-Type", contentType)
 
 	// If there is a request ID on the context, set it on the request, otherwise generate one
@@ -252,31 +251,12 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data interf
 	}
 	req.Header.Add(tracing.RequestIDHeader, requestID)
 
-	// Add authentication and authorization header.
-	if s.creds != nil {
-		var token string
-		if token, err = s.creds.AccessToken(); err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	// Add CSRF protection if its available
-	if s.client.Jar != nil {
-		cookies := s.client.Jar.Cookies(url)
-		for _, cookie := range cookies {
-			if cookie.Name == "csrf_token" {
-				req.Header.Add("X-CSRF-TOKEN", cookie.Value)
-			}
-		}
-	}
-
 	return req, nil
 }
 
 // Do executes an http request against the server, performs error checking, and
 // deserializes the response data into the specified struct.
-func (s *APIv1) Do(req *http.Request, data interface{}, checkStatus bool) (rep *http.Response, err error) {
+func (s *APIv1) Do(req *http.Request, data any, checkStatus bool) (rep *http.Response, err error) {
 	if rep, err = s.client.Do(req); err != nil {
 		return rep, fmt.Errorf("could not execute request: %s", err)
 	}
@@ -286,7 +266,7 @@ func (s *APIv1) Do(req *http.Request, data interface{}, checkStatus bool) (rep *
 	if checkStatus {
 		if rep.StatusCode < 200 || rep.StatusCode >= 300 {
 			// Attempt to read the error response from JSON, if available
-			serr := &StatusError{
+			serr := &api.StatusError{
 				Code: rep.StatusCode,
 			}
 
@@ -294,7 +274,7 @@ func (s *APIv1) Do(req *http.Request, data interface{}, checkStatus bool) (rep *
 				return rep, serr
 			}
 
-			serr.Reply = Unsuccessful
+			serr.Reply = api.Unsuccessful
 			return rep, serr
 		}
 	}

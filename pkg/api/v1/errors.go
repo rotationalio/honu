@@ -19,7 +19,7 @@ var (
 )
 
 // Construct a new response for an error or simply return unsuccessful.
-func Error(err interface{}) Reply {
+func Error(err any) Reply {
 	if err == nil {
 		return Unsuccessful
 	}
