@@ -221,16 +221,7 @@ func (l *latest) before(prefix []byte) (k, v []byte) {
 
 // Positions the cursor on the last key that has the object ID prefix or sorts before it.
 func (l *latest) after(oid []byte) (k, v []byte) {
-	limit := keys.New(ulid.ULID(oid), nil).ObjectLimit()
-	if limit == nil {
-		// The object ID is all 0xff bytes, so its versions are the last keys.
-		return l.cursor.Last()
-	}
-
-	if k, _ = l.cursor.Seek(limit); k == nil {
-		return l.cursor.Last()
-	}
-	return l.cursor.Prev()
+	return seekLastOf(l.cursor, oid)
 }
 
 // Returns true if the object version is yielded by the iterator's options.
@@ -254,6 +245,21 @@ func (l *latest) set(k, v []byte) bool {
 func (l *latest) clear() bool {
 	l.key, l.value = nil, nil
 	return false
+}
+
+// Positions the cursor on the last key that has the object ID prefix or sorts before
+// it, which is the latest version of the object if the object has any versions.
+func seekLastOf(cursor *bbolt.Cursor, oid []byte) (k, v []byte) {
+	limit := keys.New(ulid.ULID(oid), nil).ObjectLimit()
+	if limit == nil {
+		// The object ID is all 0xff bytes, so its versions are the last keys.
+		return cursor.Last()
+	}
+
+	if k, _ = cursor.Seek(limit); k == nil {
+		return cursor.Last()
+	}
+	return cursor.Prev()
 }
 
 // Returns true if the key and value are a stored object version: nested buckets have a

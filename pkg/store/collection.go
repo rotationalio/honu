@@ -161,10 +161,17 @@ func (c *Collection) Metadata(id ulid.ULID, version *lamport.Scalar) (meta *meta
 	return meta, nil
 }
 
-// Returns an iterator of all versions of the object; iterating from the most recent
-// version to the oldest. Tombstone versions are included by the iterator.
-func (c *Collection) Versions() iterator.Iterator {
-	return iterator.Empty(errors.ErrNotImplemented)
+// Versions returns an iterator over every stored version of the object with the
+// specified ID, from the newest version to the oldest. Tombstones and destroy markers
+// are included. After a destroy, only the destroy marker and any later versions remain.
+//
+// The iterator is empty, without an error, if the object has no stored versions; use
+// Has to tell a missing object apart. Next moves to older versions and Prev to newer
+// ones (see iterator.Versions). The iterator must be released before the transaction
+// ends.
+func (c *Collection) Versions(id ulid.ULID) iterator.Iterator {
+	// Iterator.Versions expects an unpositioned cursor, so First() is not called here.
+	return iterator.Versions(c.bkt.Cursor(), id)
 }
 
 // Update an object by writing a new version whose parent is the latest version of the

@@ -1683,6 +1683,76 @@ func TestCollectionList(t *testing.T) {
 	})
 }
 
+func TestCollectionVersions(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	var (
+		updated   = writeHistory(t, db, ducks.ID, "green", "teal", "wood")
+		deleted   = writeHistory(t, db, ducks.ID, "green", "teal", deleteVersion)
+		recreated = writeHistory(t, db, ducks.ID, "green", deleteVersion, "teal")
+		destroyed = writeHistory(t, db, ducks.ID, "green", "teal")
+		created   = writeHistory(t, db, ducks.ID, "green", "teal", deleteVersion)
+	)
+
+	// The destroyed object keeps only its destroy marker; the created object is
+	// destroyed and then created again, so it keeps the marker and the later version.
+	for _, id := range []ulid.ULID{destroyed, created} {
+		err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(id) })
+		require.NoError(t, err, "could not destroy an object for the fixture")
+	}
+
+	err := writeObject(t, db, ducks.ID, func(c *store.Collection) error {
+		return c.Create(&metadata.Metadata{ObjectID: created}, []byte(`{"color":"mallard"}`))
+	})
+	require.NoError(t, err, "could not create the destroyed object again")
+
+	// A version listed by Versions: its version ID and whether it is a tombstone or a
+	// destroy marker.
+	type version struct {
+		vid       uint64
+		tombstone bool
+		destroyed bool
+	}
+
+	tests := []struct {
+		name     string
+		id       ulid.ULID
+		expected []version
+	}{
+		{name: "Updated", id: updated, expected: []version{{vid: 3}, {vid: 2}, {vid: 1}}},
+		{name: "Deleted", id: deleted, expected: []version{{vid: 3, tombstone: true}, {vid: 2}, {vid: 1}}},
+		{name: "Recreated", id: recreated, expected: []version{{vid: 3}, {vid: 2, tombstone: true}, {vid: 1}}},
+		{name: "Destroyed", id: destroyed, expected: []version{{vid: 3, tombstone: true, destroyed: true}}},
+		{name: "CreatedAfterDestroy", id: created, expected: []version{{vid: 5}, {vid: 4, tombstone: true, destroyed: true}}},
+		{name: "Missing", id: ulid.MakeSecure(), expected: nil},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			listed := readCollection(t, db, ducks.ID, func(c *store.Collection) (listed []version) {
+				iter := c.Versions(tc.id)
+				defer iter.Release()
+
+				for iter.Next() {
+					key := iter.Key()
+					require.Equal(t, tc.id, key.ObjectID(), "expected only versions of the requested object")
+
+					meta, err := iter.Object().Metadata()
+					require.NoError(t, err, "could not decode the metadata of a version")
+					require.Equal(t, key.Version(), meta.Version.Scalar, "expected the version to be stored under its key")
+					listed = append(listed, version{vid: key.Version().VID, tombstone: meta.IsTombstone(), destroyed: meta.IsDestroyed()})
+				}
+				require.NoError(t, iter.Error(), "expected no error iterating over the versions")
+				return listed
+			})
+			require.Equal(t, tc.expected, listed, "expected every version of the object from newest to oldest")
+		})
+	}
+}
+
 // Marks a delete in the history passed to writeHistory.
 const deleteVersion = "\x00delete"
 
