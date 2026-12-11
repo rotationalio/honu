@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/julienschmidt/httprouter"
+	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 )
 
@@ -14,33 +15,33 @@ func (s *Server) setupRoutes() (err error) {
 	}
 
 	// Kubernetes liveness probes added before middleware.
-	s.router.GET("/healthz", s.Healthz)
-	s.router.GET("/livez", s.Healthz)
-	s.router.GET("/readyz", s.Readyz)
+	s.router.Handler(http.MethodGet, "/healthz", handler.Func(s.Healthz))
+	s.router.Handler(http.MethodGet, "/livez", handler.Func(s.Healthz))
+	s.router.Handler(http.MethodGet, "/readyz", handler.Func(s.Readyz))
 
 	// API Routes
 	// Status/Heartbeat endpoint
-	s.addRoute(http.MethodGet, "/v1/status", s.Status, middleware...)
+	s.addRoute(http.MethodGet, "/v1/status", handler.Func(s.Status), middleware...)
 
 	// Collections resource
-	s.addRoute(http.MethodGet, "/v1/collections", s.ListCollections, middleware...)
-	s.addRoute(http.MethodPost, "/v1/collections", s.CreateCollection, middleware...)
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID", s.RetrieveCollection, middleware...)
-	s.addRoute(http.MethodPut, "/v1/collections/:collectionID", s.UpdateCollection, middleware...)
-	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID", s.DeleteCollection, middleware...)
+	s.addRoute(http.MethodGet, "/v1/collections", legacy(s.ListCollections), middleware...)
+	s.addRoute(http.MethodPost, "/v1/collections", legacy(s.CreateCollection), middleware...)
+	s.addRoute(http.MethodGet, "/v1/collections/:collectionID", legacy(s.RetrieveCollection), middleware...)
+	s.addRoute(http.MethodPut, "/v1/collections/:collectionID", legacy(s.UpdateCollection), middleware...)
+	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID", legacy(s.DeleteCollection), middleware...)
 
 	// Indexes resource
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes", s.ListIndexes, middleware...)
-	s.addRoute(http.MethodPost, "/v1/collections/:collectionID/indexes", s.CreateIndex, middleware...)
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes/:indexID", s.RetrieveIndex, middleware...)
-	s.addRoute(http.MethodPut, "/v1/collections/:collectionID/indexes/:indexID", s.UpdateIndex, middleware...)
-	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID/indexes/:indexID", s.DeleteIndex, middleware...)
+	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes", legacy(s.ListIndexes), middleware...)
+	s.addRoute(http.MethodPost, "/v1/collections/:collectionID/indexes", legacy(s.CreateIndex), middleware...)
+	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes/:indexID", legacy(s.RetrieveIndex), middleware...)
+	s.addRoute(http.MethodPut, "/v1/collections/:collectionID/indexes/:indexID", legacy(s.UpdateIndex), middleware...)
+	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID/indexes/:indexID", legacy(s.DeleteIndex), middleware...)
 
 	return nil
 }
 
-func (s *Server) addRoute(method, path string, h httprouter.Handle, m ...middleware.Middleware) {
-	s.router.Handler(method, path, middleware.Chain(legacy(h), m...))
+func (s *Server) addRoute(method, path string, h http.Handler, m ...middleware.Middleware) {
+	s.router.Handler(method, path, middleware.Chain(h, m...))
 }
 
 // Adapts an httprouter handle to an http.Handler so that it can be wrapped in the
