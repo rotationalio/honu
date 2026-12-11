@@ -4,7 +4,6 @@ go 1.27.4
 
 require (
 	github.com/joho/godotenv v1.5.1
-	github.com/julienschmidt/httprouter v1.3.0
 	github.com/stretchr/testify v1.11.1
 	github.com/tinylib/msgp v1.6.5
 	github.com/twmb/murmur3 v1.2.2

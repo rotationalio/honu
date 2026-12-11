@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/julienschmidt/httprouter"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/store"
@@ -52,11 +51,8 @@ func New(conf *config.Config) (s *Server, err error) {
 		return nil, err
 	}
 
-	// Create the httprouter
-	s.router = httprouter.New()
-	s.router.RedirectFixedPath = true
-	s.router.HandleMethodNotAllowed = true
-	s.router.RedirectTrailingSlash = true
+	// Create the router and register the routes
+	s.router = http.NewServeMux()
 	if err = s.setupRoutes(); err != nil {
 		s.db.Close()
 		return nil, err
@@ -89,7 +85,7 @@ type Server struct {
 	db          *store.Store
 	conf        config.Config
 	srv         *http.Server
-	router      *httprouter.Router
+	router      *http.ServeMux
 	url         *url.URL
 	started     time.Time
 	errc        chan error    // receives the error that Serve returns
