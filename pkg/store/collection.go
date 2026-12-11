@@ -63,14 +63,6 @@ func (c *Collection) Exists(id ulid.ULID) bool {
 	return key != nil && !object.Object(data).Tombstone()
 }
 
-// Empty the collection by adding a tombstone version to all of the objects in the
-// collection. These objects cannot be accessed directly any longer but their version
-// history is preserved. This is different from the Collection.Truncate method which
-// removes all objects and their versions from the collection.
-func (c *Collection) Empty() error {
-	return errors.ErrNotImplemented
-}
-
 // Create a new object in the collection. The store assigns a ULID as the object ID
 // unless the caller sets a 16 byte ObjectID, which lets callers keep their own IDs
 // (e.g. UUIDs). ErrAlreadyExists is returned if the latest version of the object is

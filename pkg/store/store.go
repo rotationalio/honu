@@ -507,6 +507,14 @@ func (s *Store) Truncate(identifier any) error {
 	return errors.ErrNotImplemented
 }
 
+// Empty the collection by adding a tombstone version to all of the objects in the
+// collection. These objects cannot be accessed directly any longer but their version
+// history is preserved. This is different from the Collection.Truncate method which
+// removes all objects and their versions from the collection.
+func (c *Collection) Empty() error {
+	return errors.ErrNotImplemented
+}
+
 // Returns the underlying engine that the store is using for persistence. This is
 // primarily used for testing and debugging purposes, and should be used with caution.
 func (s *Store) DB() *bbolt.DB {
