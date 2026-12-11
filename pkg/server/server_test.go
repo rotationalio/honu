@@ -44,14 +44,19 @@ func TestServeFromEnvironment(t *testing.T) {
 
 	srv, err := New(nil)
 	require.NoError(t, err, "could not create the server from environment config")
-	served := serve(t, srv)
+
+	// The test uses its own client so that it can close every connection that the
+	// client opened before the server shuts down (see below).
+	transport := &http.Transport{}
+	client := &http.Client{Transport: transport, Timeout: waitTimeout}
+	served := serveWith(t, srv, client)
 
 	// Create a collection over HTTP. A panic in the handler closes the connection, so
 	// the request fails instead of returning a response.
 	body, err := json.Marshal(&metadata.Collection{Name: "ducks"})
 	require.NoError(t, err, "could not marshal the collection request")
 
-	rep, err := http.Post(srv.URL()+"/v1/collections", "application/json", bytes.NewReader(body))
+	rep, err := client.Post(srv.URL()+"/v1/collections", "application/json", bytes.NewReader(body))
 	require.NoError(t, err, "expected the server to respond to the create collection request")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the collection to be created")
@@ -62,6 +67,14 @@ func TestServeFromEnvironment(t *testing.T) {
 	require.NotNil(t, created.Version, "expected the created collection to have a version")
 	require.Equal(t, uint32(24), created.Version.Scalar.PID, "expected the collection to be stamped with HONU_PID")
 	require.Equal(t, region.GCP_US_EAST_1B, created.Version.Region, "expected the collection to be stamped with HONU_REGION")
+
+	// The client can dial a connection for a request and then send the request on an
+	// idle connection that was freed first, leaving the dialed connection in its pool
+	// without a request. Shutdown waits up to five seconds for such a connection
+	// (StateNew, see net/http issue 22682), as long as the shutdown timeout, so the
+	// client's idle connections are closed first.
+	rep.Body.Close()
+	transport.CloseIdleConnections()
 
 	// Shut down so that the store is closed before the temporary directory is removed.
 	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
