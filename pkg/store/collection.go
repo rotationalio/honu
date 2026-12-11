@@ -34,7 +34,7 @@ type Collection struct {
 //===========================================================================
 
 // List all of the objects in the collection, returning an iterator that will allow the
-// caller to either simply iterate over the keys or to actually retreive the objects in
+// caller to either simply iterate over the keys or to actually retrieve the objects in
 // a memory-efficient manner.
 func (c *Collection) List() iterator.Iterator {
 	// Iterator.New expects an uninitialized cursor, so we don't call First() here.
@@ -127,21 +127,51 @@ func (c *Collection) Versions() iterator.Iterator {
 	return iterator.Empty(errors.ErrNotImplemented)
 }
 
-// Create a new version record of the object for the given key. If the object does not
-// already exist, it will return an error. Because of the replicated nature of Honu,
-// we can't guarantee that the object doesn't exist somewhere else in the cluster but
-// this will prevent updates locally until that created version is replicated.
+// Update an object by writing a new version whose parent is the latest version of the
+// object; every earlier version is kept. ErrNotFound is returned if the object has no
+// stored version or if its latest version is a tombstone (it was deleted). Because of
+// the replicated nature of Honu, we can't guarantee that the object doesn't exist
+// somewhere else in the cluster but this will prevent updates locally until that
+// created version is replicated.
 //
-// If expected is not nil, the update fails with a conflict unless the latest version
-// of the object is the expected version. A nil expected version skips the check.
+// If expected is not nil, ErrVersionConflict is returned unless the latest version of
+// the object is the expected version, so that a caller can make sure it is updating
+// the version that it read. A nil expected version skips the check.
+//
+// The object is identified by meta.ObjectID. The store sets the collection ID, version,
+// creation, and modification time; the creation time is kept from the latest version
+// and other values set in the metadata are overridden without error.
 //
 // NOTE: the metadata pointer will be modified to include the assigned version and
-// ID, and timestamps, so the caller can use the modified instance after the call.
+// timestamps, so the caller can use the modified instance after the call.
 func (c *Collection) Update(meta *metadata.Metadata, data []byte, expected *lamport.Scalar) (err error) {
 	if err = c.checkWritable(); err != nil {
 		return err
 	}
-	return nil
+
+	var prev *metadata.Metadata
+	if prev, err = c.latest(meta.ObjectID); err != nil {
+		return err
+	}
+
+	if expected != nil && !expected.Equals(&prev.Version.Scalar) {
+		return errors.ErrVersionConflict
+	}
+
+	// Set the fields that are managed by the store.
+	parent := prev.Version.Scalar
+	meta.CollectionID = c.ID
+	meta.Version = &metadata.Version{
+		Scalar:    c.pid.Next(&parent),
+		Region:    c.region,
+		Parent:    &parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	meta.Created = prev.Created
+	meta.Modified = meta.Version.Created
+
+	return c.put(meta, data)
 }
 
 // Delete an object from the collection by adding a tombstone version; the object will
@@ -165,6 +195,24 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Returns the metadata of the latest version of the object. ErrNotFound is returned if
+// the object has no stored version or if its latest version is a tombstone.
+func (c *Collection) latest(id ulid.ULID) (meta *metadata.Metadata, err error) {
+	key, data := latestVersion(c.bkt, id)
+	if key == nil {
+		return nil, errors.ErrNotFound
+	}
+
+	if meta, err = object.Object(data).Metadata(); err != nil {
+		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	}
+
+	if meta.IsTombstone() {
+		return nil, errors.ErrNotFound
+	}
+	return meta, nil
+}
 
 // Marshals the object and stores it under the key of its object ID and version. The
 // key is built from the metadata rather than with meta.Key(), which caches the key and

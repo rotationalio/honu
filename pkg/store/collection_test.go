@@ -855,6 +855,118 @@ func TestCollectionCreate(t *testing.T) {
 	})
 }
 
+func TestCollectionUpdate(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	green := []byte(`{"color":"green"}`)
+
+	// Returns the version with the given version ID stamped with the store's PID.
+	vers := func(vid uint64) *lamport.Scalar {
+		return &lamport.Scalar{PID: uint32(testPID), VID: vid}
+	}
+
+	t.Run("Updated", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			versions int
+			expected *lamport.Scalar
+			data     []byte
+		}{
+			{name: "NoExpectedVersion", versions: 1, expected: nil, data: []byte(`{"color":"mallard"}`)},
+			{name: "ExpectedVersion", versions: 1, expected: vers(1), data: []byte(`{"color":"teal"}`)},
+			{name: "LaterVersion", versions: 3, expected: vers(3), data: []byte(`{"color":"wood"}`)},
+			{name: "EmptyDocument", versions: 1, expected: nil, data: []byte{}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				putObjectVersions(t, db, ducks.ID, id, green, make([]bool, tc.versions)...)
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+
+				// Fields managed by the store are set to values that must be overridden.
+				stale := lamport.Scalar{PID: 99, VID: 42}
+				meta := &metadata.Metadata{
+					ObjectID:     id,
+					CollectionID: ulid.MakeSecure(),
+					Version:      &metadata.Version{Scalar: stale, Parent: &stale, Tombstone: true},
+					MIME:         "application/json",
+					Created:      time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC),
+				}
+
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Update(meta, tc.data, tc.expected) })
+				require.NoError(t, err, "could not update the object")
+
+				require.Equal(t, id, meta.ObjectID, "expected the object ID to be kept")
+				require.Equal(t, ducks.ID, meta.CollectionID, "expected the collection ID to be set by the store")
+				require.Equal(t, *vers(uint64(tc.versions + 1)), meta.Version.Scalar, "expected the next version to be stamped with the store's PID")
+				require.Equal(t, vers(uint64(tc.versions)), meta.Version.Parent, "expected the parent to be the previous latest version")
+				require.Equal(t, testRegion, meta.Version.Region, "expected the version to be stamped with the store's region")
+				require.False(t, meta.Version.Tombstone, "expected an updated object not to be a tombstone")
+				require.True(t, meta.Created.Equal(prior[0].meta.Created), "expected the object creation time to be kept from the previous version")
+				require.True(t, meta.Modified.Equal(meta.Version.Created), "expected the object modification time to be the version creation time")
+				require.True(t, meta.Modified.After(meta.Created), "expected the object to be modified after it was created")
+
+				versions := storedObjectVersions(t, db, ducks.ID, id)
+				require.Len(t, versions, tc.versions+1, "expected the update to add one version")
+
+				// Every earlier version is kept as it was.
+				for i, p := range prior {
+					require.Equal(t, p.meta.Version.Scalar, versions[i].meta.Version.Scalar, "expected earlier version %d to be kept", i)
+					require.Equal(t, p.data, versions[i].data, "expected the data of earlier version %d to be kept", i)
+				}
+
+				latest := versions[len(versions)-1]
+				require.Equal(t, meta.Version.Scalar, latest.meta.Version.Scalar, "expected the stored version to be the version returned to the caller")
+				require.Equal(t, "application/json", latest.meta.MIME, "expected caller metadata to be stored")
+				require.False(t, latest.tombstone, "expected the updated version not to be a tombstone")
+				if len(tc.data) == 0 {
+					require.Empty(t, latest.data, "expected the empty document to be stored")
+				} else {
+					require.Equal(t, tc.data, latest.data, "expected the new document to be stored")
+				}
+
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+				require.True(t, exists, "expected the updated object to exist")
+			})
+		}
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			tombstones []bool
+			expected   *lamport.Scalar
+			err        error
+		}{
+			{name: "Missing", tombstones: nil, expected: nil, err: errors.ErrNotFound},
+			{name: "MissingWithExpected", tombstones: nil, expected: vers(1), err: errors.ErrNotFound},
+			{name: "Deleted", tombstones: []bool{false, true}, expected: nil, err: errors.ErrNotFound},
+			{name: "DeletedWithExpected", tombstones: []bool{false, true}, expected: vers(2), err: errors.ErrNotFound},
+			{name: "StaleExpected", tombstones: []bool{false, false}, expected: vers(1), err: errors.ErrVersionConflict},
+			{name: "FutureExpected", tombstones: []bool{false}, expected: vers(2), err: errors.ErrVersionConflict},
+			{name: "OtherPID", tombstones: []bool{false}, expected: &lamport.Scalar{PID: uint32(testPID) + 1, VID: 1}, err: errors.ErrVersionConflict},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				if len(tc.tombstones) > 0 {
+					putObjectVersions(t, db, ducks.ID, id, green, tc.tombstones...)
+				}
+
+				meta := &metadata.Metadata{ObjectID: id}
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Update(meta, []byte(`{"color":"brown"}`), tc.expected) })
+				require.ErrorIs(t, err, tc.err, "expected the update to fail")
+				require.Len(t, storedObjectVersions(t, db, ducks.ID, id), len(tc.tombstones), "expected a failed update not to store a version")
+			})
+		}
+	})
+}
+
 // A stored version of an object, as read directly from the collection bucket.
 type storedObject struct {
 	meta      *metadata.Metadata
@@ -864,14 +976,23 @@ type storedObject struct {
 
 // Writes versions of the object directly to the collection bucket, so that tests do
 // not depend on the write methods. Each tombstone argument is one version, in order;
-// tombstone versions have no data and other versions store the data.
+// tombstone versions have no data and other versions store the data. The object
+// creation time of every version is the creation time of the first version.
 func putObjectVersions(t *testing.T, db *store.Store, collectionID, id ulid.ULID, data []byte, tombstones ...bool) {
 	t.Helper()
 	err := db.DB().Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(collectionID[:])
-		var parent *lamport.Scalar
+		var (
+			parent  *lamport.Scalar
+			created time.Time
+		)
 		for _, tombstone := range tombstones {
 			scalar := testPID.Next(parent)
+			now := time.Now()
+			if created.IsZero() {
+				created = now
+			}
+
 			meta := &metadata.Metadata{
 				ObjectID:     id,
 				CollectionID: collectionID,
@@ -880,8 +1001,10 @@ func putObjectVersions(t *testing.T, db *store.Store, collectionID, id ulid.ULID
 					Region:    testRegion,
 					Parent:    parent,
 					Tombstone: tombstone,
-					Created:   time.Now(),
+					Created:   now,
 				},
+				Created:  created,
+				Modified: now,
 			}
 
 			var vdata []byte

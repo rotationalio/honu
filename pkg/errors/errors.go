@@ -21,6 +21,7 @@ var (
 	ErrClosed               = Status(http.StatusGone, "database engine has been closed")
 	ErrTxClosed             = Status(http.StatusGone, "transaction has already been committed or rolled back")
 	ErrAlreadyExists        = Status(http.StatusConflict, "specified key already exists")
+	ErrVersionConflict      = Status(http.StatusConflict, "latest version of the object is not the expected version")
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
 	ErrCollectionExists     = Status(http.StatusConflict, "collection with specified name already exists")
 	ErrCollectionIdentifier = Status(http.StatusBadRequest, "collection identifier must be a name or ULID")
