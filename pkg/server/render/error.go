@@ -51,6 +51,8 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	switch renderer.contentType {
 	case mime.MSGPACK, mime.OCTET_STREAM:
 		err = MsgPack(statusError.Code, w, &statusError.Reply)
+	case mime.HONU:
+		err = Lani(statusError.Code, w, &statusError.Reply)
 	case mime.JSON, mime.ANY:
 		err = JSON(statusError.Code, w, &statusError.Reply)
 	default:

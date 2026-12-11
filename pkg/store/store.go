@@ -22,12 +22,11 @@ import (
 // after September, 2025). These IDs are hardcoded to ensure that they are always
 // available and do not change between database instances.
 var (
-	SystemPrefix          = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
-	SystemHonuAgent       = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
-	SystemCollections     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
-	SystemReplicas        = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
-	SystemAccessControl   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
-	SystemCollectionNames = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6e, 0x61, 0x6d, 0x65, 0x69, 0x64, 0x78})
+	SystemPrefix        = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
+	SystemHonuAgent     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
+	SystemCollections   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
+	SystemReplicas      = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
+	SystemAccessControl = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
 )
 
 // Store implements local database functionality for interaction with objects and their
@@ -183,8 +182,8 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	var prefix []byte
 	cursor := bucket.Cursor()
 	for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
-		// Skip nested buckets such as the name index, which have nil values, and
-		// any key that is not a collection version key.
+		// Skip nested buckets, which have nil values, and any key that is not a
+		// collection version key.
 		if data == nil || keys.Key(key).Check() != nil {
 			continue
 		}
@@ -211,9 +210,15 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	return collections, nil
 }
 
-// Creates a new collection with the given name and associates it with a unique ID.
-// The name is case-insensitive and should be unique within the store. It must contain
-// only no spaces or punctuation and cannot start with a number.
+// Creates a new collection with the given name. The collection ID is derived from the
+// name (see CollectionID), so replicas that create the same collection independently
+// agree on its ID. The name is case-sensitive and must be unique within the store. It
+// must not contain spaces or punctuation other than underscores and dashes, and cannot
+// start with a number or a dash.
+//
+// If a collection with the same name was dropped, the new collection is written as the
+// next version after the tombstone, so that the creation replicates as a newer version
+// than the drop. ErrCollectionExists is returned if the collection already exists.
 //
 // This method will set the collection version, ID, creation, and modification time;
 // any data already set in the collection info will be overridden without error.
@@ -236,18 +241,6 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 		return errors.ErrCreateID
 	}
 
-	// Update the collection info to set the ID and creation time.
-	info.ID = ulid.MakeSecure()
-	info.Version = &metadata.Version{
-		Scalar:    s.pid.Next(nil),
-		Region:    s.region,
-		Parent:    nil,
-		Tombstone: false,
-		Created:   time.Now(),
-	}
-	info.Created = info.Version.Created
-	info.Modified = info.Version.Created
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
@@ -257,18 +250,35 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	// Get the collections bucket to create the new collection info in.
 	// No nil checks are required because if not initialized correctly a nil panic will occur.
 	collections := tx.Bucket(SystemCollections[:])
-	nameIndex := collections.Bucket(SystemCollectionNames[:])
 
-	// Ensure the collection name is unique by checking the name index.
-	// NOTE: the collection ID should be unique by ULID generation.
-	if v := nameIndex.Get([]byte(info.Name)); v != nil {
-		return errors.ErrCollectionExists
+	// The ID is derived from the name, so a stored version with this ID is either this
+	// collection or one that was dropped. A live collection with a different name has
+	// a colliding hash and blocks the creation too.
+	info.ID = CollectionID(info.Name)
+
+	var prev *metadata.Collection
+	if prev, err = latestCollectionVersion(collections, info.ID); err != nil {
+		return err
 	}
 
-	// Add name to the name index.
-	if err = nameIndex.Put([]byte(info.Name), info.ID[:]); err != nil {
-		return fmt.Errorf("could not index collection name %s: %w", info.Name, err)
+	var parent *lamport.Scalar
+	if prev != nil {
+		if !prev.IsTombstone() {
+			return errors.ErrCollectionExists
+		}
+		parent = &prev.Version.Scalar
 	}
+
+	// Update the collection info to set the version and creation time.
+	info.Version = &metadata.Version{
+		Scalar:    s.pid.Next(parent),
+		Region:    s.region,
+		Parent:    parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	info.Created = info.Version.Created
+	info.Modified = info.Version.Created
 
 	// Encode the collection metadata to store in the database.
 	var data object.Object
@@ -299,59 +309,108 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 }
 
 // Has returns true if the collection with the specified ID or name exists in the store.
+// A dropped collection does not exist, even though its tombstone version is stored.
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Has(identifier any) (exists bool, err error) {
-	var (
-		collectionID   ulid.ULID
-		collectionName string
-	)
-
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
-		return false, err
-	}
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(false); err != nil {
 		return false, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 
-	collections := tx.Bucket(SystemCollections[:])
-
-	// If a name was provided, look up the ID first.
-	if collectionID.IsZero() {
-		nameIndex := collections.Bucket(SystemCollectionNames[:])
-		if v := nameIndex.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
+	if _, err = lookupCollection(tx.Bucket(SystemCollections[:]), identifier); err != nil {
+		if errors.Is(err, errors.ErrNoCollection) {
 			return false, nil
 		}
+		return false, err
 	}
-
-	// collectionID is the prefix, we need to look to see if any objects start with
-	// that prefix, because that will indicate that there is at least one version of
-	// the collection stored in the database.
-	cursor := collections.Cursor()
-	key, _ := cursor.Seek(collectionID[:])
-	exists = key != nil && bytes.HasPrefix(key, collectionID[:])
-
-	return exists, err
+	return true, nil
 }
 
-// Collection returns the latest metadata version fo the specified collection using its
-// identifier (e.g. either the collection ID or name). If the collection does not exist,
-// an ErrNoCollection error is returned.
+// Collection returns the latest metadata version of the specified collection using its
+// identifier (e.g. either the collection ID or name). If the collection does not exist
+// or has been dropped, an ErrNoCollection error is returned.
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Collection(identifier any) (info *metadata.Collection, err error) {
-	return info, nil
+	var tx *bbolt.Tx
+	if tx, err = s.db.Begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	return lookupCollection(tx.Bucket(SystemCollections[:]), identifier)
 }
 
-// Modifies the metadata of an existing collection; the collection should either have
-// an ID or a name for reference and must already exist in the store.
-func (s *Store) Modify(info *metadata.Collection) error {
-	return errors.ErrNotImplemented
+// Modifies the metadata of an existing collection by writing a new version whose parent
+// is the current version. The collection is identified by its ID if one is set and by
+// its name otherwise. ErrNoCollection is returned if the collection does not exist or
+// has been dropped.
+//
+// Collection names are immutable because the ID is derived from the name, so
+// ErrNameImmutable is returned if the name is set and differs from the stored name.
+// The store sets the ID, name, version, creation, and modification time; values set in
+// the collection info are overridden without error. The stored indexes are kept and
+// any indexes in the info are ignored, since creating or dropping an index requires
+// building or deleting its bucket.
+//
+// NOTE: the info is modified to hold the new version, so the caller can use it after
+// the call.
+// TODO: check permissions and ACLs to ensure the user is allowed to modify the collection.
+func (s *Store) Modify(info *metadata.Collection) (err error) {
+	// Readonly checks
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var identifier any = info.Name
+	if !info.ID.IsZero() {
+		identifier = info.ID
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.db.Begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	collections := tx.Bucket(SystemCollections[:])
+
+	var prev *metadata.Collection
+	if prev, err = lookupCollection(collections, identifier); err != nil {
+		return err
+	}
+
+	// A rename can only be detected when the collection is identified by its ID; a
+	// lookup by name only finds a collection that has that name.
+	if info.Name != "" && info.Name != prev.Name {
+		return errors.ErrNameImmutable
+	}
+
+	// Set the fields that are managed by the store.
+	info.ID = prev.ID
+	info.Name = prev.Name
+	info.Indexes = prev.Indexes
+	info.Created = prev.Created
+	info.Version = &metadata.Version{
+		Scalar:    s.pid.Next(&prev.Version.Scalar),
+		Region:    s.region,
+		Parent:    &prev.Version.Scalar,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	info.Modified = info.Version.Created
+
+	var data object.Object
+	if data, err = object.MarshalSystem(info); err != nil {
+		return fmt.Errorf("could not marshal collection metadata %s: %w", info.Name, err)
+	}
+
+	key := keys.New(info.ID, &info.Version.Scalar)
+	if err = collections.Put(key, data); err != nil {
+		return fmt.Errorf("could not store collection metadata %s: %w", info.Name, err)
+	}
+
+	return tx.Commit()
 }
 
 // Drop a collection, removing it from the store and deleting all of its contained
@@ -378,17 +437,6 @@ func (s *Store) Modify(info *metadata.Collection) error {
 //
 // TODO: check permissions and ACLs to ensure the user is allowed to drop the collection.
 func (s *Store) Drop(identifier any) (err error) {
-	var (
-		collectionID   ulid.ULID
-		collectionName string
-	)
-
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
-		return err
-	}
-
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
@@ -397,37 +445,13 @@ func (s *Store) Drop(identifier any) (err error) {
 
 	collections := tx.Bucket(SystemCollections[:])
 
-	// If a name was provided, look up the ID first.
-	if collectionID.IsZero() {
-		nameIndex := collections.Bucket(SystemCollectionNames[:])
-		if v := nameIndex.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
-			return errors.ErrNoCollection
-		}
-	}
-
 	// Fetch the latest version of the collection meta so that the tombstone is the
-	// next version after it. A collection whose latest version is a tombstone has
-	// already been dropped.
-	var meta metadata.Collection
-	if key, data := latestVersion(collections, collectionID); key == nil {
-		return errors.ErrNoCollection
-	} else {
-		if err = object.UnmarshalSystem(object.Object(data), &meta); err != nil {
-			return fmt.Errorf("could not unmarshal collection meta: %w", err)
-		}
+	// next version after it. A collection that has already been dropped is not found.
+	var meta *metadata.Collection
+	if meta, err = lookupCollection(collections, identifier); err != nil {
+		return err
 	}
-
-	if meta.IsTombstone() {
-		return errors.ErrNoCollection
-	}
-
-	// Remove the name from the name index.
-	nameIndex := collections.Bucket(SystemCollectionNames[:])
-	if err = nameIndex.Delete([]byte(meta.Name)); err != nil {
-		return fmt.Errorf("could not remove collection name from index: %w", err)
-	}
+	collectionID := meta.ID
 
 	// Delete all collection versions. The keys are collected first because deleting
 	// from the bucket while iterating over it with a cursor can skip keys.
@@ -449,7 +473,7 @@ func (s *Store) Drop(identifier any) (err error) {
 	meta.Tombstone(s.pid, s.region)
 
 	var tdata object.Object
-	if tdata, err = object.MarshalSystem(&meta); err != nil {
+	if tdata, err = object.MarshalSystem(meta); err != nil {
 		return fmt.Errorf("could not marshal tombstone collection meta: %w", err)
 	}
 
@@ -469,7 +493,7 @@ func (s *Store) Drop(identifier any) (err error) {
 }
 
 // Truncate a collection, removing all of its contained objects and versions, but
-// keeping the collection and its indexes intact. This is fundamenally different to the
+// keeping the collection and its indexes intact. This is fundamentally different to the
 // Collection.Empty method which adds a new tombstone version to remove objects from
 // the collection but keeps the version history intact.
 //
@@ -501,25 +525,8 @@ func defaultCollections() []*metadata.Collection {
 				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
 				Created: now,
 			},
-			Owner: SystemHonuAgent,
-			Group: SystemHonuAgent,
-			Indexes: []*metadata.Index{
-				{
-					ID:   SystemCollectionNames,
-					Name: "honu_collections_unique_name",
-					Type: metadata.UNIQUE,
-					Field: &metadata.Field{
-						Name:       "name",
-						Type:       metadata.StringField,
-						Collection: SystemCollections,
-					},
-					Ref: &metadata.Field{
-						Name:       "id",
-						Type:       metadata.ULIDField,
-						Collection: SystemCollections,
-					},
-				},
-			},
+			Owner:    SystemHonuAgent,
+			Group:    SystemHonuAgent,
 			Created:  now,
 			Modified: now,
 		},

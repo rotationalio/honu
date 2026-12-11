@@ -2,10 +2,12 @@ package store
 
 import (
 	"bytes"
+	"log/slog"
 	"time"
 
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/iterator"
 	"go.rtnl.ai/honu/pkg/store/keys"
@@ -147,6 +149,82 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Returns the ID of the collection with the specified identifier (an ID or a name),
+// without checking that the collection exists or has been dropped. A name is resolved
+// by deriving its ID (see CollectionID), and is also returned so that the caller can
+// check that the stored collection has that name (see matchesName).
+func resolveCollectionID(identifier any) (collectionID ulid.ULID, name string, err error) {
+	if collectionID, name, err = collectionIdentifier(identifier); err != nil {
+		return ulid.Zero, "", err
+	}
+
+	if collectionID.IsZero() {
+		collectionID = CollectionID(name)
+	}
+	return collectionID, name, nil
+}
+
+// Returns true if the collection was looked up by ID (name is empty) or if its name is
+// the name it was looked up by. Two names can derive the same ID if their hashes
+// collide, and a lookup by one name must not return the collection with the other.
+func matchesName(meta *metadata.Collection, name string) bool {
+	return name == "" || meta.Name == name
+}
+
+// Returns the latest stored version of the collection with the specified ID, which
+// may be a tombstone, or nil if no version is stored. ErrRepairCollection is returned
+// if the version cannot be decoded.
+func latestCollectionVersion(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *metadata.Collection, err error) {
+	key, data := latestVersion(collections, collectionID)
+	if key == nil {
+		return nil, nil
+	}
+
+	meta = &metadata.Collection{}
+	if err = object.UnmarshalSystem(object.Object(data), meta); err != nil {
+		logger.Error("failed to unmarshal collection metadata", slog.String("collectionID", collectionID.String()), logger.Err(err))
+		return nil, errors.ErrRepairCollection
+	}
+	return meta, nil
+}
+
+// Returns the latest version of the collection with the specified ID. ErrNoCollection
+// is returned if no version is stored or if the latest version is a tombstone (the
+// collection was dropped), and ErrRepairCollection if the version cannot be decoded.
+func latestCollection(collections *bbolt.Bucket, collectionID ulid.ULID) (meta *metadata.Collection, err error) {
+	if meta, err = latestCollectionVersion(collections, collectionID); err != nil {
+		return nil, err
+	}
+
+	if meta == nil || meta.IsTombstone() {
+		return nil, errors.ErrNoCollection
+	}
+	return meta, nil
+}
+
+// Returns the latest version of the collection with the specified identifier (an ID
+// or a name). ErrNoCollection is returned if the collection does not exist or has been
+// dropped.
+func lookupCollection(collections *bbolt.Bucket, identifier any) (meta *metadata.Collection, err error) {
+	var (
+		collectionID ulid.ULID
+		name         string
+	)
+
+	if collectionID, name, err = resolveCollectionID(identifier); err != nil {
+		return nil, err
+	}
+
+	if meta, err = latestCollection(collections, collectionID); err != nil {
+		return nil, err
+	}
+
+	if !matchesName(meta, name) {
+		return nil, errors.ErrNoCollection
+	}
+	return meta, nil
+}
 
 // Returns either an ULID or a name from the specified identifier, returning an error
 // if the identifier is not valid (e.g. zero valued or not a collection name).

@@ -1,14 +1,15 @@
 package mime
 
 import (
+	"bufio"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/lani"
 )
 
 const (
@@ -39,6 +40,8 @@ func Bind(w http.ResponseWriter, r *http.Request, dst any) (err error) {
 		return bindJSON(r.Body, dst)
 	case MSGPACK:
 		return bindMsgPack(r.Body, dst)
+	case HONU:
+		return bindLani(r.Body, dst)
 	default:
 		return errors.Status(http.StatusUnsupportedMediaType, "unsupported content type for request body")
 	}
@@ -56,6 +59,14 @@ func BindJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 // is not set, or if the content type is not application/msgpack, an error is returned.
 func BindMsgPack(w http.ResponseWriter, r *http.Request, dst any) error {
 	return bind(MSGPACK, bindMsgPack, w, r, dst)
+}
+
+// Bind the lani payload from the request to the destination structure. This method
+// requires that the Content-Type header is set to application/honu+lani. If the header
+// is not set, or if the content type is not application/honu+lani, an error is
+// returned. The payload must be exactly one lani frame.
+func BindLani(w http.ResponseWriter, r *http.Request, dst any) error {
+	return bind(HONU, bindLani, w, r, dst)
 }
 
 // Universal bind function to make the type-specific binders easier to implement.
@@ -106,10 +117,10 @@ func bindJSON(body io.Reader, dst any) error {
 			return errors.Statusf(http.StatusBadRequest, "request body contains unknown field %s", fieldName)
 
 		case errors.Is(err, io.EOF):
-			return errors.Status(http.StatusBadRequest, "no data in request body")
+			return ErrEmptyBody
 
 		case errors.As(err, &maxBytes):
-			return errors.Status(http.StatusRequestEntityTooLarge, "maximum size limit exceeded")
+			return ErrBodyTooLarge
 
 		default:
 			return err
@@ -126,7 +137,7 @@ func bindJSON(body io.Reader, dst any) error {
 func bindMsgPack(body io.Reader, dst any) error {
 	decodable, ok := dst.(msgp.Decodable)
 	if !ok {
-		return fmt.Errorf("destination does not implement msgp.Decodable")
+		return ErrNotMsgPackDecodable
 	}
 
 	// Create a new MessagePack decoder
@@ -136,15 +147,47 @@ func bindMsgPack(body io.Reader, dst any) error {
 
 		switch {
 		case errors.Is(err, io.EOF):
-			return errors.Status(http.StatusBadRequest, "no data in request body")
+			return ErrEmptyBody
 
 		case errors.As(err, &maxBytes):
-			return errors.Status(http.StatusRequestEntityTooLarge, "maximum size limit exceeded")
+			return ErrBodyTooLarge
 
 		default:
 			return errors.Status(http.StatusBadRequest, err)
 		}
 	}
 
+	return nil
+}
+
+// Bind a lani payload, which must be exactly one lani frame, to the destination, which
+// must implement lani.Decodable.
+func bindLani(body io.Reader, dst any) error {
+	decodable, ok := dst.(lani.Decodable)
+	if !ok {
+		return ErrNotLaniDecodable
+	}
+
+	// lani.ReadFrom reads the frame size one byte at a time, so buffer the body.
+	reader := bufio.NewReader(body)
+	if _, err := lani.ReadFrom(reader, decodable); err != nil {
+		var maxBytes *http.MaxBytesError
+
+		switch {
+		case errors.Is(err, io.EOF):
+			return ErrEmptyBody
+
+		case errors.As(err, &maxBytes):
+			return ErrBodyTooLarge
+
+		default:
+			return errors.Status(http.StatusBadRequest, err)
+		}
+	}
+
+	// Ensure the request body only contains a single lani frame.
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		return ErrLaniSingleFrame
+	}
 	return nil
 }

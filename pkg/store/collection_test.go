@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
@@ -138,6 +140,11 @@ func TestReplicaIdentity(t *testing.T) {
 		ids[i] = info.ID
 	}
 
+	// Replicas derive the collection ID from the name, so they agree on it.
+	for i, r := range replicas {
+		require.Equal(t, store.CollectionID("ducks"), ids[i], "expected replica %s to derive the collection ID from its name", r.name)
+	}
+
 	for i, r := range replicas {
 		t.Run(r.name, func(t *testing.T) {
 			db := stores[i]
@@ -156,6 +163,331 @@ func TestReplicaIdentity(t *testing.T) {
 			require.Equal(t, r.region, versions[0].Version.Region, "expected replica %s to stamp the tombstone with its own region", r.name)
 		})
 	}
+}
+
+// Regression: Store.Has and Tx.Collection searched with the bare collection ID, but
+// stored keys start with the key version byte, so Has never found a collection and
+// Tx.Collection returned ErrRepairCollection for a valid one. Tx.Collection also read
+// the first version of the collection instead of the latest. Store.Collection returned
+// nil without an error. All three lookups must agree: they find the latest version of
+// a live collection by name or by ID, and a missing or dropped collection is not found.
+func TestCollectionLookups(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Give ducks three versions so that the lookups must find the latest one.
+	latest := putVersions(t, db, ducks.ID, 2)
+
+	// Geese is dropped so that a dropped collection can be looked up.
+	geese := &metadata.Collection{Name: "geese"}
+	require.NoError(t, db.New(geese), "could not create the geese collection")
+	require.NoError(t, db.Drop(geese.ID), "could not drop the geese collection")
+
+	tests := []struct {
+		name       string
+		identifier any
+		err        error // nil if the lookup finds the latest version of ducks
+	}{
+		{"by name", "ducks", nil},
+		{"by ID", ducks.ID, nil},
+		{"unknown name", "swans", errors.ErrNoCollection},
+		{"unknown ID", ulid.MakeSecure(), errors.ErrNoCollection},
+		{"dropped by name", "geese", errors.ErrNoCollection},
+		{"dropped by ID", geese.ID, errors.ErrNoCollection},
+		{"system ID", store.SystemCollections, errors.ErrCollectionIdentifier},
+		{"zero ID", ulid.Zero, errors.ErrCollectionIdentifier},
+		{"unsupported type", 42, errors.ErrCollectionIdentifier},
+		{"invalid name", "two words", errors.ErrNameChar},
+	}
+
+	// requireLatestDucks checks that a lookup returned the latest version of ducks.
+	requireLatestDucks := func(t *testing.T, c *metadata.Collection) {
+		t.Helper()
+		require.Equal(t, ducks.ID, c.ID, "expected the lookup to return the requested collection")
+		require.Equal(t, latest.Version.Scalar, c.Version.Scalar, "expected the lookup to return the latest version of the collection")
+		require.Equal(t, latest.Flags, c.Flags, "expected the metadata of the latest version, not the first")
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("Has", func(t *testing.T) {
+				exists, err := db.Has(tc.identifier)
+				if tc.err != nil && !errors.Is(tc.err, errors.ErrNoCollection) {
+					require.ErrorIs(t, err, tc.err, "expected Has to reject the identifier")
+					return
+				}
+
+				// Has reports a missing or dropped collection as false, not as an error.
+				require.NoError(t, err, "expected Has to look up the collection without error")
+				require.Equal(t, tc.err == nil, exists, "expected Has to report whether the collection exists")
+			})
+
+			t.Run("Collection", func(t *testing.T) {
+				c, err := db.Collection(tc.identifier)
+				if tc.err != nil {
+					require.ErrorIs(t, err, tc.err, "expected Collection to fail with the expected error")
+					require.Nil(t, c, "expected no collection to be returned when the lookup fails")
+					return
+				}
+
+				require.NoError(t, err, "expected Collection to find the collection")
+				requireLatestDucks(t, c)
+			})
+
+			t.Run("TxCollection", func(t *testing.T) {
+				tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+				require.NoError(t, err, "could not begin a read-only transaction")
+				defer tx.Rollback()
+
+				c, err := tx.Collection(tc.identifier)
+				if tc.err != nil {
+					require.ErrorIs(t, err, tc.err, "expected Tx.Collection to fail with the expected error")
+					require.Nil(t, c, "expected no collection to be returned when the lookup fails")
+					return
+				}
+
+				require.NoError(t, err, "expected the transaction to open the collection")
+				requireLatestDucks(t, &c.Collection)
+
+				// A second open in the same transaction returns the cached collection.
+				again, err := tx.Collection(tc.identifier)
+				require.NoError(t, err, "expected the transaction to open the collection again")
+				require.Same(t, c, again, "expected the second open to return the cached collection")
+			})
+		})
+	}
+}
+
+// A collection that was dropped can be created again with the same name. The derived
+// ID is the same, so the new collection must be written as the next version after the
+// tombstone; a replica that receives both versions then keeps the creation, which is
+// the later write.
+func TestRecreateCollection(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	first := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(first), "could not create the ducks collection")
+	require.Equal(t, store.CollectionID("ducks"), first.ID, "expected the collection ID to be derived from its name")
+	require.Nil(t, first.Version.Parent, "expected the first version of a new collection to have no parent")
+
+	// A live collection cannot be created again.
+	again := &metadata.Collection{Name: "ducks"}
+	require.ErrorIs(t, db.New(again), errors.ErrCollectionExists, "expected creating an existing collection to fail")
+
+	require.NoError(t, db.Drop("ducks"), "could not drop the ducks collection")
+	tombstone := storedVersions(t, db, first.ID)[0]
+	require.True(t, tombstone.IsTombstone(), "expected the dropped collection to leave a tombstone")
+
+	second := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(second), "expected a dropped collection to be created again")
+	require.Equal(t, first.ID, second.ID, "expected the recreated collection to derive the same ID")
+	require.NotNil(t, second.Version.Parent, "expected the recreated collection to follow the tombstone")
+	require.Equal(t, tombstone.Version.Scalar, *second.Version.Parent, "expected the parent of the recreated collection to be the tombstone")
+	require.True(t, second.Version.Scalar.After(&tombstone.Version.Scalar), "expected the recreated collection to be a later version than the tombstone")
+
+	// The tombstone and the new version are stored, and the new version is the latest.
+	versions := storedVersions(t, db, first.ID)
+	require.Len(t, versions, 2, "expected the tombstone and the recreated collection to be stored")
+	require.Equal(t, second.Version.Scalar, versions[1].Version.Scalar, "expected the recreated collection to be the latest version")
+
+	exists, err := db.Has("ducks")
+	require.NoError(t, err, "could not check whether the recreated collection exists")
+	require.True(t, exists, "expected the recreated collection to exist")
+
+	c, err := db.Collection("ducks")
+	require.NoError(t, err, "could not look up the recreated collection")
+	require.False(t, c.IsTombstone(), "expected the lookup to return the recreated collection, not the tombstone")
+
+	// The collection bucket was deleted by the drop and must be created again.
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+	_, err = tx.Collection("ducks")
+	require.NoError(t, err, "expected the recreated collection to have a bucket for its objects")
+}
+
+// Two names can derive the same ID if their hashes collide. A lookup by one name must
+// not return the collection with the other name, and the second name cannot be created
+// while the first exists. A real collision is impractical to find, so the test stores a
+// collection under the ID derived from another name.
+func TestCollectionNameCollision(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	// Store "herons" under the ID derived from "swans", as a hash collision would.
+	collisionID := store.CollectionID("swans")
+	herons := &metadata.Collection{
+		ID:   collisionID,
+		Name: "herons",
+		Version: &metadata.Version{
+			Scalar:  testPID.Next(nil),
+			Region:  testRegion,
+			Created: time.Now(),
+		},
+	}
+
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		data, err := object.MarshalSystem(herons)
+		require.NoError(t, err, "could not marshal the colliding collection")
+		require.NoError(t, tx.Bucket(store.SystemCollections[:]).Put(keys.New(collisionID, &herons.Version.Scalar), data), "could not store the colliding collection")
+		_, err = tx.CreateBucket(collisionID[:])
+		require.NoError(t, err, "could not create the bucket of the colliding collection")
+		return nil
+	})
+	require.NoError(t, err, "could not write the colliding collection")
+
+	exists, err := db.Has("swans")
+	require.NoError(t, err, "could not check whether swans exists")
+	require.False(t, exists, "expected swans not to exist when another name has its ID")
+
+	_, err = db.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected a lookup by name not to return a collection with another name")
+
+	c, err := db.Collection(collisionID)
+	require.NoError(t, err, "expected a lookup by ID to return the stored collection")
+	require.Equal(t, "herons", c.Name, "expected a lookup by ID to return the collection stored under the ID")
+
+	// Within a transaction, the name is checked whether or not the collection is cached.
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+
+	_, err = tx.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected the transaction not to open a collection with another name")
+	_, err = tx.Collection(collisionID)
+	require.NoError(t, err, "expected the transaction to open the stored collection by ID")
+	_, err = tx.Collection("swans")
+	require.ErrorIs(t, err, errors.ErrNoCollection, "expected the transaction not to return a cached collection with another name")
+
+	require.ErrorIs(t, db.New(&metadata.Collection{Name: "swans"}), errors.ErrCollectionExists, "expected a colliding name not to be created while the other collection exists")
+	require.ErrorIs(t, db.Drop("swans"), errors.ErrNoCollection, "expected dropping by a colliding name not to drop the other collection")
+}
+
+// Collection IDs are derived from names, so the store keeps no name index. The system
+// collections bucket must hold only collection versions: no nested bucket is created
+// when the store is initialized, and creating or dropping a collection writes none.
+func TestNoCollectionNameIndex(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	requireNoNestedBuckets := func(t *testing.T, step string) {
+		t.Helper()
+		err := db.DB().View(func(tx *bbolt.Tx) error {
+			cursor := tx.Bucket(store.SystemCollections[:]).Cursor()
+			for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
+				require.NotNil(t, data, "expected no nested bucket in the collections bucket after %s, found %x", step, key)
+				require.NoError(t, keys.Key(key).Check(), "expected only collection version keys in the collections bucket after %s", step)
+			}
+			return nil
+		})
+		require.NoError(t, err, "could not read the collections bucket after %s", step)
+	}
+
+	requireNoNestedBuckets(t, "initialization")
+	require.NoError(t, db.New(&metadata.Collection{Name: "ducks"}), "could not create the ducks collection")
+	requireNoNestedBuckets(t, "create")
+	require.NoError(t, db.Drop("ducks"), "could not drop the ducks collection")
+	requireNoNestedBuckets(t, "drop")
+}
+
+// Modify writes a new version of a collection whose parent is the current version. The
+// store manages the ID, name, version, timestamps, and indexes, and names are immutable
+// because the ID is derived from the name.
+func TestModifyCollection(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	owner := ulid.MakeSecure()
+	tests := []struct {
+		name     string
+		identify func(c *metadata.Collection) *metadata.Collection // the info passed to Modify
+	}{
+		{"by ID", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{ID: c.ID}
+		}},
+		{"by name", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{Name: c.Name}
+		}},
+		{"by ID and name", func(c *metadata.Collection) *metadata.Collection {
+			return &metadata.Collection{ID: c.ID, Name: c.Name}
+		}},
+	}
+
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := &metadata.Collection{Name: fmt.Sprintf("ducks_%d", i)}
+			require.NoError(t, db.New(orig), "could not create the collection to modify")
+
+			// Set the fields the caller may change, and the fields the store manages to
+			// values that must be overridden.
+			info := tc.identify(orig)
+			info.Owner = owner
+			info.Flags = 7
+			info.Version = &metadata.Version{Scalar: lamport.Scalar{PID: 99, VID: 99}}
+			info.Indexes = []*metadata.Index{{ID: ulid.MakeSecure(), Name: "ignored"}}
+			info.Created = time.Time{}
+
+			require.NoError(t, db.Modify(info), "expected the collection to be modified")
+			require.Equal(t, orig.ID, info.ID, "expected the modified collection to keep its ID")
+			require.Equal(t, orig.Name, info.Name, "expected the modified collection to keep its name")
+			require.Equal(t, owner, info.Owner, "expected the owner to be modified")
+			require.Equal(t, uint8(7), info.Flags, "expected the flags to be modified")
+			require.Empty(t, info.Indexes, "expected the indexes in the request to be ignored")
+			require.True(t, orig.Created.Equal(info.Created), "expected the creation time to be kept")
+			require.True(t, info.Modified.After(orig.Modified), "expected the modification time to be updated")
+
+			// The new version follows the original version and is stamped by this store.
+			require.NotNil(t, info.Version.Parent, "expected the new version to have a parent")
+			require.Equal(t, orig.Version.Scalar, *info.Version.Parent, "expected the parent of the new version to be the original version")
+			require.True(t, info.Version.Scalar.After(&orig.Version.Scalar), "expected the new version to be later than the original version")
+			require.Equal(t, uint32(testPID), info.Version.Scalar.PID, "expected the new version to be stamped with the store's PID")
+			require.Equal(t, testRegion, info.Version.Region, "expected the new version to be stamped with the store's region")
+
+			// Both versions are stored and a lookup returns the new version.
+			versions := storedVersions(t, db, orig.ID)
+			require.Len(t, versions, 2, "expected the original and the modified versions to be stored")
+			require.Equal(t, orig.Version.Scalar, versions[0].Version.Scalar, "expected the original version to be kept")
+
+			c, err := db.Collection(orig.ID)
+			require.NoError(t, err, "could not look up the modified collection")
+			require.Equal(t, info.Version.Scalar, c.Version.Scalar, "expected a lookup to return the modified version")
+			require.Equal(t, uint8(7), c.Flags, "expected a lookup to return the modified flags")
+		})
+	}
+
+	t.Run("Errors", func(t *testing.T) {
+		geese := &metadata.Collection{Name: "geese"}
+		require.NoError(t, db.New(geese), "could not create the geese collection")
+
+		swans := &metadata.Collection{Name: "swans"}
+		require.NoError(t, db.New(swans), "could not create the swans collection")
+		require.NoError(t, db.Drop(swans.ID), "could not drop the swans collection")
+
+		tests := []struct {
+			name string
+			info *metadata.Collection
+			err  error
+		}{
+			{"rename", &metadata.Collection{ID: geese.ID, Name: "herons"}, errors.ErrNameImmutable},
+			{"unknown name", &metadata.Collection{Name: "herons"}, errors.ErrNoCollection},
+			{"unknown ID", &metadata.Collection{ID: ulid.MakeSecure()}, errors.ErrNoCollection},
+			{"dropped by name", &metadata.Collection{Name: "swans"}, errors.ErrNoCollection},
+			{"dropped by ID", &metadata.Collection{ID: swans.ID}, errors.ErrNoCollection},
+			{"system ID", &metadata.Collection{ID: store.SystemCollections}, errors.ErrCollectionIdentifier},
+			{"no identifier", &metadata.Collection{}, errors.ErrCollectionIdentifier},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				require.ErrorIs(t, db.Modify(tc.info), tc.err, "expected Modify to fail with the expected error")
+			})
+		}
+
+		// A failed modify writes nothing.
+		require.Len(t, storedVersions(t, db, geese.ID), 1, "expected a rejected rename not to write a version")
+		c, err := db.Collection("geese")
+		require.NoError(t, err, "expected geese to be found by its original name after a rejected rename")
+		require.Equal(t, geese.Version.Scalar, c.Version.Scalar, "expected geese to keep its original version after a rejected rename")
+	})
 }
 
 // The identity of the store opened by openCollectionsStore. These are variables
@@ -190,8 +522,8 @@ func openStore(t *testing.T, pid lamport.PID, rgn region.Region) *store.Store {
 	return db
 }
 
-// Writes n newer versions of the collection directly to the collections bucket, since
-// modifying a collection is not implemented yet, and returns the latest version. Each
+// Writes n newer versions of the collection directly to the collections bucket, so
+// that the lookup tests do not depend on Modify, and returns the latest version. Each
 // version's flags are its number so that the versions can be told apart.
 func putVersions(t *testing.T, db *store.Store, collectionID ulid.ULID, n int) (latest *metadata.Collection) {
 	t.Helper()

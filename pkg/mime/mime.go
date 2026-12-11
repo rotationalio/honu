@@ -1,7 +1,6 @@
 package mime
 
 import (
-	"fmt"
 	"mime"
 )
 
@@ -59,7 +58,7 @@ func Parse(s string) (_ MIME, err error) {
 		return m, nil
 	}
 
-	return UNKNOWN, fmt.Errorf("unknown mediatype %q", mediatype)
+	return UNKNOWN, ErrUnknownMediaType
 }
 
 func (m MIME) String() string {
@@ -71,7 +70,7 @@ func (m MIME) String() string {
 		return s
 	}
 
-	panic(fmt.Errorf("unknown mimetype enum %d", m))
+	panic(ErrUnknownMIME)
 }
 
 func (m MIME) ContentType() string {

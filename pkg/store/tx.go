@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"log/slog"
 
 	"go.etcd.io/bbolt"
@@ -9,7 +8,6 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
 
@@ -20,9 +18,9 @@ type Tx struct {
 	rollbackErr error
 	commitErr   error
 
-	// Collections metadata bucket and names index.
-	cmbkt   *bbolt.Bucket
-	cmnames *bbolt.Bucket
+	// Collections metadata bucket.
+	// cSpell: ignore cmbkt
+	cmbkt *bbolt.Bucket
 
 	// Cache of opened buckets for collections.
 	collections map[ulid.ULID]*Collection
@@ -72,9 +70,9 @@ func (t *Tx) Rollback() error {
 	return t.rollbackErr
 }
 
-// Collection retrieves a bucket by name if a string is supplied by looking the name up
-// in the collections name index or by ID if a ulid.ULID. If the collection does not
-// exist an error is returned.
+// Collection opens the latest version of a collection by name if a string is supplied
+// or by ID if a ulid.ULID. If the collection does not exist or has been dropped, an
+// ErrNoCollection error is returned.
 func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 	if t.closed {
 		return nil, errors.ErrTxClosed
@@ -85,58 +83,41 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 		return nil, err
 	}
 
+	// Resolve the ID first so that a collection already opened in this transaction
+	// is returned from the cache without decoding its metadata again.
 	var (
-		collectionID   ulid.ULID
-		collectionName string
+		collectionID ulid.ULID
+		name         string
 	)
 
-	// Returns an error if either the ID or name is zero valued, the name is not a
-	// valid collection name, or the ID is a system collection ID.
-	if collectionID, collectionName, err = collectionIdentifier(identifier); err != nil {
+	if collectionID, name, err = resolveCollectionID(identifier); err != nil {
 		return nil, err
 	}
 
-	// If a name was specified, look up the ID in the name index.
-	if collectionID.IsZero() {
-		if v := t.cmnames.Get([]byte(collectionName)); v != nil {
-			copy(collectionID[:], v)
-		} else {
+	if c, ok := t.collections[collectionID]; ok {
+		if !matchesName(&c.Collection, name) {
 			return nil, errors.ErrNoCollection
 		}
-	}
-
-	// Check the cache of opened collections first.
-	if c, ok := t.collections[collectionID]; ok {
 		return c, nil
 	}
 
-	// Initialize the collection and cache it
-	c = &Collection{
-		bkt: t.tx.Bucket(collectionID[:]),
+	var meta *metadata.Collection
+	if meta, err = latestCollection(t.cmbkt, collectionID); err != nil {
+		return nil, err
 	}
 
-	if c.bkt == nil {
+	if !matchesName(meta, name) {
+		return nil, errors.ErrNoCollection
+	}
+
+	c = &Collection{Collection: *meta}
+	if c.bkt = t.tx.Bucket(collectionID[:]); c.bkt == nil {
 		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
-		return nil, errors.ErrRepairCollection
-	}
-
-	// Get the latest metadata for the collection.
-	cursor := t.cmbkt.Cursor()
-	key, meta := cursor.Seek(collectionID[:])
-	if key != nil && bytes.HasPrefix(key, collectionID[:]) {
-		c.Collection = metadata.Collection{}
-		if err = object.UnmarshalSystem(object.Object(meta), &c.Collection); err != nil {
-			logger.Error("failed to unmarshal collection metadata", logger.Err(err))
-			return nil, errors.ErrRepairCollection
-		}
-	} else {
-		logger.Error("collection metadata does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection
 	}
 
 	t.collections[collectionID] = c
 	return c, nil
-
 }
 
 // Has returns true if the object with the specified ID has any version (including
@@ -164,7 +145,7 @@ func (t *Tx) writeable() bool {
 }
 
 // initialize the collection management system on the transaction if it hasn't already
-// been initialized (including the collections bucket, names index, and cache)
+// been initialized (including the collections bucket and cache)
 func (t *Tx) initialize() error {
 	if t.collections == nil {
 		t.collections = make(map[ulid.ULID]*Collection)
@@ -174,14 +155,6 @@ func (t *Tx) initialize() error {
 		t.cmbkt = t.tx.Bucket(SystemCollections[:])
 		if t.cmbkt == nil {
 			logger.Error("system collections bucket does not exist")
-			return errors.ErrNotInitialized
-		}
-	}
-
-	if t.cmnames == nil {
-		t.cmnames = t.cmbkt.Bucket(SystemCollectionNames[:])
-		if t.cmnames == nil {
-			logger.Error("system collection names index bucket does not exist")
 			return errors.ErrNotInitialized
 		}
 	}
