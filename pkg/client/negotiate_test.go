@@ -3,7 +3,6 @@ package client_test
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,7 +39,7 @@ func TestNegotiate(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Content-Type") != tc.expected.ContentType() || r.Header.Get("Accept") != tc.expected.String() {
 					http.Error(w, "unexpected content type "+r.Header.Get("Content-Type")+" accepting "+r.Header.Get("Accept"), http.StatusExpectationFailed)
 					return
@@ -51,9 +50,8 @@ func TestNegotiate(t *testing.T) {
 				w.WriteHeader(http.StatusCreated)
 				w.Write(body)
 			}))
-			t.Cleanup(srv.Close)
 
-			cli, err := client.New(srv.URL, client.WithFormat(tc.format))
+			cli, err := client.New(dsnFor(srv, client.TLSDisable), client.WithFormat(tc.format))
 			require.NoError(t, err, "could not create the client")
 
 			in, out := tc.value(), newEmpty(tc.value())
@@ -87,13 +85,12 @@ func TestErrorReplies(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var accepted string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				accepted = r.Header.Get("Accept")
 				tc.handler(w, r)
 			}))
-			t.Cleanup(srv.Close)
 
-			cli, err := client.New(srv.URL, client.WithFormat(tc.format))
+			cli, err := client.New(dsnFor(srv, client.TLSDisable), client.WithFormat(tc.format))
 			require.NoError(t, err, "could not create the client")
 
 			err = cli.(*client.APIv1).Delete(t.Context(), "/v1/collections/ducks")
@@ -122,13 +119,12 @@ func TestUnexpectedContentType(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", tc.contentType)
 				w.Write([]byte("ducks"))
 			}))
-			t.Cleanup(srv.Close)
 
-			cli, err := client.New(srv.URL)
+			cli, err := client.New(dsnFor(srv, client.TLSDisable))
 			require.NoError(t, err, "could not create the client")
 
 			err = cli.(*client.APIv1).Retrieve(t.Context(), "/v1/collections/ducks", &metadata.Collection{})
@@ -139,12 +135,12 @@ func TestUnexpectedContentType(t *testing.T) {
 
 func TestWithFormat(t *testing.T) {
 	for _, format := range []mime.MIME{mime.HONU, mime.MSGPACK, mime.JSON} {
-		_, err := client.New("http://localhost:3264", client.WithFormat(format))
+		_, err := client.New("honu://localhost:3264", client.WithFormat(format))
 		require.NoError(t, err, "expected %s to be a supported format", format)
 	}
 
 	for _, format := range []mime.MIME{mime.UNKNOWN, mime.ANY, mime.TEXT, mime.OCTET_STREAM} {
-		_, err := client.New("http://localhost:3264", client.WithFormat(format))
+		_, err := client.New("honu://localhost:3264", client.WithFormat(format))
 		require.ErrorIs(t, err, client.ErrUnsupportedFormat, "expected %s not to be a supported format", format)
 	}
 }

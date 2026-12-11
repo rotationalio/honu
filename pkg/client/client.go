@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"go.rtnl.ai/honu/pkg"
@@ -16,6 +18,7 @@ import (
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
+	"go.rtnl.ai/x/dsn"
 )
 
 const acceptLang = "en-US,en"
@@ -30,12 +33,34 @@ type Client interface {
 	WaitForReady(context.Context) error
 }
 
-// New creates a new APIv1 client that implements the Client interface.
-func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
-	c := &APIv1{format: mime.HONU}
-	if c.endpoint, err = url.Parse(endpoint); err != nil {
-		return nil, fmt.Errorf("could not parse endpoint: %s", err)
+// New creates a client of the Honu replica described by the DSN, such as
+// honu://localhost:3264?tlsmode=verify (see ParseDSN and TLSMode).
+func New(uri string, opts ...ClientOption) (_ Client, err error) {
+	var d *dsn.DSN
+	if d, err = ParseDSN(uri); err != nil {
+		return nil, err
 	}
+	return NewDSN(d, opts...)
+}
+
+// NewDSN creates a client of the Honu replica described by a parsed DSN (see New).
+func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
+	if err = checkDSN(d); err != nil {
+		return nil, err
+	}
+
+	c := &APIv1{dsn: d.Clone(), format: mime.HONU}
+	if c.tlsMode, err = tlsMode(d); err != nil {
+		return nil, err
+	}
+
+	var dsnTimeout time.Duration
+	if dsnTimeout, err = timeout(d); err != nil {
+		return nil, err
+	}
+
+	addr := net.JoinHostPort(d.Host, strconv.Itoa(int(port(d))))
+	c.endpoint = &url.URL{Scheme: scheme(c.tlsMode), Host: addr}
 
 	// Apply our options
 	for _, opt := range opts {
@@ -44,23 +69,45 @@ func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
 		}
 	}
 
-	// If an http client isn't specified, create a default client.
-	if c.client == nil {
-		c.client = &http.Client{
-			Transport:     nil,
-			CheckRedirect: nil,
-			Timeout:       30 * time.Second,
-		}
+	// WithTimeout takes precedence over the timeout option of the DSN.
+	if c.timeout == nil && dsnTimeout > 0 {
+		c.timeout = &dsnTimeout
 	}
 
+	// A client supplied with WithClient already has its transport and timeout, and its
+	// transport must support the scheme of the TLS mode (https unless TLS is disabled).
+	if c.client != nil {
+		if c.transport.set() || c.timeout != nil {
+			return nil, ErrClientTransport
+		}
+		return c, nil
+	}
+
+	// Otherwise create a client with a transport for the TLS mode (see transport).
+	var transport http.RoundTripper
+	if transport, err = c.transport.transport(c.tlsMode, addr); err != nil {
+		return nil, err
+	}
+
+	// The client has no timeout unless one is set, since a timeout limits the whole
+	// request, including reading the reply, and would cut off a long stream. Requests
+	// are limited by their context instead.
+	c.client = &http.Client{Transport: transport}
+	if c.timeout != nil {
+		c.client.Timeout = *c.timeout
+	}
 	return c, nil
 }
 
 // APIv1 implements the v1 Client interface for making requests to a honudb replica.
 type APIv1 struct {
-	endpoint *url.URL     // the base url for all requests
-	client   *http.Client // used to make http requests to the server
-	format   mime.MIME    // the format of request and reply bodies, see WithFormat
+	dsn       *dsn.DSN        // the dsn that the client was created with
+	tlsMode   TLSMode         // the tls mode of the dsn
+	endpoint  *url.URL        // the base url for all requests
+	client    *http.Client    // used to make http requests to the server
+	format    mime.MIME       // the format of request and reply bodies, see WithFormat
+	transport transportConfig // the transport options of the default client
+	timeout   *time.Duration  // the timeout of every request, nil for no timeout
 }
 
 // Ensure the APIv1 implements the Client interface

@@ -5,4 +5,11 @@ import "go.rtnl.ai/honu/pkg/errors"
 var (
 	ErrUnsupportedFormat     = errors.New("the client can only send and receive application/honu+lani, application/msgpack, or application/json")
 	ErrUnexpectedContentType = errors.New("the server replied with a content type that cannot be decoded into the reply")
+	ErrInvalidDSN            = errors.New("the dsn must be formatted as honu://[username[:password]@]host[:port][/db][?tlsmode=mode]")
+	ErrUnknownDriver         = errors.New("the dsn specifies a driver that the client does not support")
+	ErrInvalidTLSMode        = errors.New("tlsmode must be one of disable, prefer, require, verify, or mutual")
+	ErrTLSDisabled           = errors.New("TLS options cannot be used with tlsmode=disable")
+	ErrMutualTLSCertificate  = errors.New("tlsmode=mutual requires a client certificate (see WithClientCertificate or WithCertificateChain)")
+	ErrInvalidTimeout        = errors.New("timeout must be a duration that is not negative, such as 30s")
+	ErrClientTransport       = errors.New("transport and timeout options cannot be combined with WithClient")
 )

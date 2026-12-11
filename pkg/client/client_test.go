@@ -39,7 +39,7 @@ func TestStatus(t *testing.T) {
 }
 
 func TestRequestIDHeader(t *testing.T) {
-	cli, err := client.New("http://localhost:3264")
+	cli, err := client.New("honu://localhost:3264")
 	require.NoError(t, err, "could not create api client")
 
 	t.Run("FromContext", func(t *testing.T) {
@@ -68,7 +68,7 @@ func TestRequestIDHeader(t *testing.T) {
 
 // The User-Agent identifies the client and the version of Honu it was built from.
 func TestUserAgent(t *testing.T) {
-	cli, err := client.New("http://localhost:3264")
+	cli, err := client.New("honu://localhost:3264")
 	require.NoError(t, err, "could not create api client")
 
 	req, err := cli.(*client.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
@@ -84,7 +84,7 @@ type testServerConfig struct {
 }
 
 func testServer(t *testing.T, conf *testServerConfig) (*httptest.Server, client.Client) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != conf.expectedMethod {
 			http.Error(w, fmt.Sprintf("expected method %s got %s", conf.expectedMethod, r.Method), http.StatusExpectationFailed)
 			return
@@ -104,10 +104,7 @@ func testServer(t *testing.T, conf *testServerConfig) (*httptest.Server, client.
 		json.NewEncoder(w).Encode(conf.fixture)
 	}))
 
-	// Ensure the server is closed when the test is complete
-	t.Cleanup(ts.Close)
-
-	cli, err := client.New(ts.URL)
+	cli, err := client.New(dsnFor(ts, client.TLSDisable))
 	require.NoError(t, err, "could not create api client")
 	return ts, cli
 }
