@@ -14,6 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/honu/pkg/store/options"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -33,12 +34,36 @@ type Collection struct {
 // Object Management
 //===========================================================================
 
-// List all of the objects in the collection, returning an iterator that will allow the
-// caller to either simply iterate over the keys or to actually retrieve the objects in
-// a memory-efficient manner.
-func (c *Collection) List() iterator.Iterator {
-	// Iterator.New expects an uninitialized cursor, so we don't call First() here.
-	return iterator.New(c.bkt.Cursor())
+// List the latest version of each object in the collection in object ID order. By
+// default only live objects are listed; deleted and destroyed objects are skipped
+// unless the options include them. Nested buckets such as indexes are skipped. A nil
+// opts lists every live object from the start of the collection.
+//
+// There is no limit or page token: the caller streams the objects from the iterator,
+// which can move forward or backward. The values of skipped versions are not decoded,
+// and the iterator must be released before the transaction ends.
+func (c *Collection) List(opts *options.ListOptions) iterator.Iterator {
+	// Iterator.Latest expects an unpositioned cursor, so First() is not called here.
+	return iterator.Latest(c.bkt.Cursor(), opts)
+}
+
+// Count returns the number of live objects in the collection: objects whose latest
+// version is not a tombstone or a destroy marker. The count is computed by scanning
+// the latest version of each object (see List), which decodes only the version of
+// each latest version and copies no values; v1 does not keep a counter, so that
+// replicated writes do not have to update one.
+func (c *Collection) Count() (n uint64, err error) {
+	iter := c.List(nil)
+	defer iter.Release()
+
+	for iter.Next() {
+		n++
+	}
+
+	if err = iter.Error(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // List all of the objects in the collection that match the specified query. An iterator
@@ -120,19 +145,52 @@ func (c *Collection) Create(meta *metadata.Metadata, data []byte) (err error) {
 	return c.put(meta, data)
 }
 
-// Retrieve the latest version of the object with the given key from the collection. If
-// the object is a tombstone record or if the key is not in the store, then a not found
-// error will be returned. If a version is specified that version will be retrieved,
-// even if it is a tombstone record; version does not exist is returned instead of
-// not found in this case.
-func (c *Collection) Retrieve(key keys.Key) (object.Object, error) {
-	return nil, nil
+// Retrieve the latest version of the object with the specified ID, or the specified
+// version if version is not nil. The stored object (its data and metadata) is copied
+// out of the database, so it can be used after the transaction ends, but its metadata
+// is not decoded; call Metadata on the returned object to decode it, or use the
+// Metadata method of the collection if only the metadata is needed.
+//
+// ErrNotFound is returned if the object has never been stored, and ErrDeleted if its
+// latest version is a tombstone (including a destroy marker). If a version is
+// specified, that version is returned even if it is a tombstone, and
+// ErrVersionNotFound is returned if it is not in the history of the object.
+func (c *Collection) Retrieve(id ulid.ULID, version *lamport.Scalar) (_ object.Object, err error) {
+	var obj object.Object
+	if obj, err = c.lookup(id, version); err != nil {
+		return nil, err
+	}
+	return bytes.Clone(obj), nil
 }
 
-// Returns an iterator of all versions of the object; iterating from the most recent
-// version to the oldest. Tombstone versions are included by the iterator.
-func (c *Collection) Versions() iterator.Iterator {
-	return iterator.Empty(errors.ErrNotImplemented)
+// Metadata returns the metadata of the latest version of the object with the specified
+// ID, or of the specified version if version is not nil, following the same rules and
+// returning the same errors as Retrieve. The metadata is decoded directly from the
+// database without copying the stored data, which is skipped; the decoded metadata
+// does not reference database memory, so it can be used after the transaction ends.
+func (c *Collection) Metadata(id ulid.ULID, version *lamport.Scalar) (meta *metadata.Metadata, err error) {
+	var obj object.Object
+	if obj, err = c.lookup(id, version); err != nil {
+		return nil, err
+	}
+
+	if meta, err = obj.Metadata(); err != nil {
+		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	}
+	return meta, nil
+}
+
+// Versions returns an iterator over every stored version of the object with the
+// specified ID, from the newest version to the oldest. Tombstones and destroy markers
+// are included. After a destroy, only the destroy marker and any later versions remain.
+//
+// The iterator is empty, without an error, if the object has no stored versions; use
+// Has to tell a missing object apart. Next moves to older versions and Prev to newer
+// ones (see iterator.Versions). The iterator must be released before the transaction
+// ends.
+func (c *Collection) Versions(id ulid.ULID) iterator.Iterator {
+	// Iterator.Versions expects an unpositioned cursor, so First() is not called here.
+	return iterator.Versions(c.bkt.Cursor(), id)
 }
 
 // Update an object by writing a new version whose parent is the latest version of the
@@ -351,6 +409,35 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Returns the stored bytes of the latest version of the object, or of the specified
+// version if version is not nil (see Retrieve for the errors returned). The bytes point
+// into the bbolt memory map and are only valid until the transaction ends; callers
+// must copy or decode them before then.
+func (c *Collection) lookup(id ulid.ULID, version *lamport.Scalar) (object.Object, error) {
+	if version == nil {
+		key, data := latestVersion(c.bkt, id)
+		if key == nil {
+			return nil, errors.ErrNotFound
+		}
+
+		obj := object.Object(data)
+		if obj.Tombstone() {
+			return nil, errors.ErrDeleted
+		}
+		return obj, nil
+	}
+
+	if data := c.bkt.Get(keys.New(id, version)); data != nil {
+		return object.Object(data), nil
+	}
+
+	// Distinguish an object that has never been stored from a missing version.
+	if key, _ := latestVersion(c.bkt, id); key == nil {
+		return nil, errors.ErrNotFound
+	}
+	return nil, errors.ErrVersionNotFound
+}
 
 // Returns the metadata of the latest version of the object. ErrNotFound is returned if
 // the object has no stored version or if its latest version is a tombstone.
