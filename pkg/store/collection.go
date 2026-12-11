@@ -47,6 +47,25 @@ func (c *Collection) List(opts *options.ListOptions) iterator.Iterator {
 	return iterator.Latest(c.bkt.Cursor(), opts)
 }
 
+// Count returns the number of live objects in the collection: objects whose latest
+// version is not a tombstone or a destroy marker. The count is computed by scanning
+// the latest version of each object (see List), which decodes only the version of
+// each latest version and copies no values; v1 does not keep a counter, so that
+// replicated writes do not have to update one.
+func (c *Collection) Count() (n uint64, err error) {
+	iter := c.List(nil)
+	defer iter.Release()
+
+	for iter.Next() {
+		n++
+	}
+
+	if err = iter.Error(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // List all of the objects in the collection that match the specified query. An iterator
 // is returned that will allow the caller to either simply iterate over the keys
 // or to actually retrieve the objects in a memory-efficient manner.

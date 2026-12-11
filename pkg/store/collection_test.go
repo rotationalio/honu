@@ -1753,6 +1753,73 @@ func TestCollectionVersions(t *testing.T) {
 	}
 }
 
+func TestCollectionCount(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// A nested bucket (like an index) is not an object, so it is never counted.
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(ducks.ID[:]).CreateBucket([]byte("index"))
+		return err
+	})
+	require.NoError(t, err, "could not create a nested bucket in the collection")
+
+	count := func(t *testing.T) uint64 {
+		t.Helper()
+		return readCollection(t, db, ducks.ID, func(c *store.Collection) uint64 {
+			n, err := c.Count()
+			require.NoError(t, err, "could not count the objects in the collection")
+			return n
+		})
+	}
+
+	// The objects written by the steps, so that later steps can refer to them.
+	var a, b, c ulid.ULID
+	create := func(id *ulid.ULID) func(*store.Collection) error {
+		return func(col *store.Collection) error {
+			meta := &metadata.Metadata{ObjectID: *id}
+			if err := col.Create(meta, []byte(`{"color":"green"}`)); err != nil {
+				return err
+			}
+			*id = meta.ObjectID
+			return nil
+		}
+	}
+
+	// Each step writes to the collection and the count is checked after it, so that
+	// the count is shown to follow creates, updates, deletes, and destroys.
+	steps := []struct {
+		name     string
+		write    func(*store.Collection) error
+		expected uint64
+	}{
+		{name: "Empty", write: nil, expected: 0},
+		{name: "CreateA", write: create(&a), expected: 1},
+		{name: "CreateB", write: create(&b), expected: 2},
+		{name: "CreateC", write: create(&c), expected: 3},
+		{name: "UpdateA", write: func(col *store.Collection) error {
+			return col.Update(&metadata.Metadata{ObjectID: a}, []byte(`{"color":"teal"}`), nil)
+		}, expected: 3},
+		{name: "DeleteB", write: func(col *store.Collection) error { return col.Delete(b) }, expected: 2},
+		{name: "DestroyC", write: func(col *store.Collection) error { return col.Destroy(c) }, expected: 1},
+		{name: "DestroyDeletedB", write: func(col *store.Collection) error { return col.Destroy(b) }, expected: 1},
+		{name: "RecreateB", write: create(&b), expected: 2},
+		{name: "RecreateC", write: create(&c), expected: 3},
+		{name: "DeleteA", write: func(col *store.Collection) error { return col.Delete(a) }, expected: 2},
+	}
+
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			if step.write != nil {
+				require.NoError(t, writeObject(t, db, ducks.ID, step.write), "could not write to the collection")
+			}
+			require.Equal(t, step.expected, count(t), "expected the count of live objects after the write")
+		})
+	}
+}
+
 // Marks a delete in the history passed to writeHistory.
 const deleteVersion = "\x00delete"
 
