@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/render"
@@ -44,18 +45,30 @@ func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middle
 	s.router.Handle(pattern, middleware.Chain(h, m...))
 }
 
+//===========================================================================
+// Root Handler and Dispatching
+//===========================================================================
+
 // Returns the root handler of the server, which applies the top-level middleware to
 // every request, whether or not it matches a route, and then dispatches it.
 //
 // response.Record is the outermost middleware, so that every middleware after it can
-// read the status code, bytes written, and duration of the request from the
-// response.Recorder after calling next, and the route pattern from r.Pattern, which
-// the router sets on the request when it matches a route. The access log (sc-42032)
-// and metrics (sc-42049) middleware belong directly after it.
+// read the status code, bytes written, duration, and route pattern of the request from
+// the response.Recorder after calling next. dispatch records the route pattern, since
+// r.Pattern is only set on the request that reaches the router.
+//
+// middleware.RequestID comes next, so that every reply, including redirects,
+// maintenance replies, and unmatched routes, carries a request ID, and so that every
+// middleware after it can read the request ID from the context. logger.AccessLog comes
+// directly after it, so that every request, including those answered by later
+// middleware, is logged once with its request ID. The metrics middleware (sc-42049)
+// belongs next to it.
 func (s *Server) rootHandler() http.Handler {
 	return middleware.Chain(
 		http.HandlerFunc(s.dispatch),
 		response.Record,
+		middleware.RequestID,
+		logger.AccessLog,
 		s.Maintenance(),
 		middleware.RedirectTrailingSlash,
 	)
@@ -72,6 +85,10 @@ func (s *Server) rootHandler() http.Handler {
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	h, pattern := s.router.Handler(r)
 	if pattern != "" {
+		if rec := response.Find(w); rec != nil {
+			rec.SetPattern(pattern)
+		}
+
 		// ServeHTTP is used rather than h, so that the router sets r.Pattern and the
 		// path values for the handler.
 		s.router.ServeHTTP(w, r)
