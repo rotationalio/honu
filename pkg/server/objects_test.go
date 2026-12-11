@@ -594,6 +594,144 @@ func TestObjectRoutes(t *testing.T) {
 			requireStatus(t, doRequest(t, srv, http.MethodGet, path(live.ObjectID), nil, nil), http.StatusOK)
 		})
 	})
+
+	t.Run("Versions", func(t *testing.T) {
+		// An object with a version 8.1 (green), 8.2 (teal), and a tombstone 8.3.
+		meta := create(t, green, jsonDoc)
+		requireStatus(t, doRequest(t, srv, http.MethodPut, path(meta.ObjectID), []byte("teal"), http.Header{"Content-Type": {"text/plain"}}), http.StatusOK)
+		requireStatus(t, doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, nil), http.StatusNoContent)
+
+		t.Run("Retrieve", func(t *testing.T) {
+			tests := []struct {
+				version string
+				mime    string
+				data    string
+			}{
+				{version: "8.1", mime: "application/json", data: string(green)},
+				{version: "8.2", mime: "text/plain", data: "teal"},
+				{version: "8.3", mime: "", data: ""},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.version, func(t *testing.T) {
+					get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "versions", tc.version), nil, nil)
+					requireStatus(t, get, http.StatusOK)
+					require.Equal(t, strconv.Quote(tc.version), get.Header.Get(headerETag), "expected the ETag of the requested version")
+					require.Equal(t, tc.data, string(readBody(t, get)), "expected the document of the requested version")
+					if tc.mime != "" {
+						require.Equal(t, tc.mime, get.Header.Get("Content-Type"), "expected the content type of the requested version")
+					}
+
+					head := doRequest(t, srv, http.MethodHead, path(meta.ObjectID, "versions", tc.version), nil, nil)
+					requireStatus(t, head, http.StatusOK)
+					require.Empty(t, readBody(t, head), "expected HEAD to return no body")
+					requireSameHeaders(t, get, head)
+
+					rep := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "versions", tc.version, "metadata"), nil, nil)
+					requireStatus(t, rep, http.StatusOK)
+					require.Equal(t, strconv.Quote(tc.version), rep.Header.Get(headerETag), "expected the ETag of the requested version")
+					version := decodeMetadata(t, rep)
+					require.Equal(t, tc.version, version.Version.Scalar.String(), "expected the metadata of the requested version")
+					require.Equal(t, tc.mime, version.MIME, "expected the MIME type of the requested version")
+				})
+			}
+
+			t.Run("Failed", func(t *testing.T) {
+				tests := []struct {
+					name string
+					path string
+					err  error
+				}{
+					{name: "VersionNotFound", path: path(meta.ObjectID, "versions", "8.4"), err: errors.ErrVersionNotFound},
+					{name: "OtherPID", path: path(meta.ObjectID, "versions", "9.1"), err: errors.ErrVersionNotFound},
+					{name: "NeverStored", path: path(ulid.MakeSecure(), "versions", "8.1"), err: errors.ErrNotFound},
+					{name: "InvalidVersion", path: path(meta.ObjectID, "versions", "8"), err: errors.ErrInvalidVersion},
+					{name: "InvalidObjectID", path: objects + "/duck/versions/8.1", err: errors.ErrInvalidObjectID},
+					{name: "MetadataVersionNotFound", path: path(meta.ObjectID, "versions", "8.4", "metadata"), err: errors.ErrVersionNotFound},
+					{name: "MetadataInvalidVersion", path: path(meta.ObjectID, "versions", "eight", "metadata"), err: errors.ErrInvalidVersion},
+				}
+
+				for _, tc := range tests {
+					t.Run(tc.name, func(t *testing.T) {
+						rep := doRequest(t, srv, http.MethodGet, tc.path, nil, nil)
+						requireError(t, rep, tc.err)
+						require.Empty(t, rep.Header.Get(headerETag), "expected no object headers on a failed version request")
+					})
+				}
+			})
+		})
+
+		t.Run("Restore", func(t *testing.T) {
+			restore := func(t *testing.T, id ulid.ULID, version string) *http.Response {
+				t.Helper()
+				body, err := json.Marshal(&api.RestoreRequest{Version: version})
+				require.NoError(t, err, "could not encode the restore request")
+				return doRequest(t, srv, http.MethodPost, path(id, "versions"), body, jsonDoc)
+			}
+
+			// Restoring a version of a deleted object brings it back as a new version.
+			t.Run("Deleted", func(t *testing.T) {
+				rep := restore(t, meta.ObjectID, "8.1")
+				requireStatus(t, rep, http.StatusCreated)
+
+				restored := decodeMetadata(t, rep)
+				require.Equal(t, lamport.Scalar{PID: 8, VID: 4}, restored.Version.Scalar, "expected the version after the tombstone")
+				require.Equal(t, "application/json", restored.MIME, "expected the MIME type of the restored version")
+				require.Equal(t, path(meta.ObjectID, "versions", "8.4"), rep.Header.Get("Location"), "expected the Location of the new version")
+				require.Equal(t, `"8.4"`, rep.Header.Get(headerETag), "expected the ETag of the new version")
+
+				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+				requireStatus(t, get, http.StatusOK)
+				require.Equal(t, string(green), string(readBody(t, get)), "expected the document of the restored version")
+			})
+
+			// Restoring the latest version writes nothing.
+			t.Run("Latest", func(t *testing.T) {
+				rep := restore(t, meta.ObjectID, "8.4")
+				requireStatus(t, rep, http.StatusOK)
+				require.Empty(t, rep.Header.Get("Location"), "expected no Location when nothing is written")
+				require.Equal(t, lamport.Scalar{PID: 8, VID: 4}, decodeMetadata(t, rep).Version.Scalar, "expected the latest version")
+			})
+
+			t.Run("Live", func(t *testing.T) {
+				rep := restore(t, meta.ObjectID, "8.2")
+				requireStatus(t, rep, http.StatusCreated)
+				require.Equal(t, lamport.Scalar{PID: 8, VID: 5}, decodeMetadata(t, rep).Version.Scalar, "expected the next version")
+
+				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+				requireStatus(t, get, http.StatusOK)
+				require.Equal(t, "teal", string(readBody(t, get)), "expected the document of the restored version")
+			})
+
+			t.Run("Failed", func(t *testing.T) {
+				tests := []struct {
+					name    string
+					id      ulid.ULID
+					version string
+					err     error
+				}{
+					{name: "Tombstone", id: meta.ObjectID, version: "8.3", err: errors.ErrRestoreTombstone},
+					{name: "VersionNotFound", id: meta.ObjectID, version: "8.9", err: errors.ErrVersionNotFound},
+					{name: "NeverStored", id: ulid.MakeSecure(), version: "8.1", err: errors.ErrNotFound},
+					{name: "InvalidVersion", id: meta.ObjectID, version: "8", err: errors.ErrInvalidVersion},
+					{name: "MissingVersion", id: meta.ObjectID, version: "", err: errors.ErrInvalidVersion},
+				}
+
+				for _, tc := range tests {
+					t.Run(tc.name, func(t *testing.T) {
+						requireError(t, restore(t, tc.id, tc.version), tc.err)
+					})
+				}
+
+				requireError(t, doRequest(t, srv, http.MethodPost, objects+"/duck/versions", []byte(`{"version":"8.1"}`), jsonDoc), errors.ErrInvalidObjectID)
+
+				// The failed restores did not write a version.
+				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+				requireStatus(t, get, http.StatusOK)
+				require.Equal(t, `"8.5"`, get.Header.Get(headerETag), "expected the failed restores not to write a version")
+			})
+		})
+	})
 }
 
 // Sends a request to the server with the body and headers. The body of the response

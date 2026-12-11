@@ -37,6 +37,12 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("DELETE /v1/collections/{collectionID}/objects/{objectID}", s.DeleteObject)
 	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/metadata", s.ObjectMetadata)
 
+	// Versions of an object. The version routes share the handlers of the latest
+	// version, which read the version from the path.
+	s.addRoute("POST /v1/collections/{collectionID}/objects/{objectID}/versions", s.RestoreObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}", s.RetrieveObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}/metadata", s.ObjectMetadata)
+
 	// Indexes resource
 	s.addRoute("GET /v1/collections/{collectionID}/indexes", s.ListIndexes)
 	s.addRoute("POST /v1/collections/{collectionID}/indexes", s.CreateIndex)

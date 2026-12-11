@@ -76,14 +76,22 @@ func (s *Server) CreateObject(w http.ResponseWriter, r *http.Request) (err error
 	return writeMetadata(w, r, http.StatusCreated, meta)
 }
 
-// RetrieveObject writes the latest version of an object (see writeObject), and also
-// serves HEAD requests, which receive the same headers without the body. The reply is
-// 404 if the object has never been stored, and 410 if it was deleted or destroyed; the
-// 410 reply carries the headers of the tombstone, so that a client can see when and
-// at which version the object was deleted.
+// RetrieveObject writes the latest version of an object (see writeObject), or the
+// version in the path for the …/versions/{version} route, and also serves HEAD
+// requests, which receive the same headers without the body.
+//
+// For the latest version, the reply is 404 if the object has never been stored, and
+// 410 if it was deleted or destroyed; the 410 reply carries the headers of the
+// tombstone, so that a client can see when and at which version the object was
+// deleted. A requested version is returned even if it is a tombstone, and the reply is
+// 404 if the version is not in the history of the object.
 func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err error) {
-	var id ulid.ULID
-	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+	var (
+		id      ulid.ULID
+		version *lamport.Scalar
+	)
+
+	if id, version, err = objectVersion(r); err != nil {
 		return err
 	}
 
@@ -96,7 +104,7 @@ func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err err
 			return err
 		}
 
-		if obj, err = c.Retrieve(id, nil); errors.Is(err, errors.ErrDeleted) {
+		if obj, err = c.Retrieve(id, version); errors.Is(err, errors.ErrDeleted) {
 			setTombstoneHeaders(w.Header(), c, id)
 		}
 		return err
@@ -108,12 +116,17 @@ func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err err
 	return writeObject(w, r, http.StatusOK, obj)
 }
 
-// ObjectMetadata writes the metadata of the latest version of an object, without its
-// document, in the negotiated content type. The reply is 404 if the object has never
-// been stored and 410 if it was deleted or destroyed.
+// ObjectMetadata writes the metadata of the latest version of an object, or of the
+// version in the path for the …/versions/{version}/metadata route, without its
+// document, in the negotiated content type. The replies are the same as for
+// RetrieveObject.
 func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err error) {
-	var id ulid.ULID
-	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+	var (
+		id      ulid.ULID
+		version *lamport.Scalar
+	)
+
+	if id, version, err = objectVersion(r); err != nil {
 		return err
 	}
 
@@ -124,7 +137,7 @@ func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err err
 			return err
 		}
 
-		if meta, err = c.Metadata(id, nil); errors.Is(err, errors.ErrDeleted) {
+		if meta, err = c.Metadata(id, version); errors.Is(err, errors.ErrDeleted) {
 			setTombstoneHeaders(w.Header(), c, id)
 		}
 		return err
@@ -134,6 +147,53 @@ func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err err
 	}
 
 	return writeMetadata(w, r, http.StatusOK, meta)
+}
+
+// RestoreObject restores an earlier version of an object, in the request body as an
+// api.RestoreRequest, by writing a new version that copies its document and metadata.
+// Restoring a version of a deleted object brings the object back.
+//
+// The reply is 201 with the metadata of the new version and its Location, or 200 with
+// the metadata of the latest version if the requested version is already the latest
+// (nothing is written). It is 404 if the object has never been stored or if the
+// version is not in its history, and 400 if the version is a tombstone.
+func (s *Server) RestoreObject(w http.ResponseWriter, r *http.Request) (err error) {
+	var id ulid.ULID
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return err
+	}
+
+	in := &api.RestoreRequest{}
+	if err = mime.Bind(w, r, in); err != nil {
+		return err
+	}
+
+	var version lamport.Scalar
+	if version, err = lamport.Parse(in.Version); err != nil {
+		return err
+	}
+
+	var meta *metadata.Metadata
+	err = s.db.Update(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		meta, err = c.Restore(id, version)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	// Restoring the latest version writes nothing and returns it.
+	if meta.Version.Scalar.Equals(&version) {
+		return writeMetadata(w, r, http.StatusOK, meta)
+	}
+
+	w.Header().Set("Location", r.URL.JoinPath(meta.Version.Scalar.String()).Path)
+	return writeMetadata(w, r, http.StatusCreated, meta)
 }
 
 // UpdateObject stores the request body as the document of a new version of a live
@@ -228,6 +288,24 @@ func (s *Server) DeleteObject(w http.ResponseWriter, r *http.Request) (err error
 //===========================================================================
 // Object Requests
 //===========================================================================
+
+// Parses the object ID in the path of the request and, for the routes of a version of
+// an object, the version in the path; the version is nil for the routes of the latest
+// version, whose patterns have no version wildcard.
+func objectVersion(r *http.Request) (id ulid.ULID, version *lamport.Scalar, err error) {
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return ulid.Zero, nil, err
+	}
+
+	if value := r.PathValue("version"); value != "" {
+		var parsed lamport.Scalar
+		if parsed, err = lamport.Parse(value); err != nil {
+			return ulid.Zero, nil, err
+		}
+		version = &parsed
+	}
+	return id, version, nil
+}
 
 // Opens the collection in the collectionID path value of the request, which is either
 // a collection ID or a name.
