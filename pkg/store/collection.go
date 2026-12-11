@@ -212,6 +212,90 @@ func (c *Collection) Delete(id ulid.ULID) (err error) {
 	return c.put(meta, nil)
 }
 
+// Restore an earlier version of an object by writing a new version that copies the
+// data and metadata of the specified version. The new version's parent is the latest
+// version of the object (not the restored version), so the version history remains a
+// single chain. Restoring a version of a deleted object brings the object back with
+// the data of that version.
+//
+// If the specified version is already the latest version, nothing is written and the
+// latest version is returned without error. ErrNotFound is returned if the object has
+// no stored version, ErrVersionNotFound if the version is not in the history of the
+// object, and ErrRestoreTombstone if the version is a tombstone (use Delete instead).
+//
+// The store sets the collection ID, version, and modification time. The creation time
+// is kept from the latest version, or is the time of the restore if the object was
+// deleted (the same as recreating it with Create).
+//
+// The metadata of the latest version of the object is returned, so that the caller
+// can see the version that was written.
+func (c *Collection) Restore(id ulid.ULID, version lamport.Scalar) (meta *metadata.Metadata, err error) {
+	if err = c.checkWritable(); err != nil {
+		return nil, err
+	}
+
+	var latest *metadata.Metadata
+	if latest, err = c.latestStored(id); err != nil {
+		return nil, err
+	}
+
+	if latest == nil {
+		return nil, errors.ErrNotFound
+	}
+
+	if latest.Version.Scalar.Equals(&version) {
+		if latest.IsTombstone() {
+			return nil, errors.ErrRestoreTombstone
+		}
+		return latest, nil
+	}
+
+	value := c.bkt.Get(keys.New(id, &version))
+	if value == nil {
+		return nil, errors.ErrVersionNotFound
+	}
+
+	obj := object.Object(value)
+	if meta, err = obj.Metadata(); err != nil {
+		return nil, fmt.Errorf("could not decode version %s of object %s: %w", version.String(), id, err)
+	}
+
+	if meta.IsTombstone() {
+		return nil, errors.ErrRestoreTombstone
+	}
+
+	// Copy the data so that it does not point into the bbolt memory map, which can be
+	// remapped when the transaction writes to the database.
+	var data []byte
+	if data, err = obj.Data(); err != nil {
+		return nil, fmt.Errorf("could not decode version %s of object %s: %w", version.String(), id, err)
+	}
+	data = bytes.Clone(data)
+
+	// Set the fields that are managed by the store.
+	parent := latest.Version.Scalar
+	meta.CollectionID = c.ID
+	meta.Version = &metadata.Version{
+		Scalar:    c.pid.Next(&parent),
+		Region:    c.region,
+		Parent:    &parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	meta.Modified = meta.Version.Created
+
+	if latest.IsTombstone() {
+		meta.Created = meta.Version.Created
+	} else {
+		meta.Created = latest.Created
+	}
+
+	if err = c.put(meta, data); err != nil {
+		return nil, err
+	}
+	return meta, nil
+}
+
 // Destroy the object and all of its versions from the collection. This method adds a
 // truncated record to the object, which is replicated to all replicas. Any object that
 // gets created with the same key in the future will start from version 1, even if

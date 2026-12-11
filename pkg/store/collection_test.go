@@ -610,6 +610,13 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 			name:  "delete",
 			write: func(c *store.Collection) error { return c.Delete(ulid.MakeSecure()) },
 		},
+		{
+			name: "restore",
+			write: func(c *store.Collection) error {
+				_, err := c.Restore(ulid.MakeSecure(), lamport.Scalar{PID: 1, VID: 1})
+				return err
+			},
+		},
 	}
 
 	// Runs every write against a collection opened in a read-only transaction.
@@ -1134,6 +1141,170 @@ func TestCollectionDelete(t *testing.T) {
 			require.Equal(t, &versions[i-1].meta.Version.Scalar, versions[i].meta.Version.Parent, "expected version %d to have the previous version as its parent", i)
 		}
 	})
+}
+
+func TestCollectionRestore(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Returns the version with the given version ID stamped with the store's PID.
+	vers := func(vid uint64) lamport.Scalar {
+		return lamport.Scalar{PID: uint32(testPID), VID: vid}
+	}
+
+	// Restores the version of the object in a write transaction.
+	restore := func(t *testing.T, id ulid.ULID, version lamport.Scalar) (meta *metadata.Metadata, err error) {
+		err = writeObject(t, db, ducks.ID, func(c *store.Collection) (err error) {
+			meta, err = c.Restore(id, version)
+			return err
+		})
+		return meta, err
+	}
+
+	t.Run("Restored", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			history []string
+			version uint64
+			deleted bool // true if the latest version before the restore is a tombstone
+		}{
+			{name: "PreviousVersion", history: []string{"green", "teal"}, version: 1},
+			{name: "OldestVersion", history: []string{"green", "teal", "wood", "mallard"}, version: 1},
+			{name: "MiddleVersion", history: []string{"green", "teal", "wood", "mallard"}, version: 2},
+			{name: "EmptyDocument", history: []string{"", "teal"}, version: 1},
+			{name: "AfterDelete", history: []string{"green", "teal", deleteVersion}, version: 2, deleted: true},
+			{name: "BeforeRecreate", history: []string{"green", deleteVersion, "teal"}, version: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := writeHistory(t, db, ducks.ID, tc.history...)
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+				latest := prior[len(prior)-1]
+				source := prior[tc.version-1]
+
+				meta, err := restore(t, id, vers(tc.version))
+				require.NoError(t, err, "could not restore the version")
+
+				// The new version follows the latest version, not the restored version.
+				require.Equal(t, id, meta.ObjectID, "expected the object ID to be kept")
+				require.Equal(t, ducks.ID, meta.CollectionID, "expected the collection ID to be set by the store")
+				require.Equal(t, testPID.Next(&latest.meta.Version.Scalar), meta.Version.Scalar, "expected the restore to be the next version after the latest version")
+				require.Equal(t, &latest.meta.Version.Scalar, meta.Version.Parent, "expected the parent of the restore to be the latest version")
+				require.Equal(t, testRegion, meta.Version.Region, "expected the version to be stamped with the store's region")
+				require.False(t, meta.Version.Tombstone, "expected a restored version not to be a tombstone")
+				require.True(t, meta.Modified.Equal(meta.Version.Created), "expected the modification time to be the time of the restore")
+
+				if tc.deleted {
+					require.True(t, meta.Created.Equal(meta.Version.Created), "expected the creation time of a deleted object to be the time of the restore")
+				} else {
+					require.True(t, meta.Created.Equal(latest.meta.Created), "expected the creation time to be kept from the latest version")
+				}
+
+				versions := storedObjectVersions(t, db, ducks.ID, id)
+				require.Len(t, versions, len(prior)+1, "expected the restore to add one version")
+
+				for i, p := range prior {
+					require.Equal(t, p.meta.Version.Scalar, versions[i].meta.Version.Scalar, "expected earlier version %d to be kept", i)
+					require.Equal(t, p.data, versions[i].data, "expected the data of earlier version %d to be kept", i)
+				}
+
+				// The data and the caller's metadata are copied from the restored version.
+				restored := versions[len(versions)-1]
+				require.Equal(t, meta.Version.Scalar, restored.meta.Version.Scalar, "expected the stored version to be the version returned to the caller")
+				require.Equal(t, source.data, restored.data, "expected the data of the restored version to be copied")
+				require.Equal(t, source.meta.MIME, restored.meta.MIME, "expected the metadata of the restored version to be copied")
+				require.False(t, restored.tombstone, "expected the restored version not to be a tombstone")
+
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+				require.True(t, exists, "expected the restored object to exist")
+			})
+		}
+	})
+
+	// Restoring the latest version writes nothing and returns the latest version.
+	t.Run("Latest", func(t *testing.T) {
+		id := writeHistory(t, db, ducks.ID, "green", "teal")
+		prior := storedObjectVersions(t, db, ducks.ID, id)
+
+		meta, err := restore(t, id, vers(2))
+		require.NoError(t, err, "expected restoring the latest version not to fail")
+		require.Equal(t, vers(2), meta.Version.Scalar, "expected the latest version to be returned")
+		require.Equal(t, "application/x-v2", meta.MIME, "expected the metadata of the latest version to be returned")
+		require.Len(t, storedObjectVersions(t, db, ducks.ID, id), len(prior), "expected restoring the latest version not to store a version")
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			history []string
+			version lamport.Scalar
+			err     error
+		}{
+			{name: "Missing", history: nil, version: vers(1), err: errors.ErrNotFound},
+			{name: "FutureVersion", history: []string{"green", "teal"}, version: vers(3), err: errors.ErrVersionNotFound},
+			{name: "OtherPID", history: []string{"green", "teal"}, version: lamport.Scalar{PID: uint32(testPID) + 1, VID: 1}, err: errors.ErrVersionNotFound},
+			{name: "ZeroVersion", history: []string{"green", "teal"}, version: lamport.Scalar{}, err: errors.ErrVersionNotFound},
+			{name: "Tombstone", history: []string{"green", deleteVersion, "teal"}, version: vers(2), err: errors.ErrRestoreTombstone},
+			{name: "LatestTombstone", history: []string{"green", deleteVersion}, version: vers(2), err: errors.ErrRestoreTombstone},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				if len(tc.history) > 0 {
+					id = writeHistory(t, db, ducks.ID, tc.history...)
+				}
+
+				_, err := restore(t, id, tc.version)
+				require.ErrorIs(t, err, tc.err, "expected the restore to fail")
+				require.Len(t, storedObjectVersions(t, db, ducks.ID, id), len(tc.history), "expected a failed restore not to store a version")
+			})
+		}
+	})
+}
+
+// Marks a delete in the history passed to writeHistory.
+const deleteVersion = "\x00delete"
+
+// Writes the history of an object with the write methods and returns its object ID.
+// Each entry is one version: deleteVersion deletes the object, and any other entry is
+// the color of a document that creates the object (if it does not exist) or updates
+// it. An empty color stores an empty document. The MIME type of each version is
+// application/x-vN where N is its version ID, so versions can be told apart.
+func writeHistory(t *testing.T, db *store.Store, collectionID ulid.ULID, history ...string) ulid.ULID {
+	t.Helper()
+	var (
+		id   ulid.ULID
+		live bool
+	)
+
+	for i, entry := range history {
+		meta := &metadata.Metadata{ObjectID: id, MIME: fmt.Sprintf("application/x-v%d", i+1)}
+
+		var data []byte
+		if entry != "" {
+			data = []byte(fmt.Sprintf(`{"color":%q}`, entry))
+		}
+
+		err := writeObject(t, db, collectionID, func(c *store.Collection) error {
+			switch {
+			case entry == deleteVersion:
+				live = false
+				return c.Delete(id)
+			case live:
+				return c.Update(meta, data, nil)
+			default:
+				live = true
+				return c.Create(meta, data)
+			}
+		})
+		require.NoError(t, err, "could not write version %d of the object history", i+1)
+		id = meta.ObjectID
+	}
+	return id
 }
 
 // A stored version of an object, as read directly from the collection bucket.

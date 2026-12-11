@@ -22,6 +22,8 @@ var (
 	ErrTxClosed             = Status(http.StatusGone, "transaction has already been committed or rolled back")
 	ErrAlreadyExists        = Status(http.StatusConflict, "specified key already exists")
 	ErrVersionConflict      = Status(http.StatusConflict, "latest version of the object is not the expected version")
+	ErrVersionNotFound      = Status(http.StatusNotFound, "specified version of the object does not exist")
+	ErrRestoreTombstone     = Status(http.StatusBadRequest, "cannot restore a version that deleted the object")
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
 	ErrCollectionExists     = Status(http.StatusConflict, "collection with specified name already exists")
 	ErrCollectionIdentifier = Status(http.StatusBadRequest, "collection identifier must be a name or ULID")
