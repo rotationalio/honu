@@ -9,6 +9,10 @@ import (
 // TODO: remove this error when we release Honu v1.0.0!
 var ErrNotImplemented = Status(http.StatusNotImplemented, "not feature has not been implemented yet")
 
+// ErrInternal is the reply sent to clients for any error that is not a status error, so
+// that internal details such as storage or file errors are logged but never sent.
+var ErrInternal = Status(http.StatusInternalServerError, "internal server error")
+
 // Storage and query errors directly related to database operations.
 var (
 	ErrNotFound             = Status(http.StatusNotFound, "object not found")
