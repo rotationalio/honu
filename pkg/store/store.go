@@ -190,8 +190,8 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 			continue
 		}
 
-		// Skip system collections; the object ID follows the key version byte.
-		if bytes.HasPrefix(key[1:], SystemPrefix[:]) {
+		// Skip system collections; the object ID is the first part of the key.
+		if bytes.HasPrefix(key, SystemPrefix[:]) {
 			continue
 		}
 

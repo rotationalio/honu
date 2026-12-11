@@ -20,10 +20,82 @@ func TestNewKey(t *testing.T) {
 	vers := &lamport.Scalar{VID: 1, PID: 2}
 
 	k := New(oid, vers)
-	require.NotNil(t, k)
-	require.Equal(t, 29, len(k))
-	require.Equal(t, oid, k.ObjectID())
-	require.Equal(t, *vers, k.Version())
+	require.NotNil(t, k, "expected a key to be created")
+	require.Equal(t, 29, len(k), "expected the key to be 29 bytes long")
+	require.Equal(t, oid, k.ObjectID(), "expected the object ID to round trip through the key")
+	require.Equal(t, *vers, k.Version(), "expected the version to round trip through the key")
+}
+
+// The key is laid out as oid::vid::pid::keyVersion so that every version of an object
+// shares the raw object ID as its prefix and the key version is the final byte.
+func TestKeyLayout(t *testing.T) {
+	oid := ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10}
+
+	tests := []struct {
+		name     string
+		vers     *lamport.Scalar
+		expected []byte
+	}{
+		{
+			name: "NoVersion",
+			vers: nil,
+			expected: []byte{
+				0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+				0x01,
+			},
+		},
+		{
+			name: "Version",
+			vers: &lamport.Scalar{VID: 0x0102030405060708, PID: 0x0a0b0c0d},
+			expected: []byte{
+				0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+				0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+				0x0a, 0x0b, 0x0c, 0x0d,
+				0x01,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			k := New(oid, tc.vers)
+			require.Equal(t, tc.expected, []byte(k), "expected the key to be laid out as oid::vid::pid::keyVersion")
+			require.True(t, bytes.HasPrefix(k, oid[:]), "expected the key to start with the raw object ID")
+		})
+	}
+}
+
+// All versions of an object must sort together, before every version of the next
+// object ID, so that the versions of an object can be scanned by prefix.
+func TestKeyContiguous(t *testing.T) {
+	first := ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10}
+	second := ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x11}
+
+	versions := []*lamport.Scalar{
+		nil,
+		{VID: 1, PID: 1},
+		{VID: 2, PID: 8},
+		{VID: math.MaxUint64, PID: math.MaxUint32},
+	}
+
+	keyset := make(Keys, 0, 2*len(versions))
+	for _, oid := range []ulid.ULID{second, first} {
+		for _, vers := range versions {
+			keyset = append(keyset, New(oid, vers))
+		}
+	}
+
+	sort.Sort(keyset)
+
+	for i, k := range keyset {
+		expected := first
+		if i >= len(versions) {
+			expected = second
+		}
+		require.Equal(t, expected, k.ObjectID(), "expected key %d to belong to the object whose versions sort at that position", i)
+	}
 }
 
 func TestKeyLexicographic(t *testing.T) {
@@ -120,8 +192,8 @@ func TestKeyCheck(t *testing.T) {
 
 	t.Run("BadVersion", func(t *testing.T) {
 		badKey := New(oid, vers)
-		badKey[0] = 0x28
-		require.ErrorIs(t, badKey.Check(), ErrBadVersion)
+		badKey[28] = 0x28
+		require.ErrorIs(t, badKey.Check(), ErrBadVersion, "expected a key whose final byte is not the key version to fail the check")
 	})
 }
 
@@ -166,59 +238,87 @@ func TestObjectPrefix(t *testing.T) {
 	t.Run("Ok", func(t *testing.T) {
 		k := New(oid, vers)
 		prefix := k.ObjectPrefix()
-		require.Len(t, prefix, 17)
-		require.Equal(t, uint8(0x01), prefix[0])
-		require.Equal(t, oid, ulid.ULID(prefix[1:17]))
+		require.Len(t, prefix, 16, "expected the prefix to be the 16 byte object ID")
+		require.Equal(t, oid, ulid.ULID(prefix), "expected the prefix to be the raw object ID")
 	})
 
 	t.Run("Panics", func(t *testing.T) {
 		badKey := Key(make([]byte, 42))
 		require.Panics(t, func() {
 			badKey.ObjectPrefix()
-		})
+		}, "expected a malformed key to panic")
 	})
 }
 
 func TestObjectLimit(t *testing.T) {
-	oid := ulid.Make()
-	vers := &lamport.Scalar{VID: 1, PID: 2}
+	tests := []struct {
+		name     string
+		oid      ulid.ULID
+		expected []byte
+	}{
+		{
+			name:     "NoCarry",
+			oid:      ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10},
+			expected: []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x11},
+		},
+		{
+			name:     "Carry",
+			oid:      ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff},
+			expected: []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x10, 0x00},
+		},
+		{
+			name:     "MultipleCarry",
+			oid:      ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xff, 0xff, 0xff},
+			expected: []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0e, 0x00, 0x00, 0x00},
+		},
+		{
+			name:     "Zero",
+			oid:      ulid.ULID{},
+			expected: []byte{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01},
+		},
+		{
+			name:     "NoLimit",
+			oid:      ulid.ULID{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+			expected: nil,
+		},
+	}
 
-	t.Run("Ok", func(t *testing.T) {
-		k := New(oid, vers)
-		limit := k.ObjectLimit()
-		require.Len(t, limit, 17)
-		require.Equal(t, uint8(0x01), limit[0])
-		require.True(t, bytes.Equal(oid[:15], limit[1:16]))
-		require.Equal(t, oid[15]+1, limit[16])
-	})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := New(tc.oid, &lamport.Scalar{VID: 1, PID: 2}).ObjectLimit()
+			require.Equal(t, tc.expected, limit, "expected the limit to be the object ID incremented by one")
+		})
+	}
 
 	t.Run("Panics", func(t *testing.T) {
 		badKey := Key(make([]byte, 42))
 		require.Panics(t, func() {
 			badKey.ObjectLimit()
-		})
+		}, "expected a malformed key to panic")
 	})
 }
 
 func TestObjectRange(t *testing.T) {
-	oid := ulid.Make()
+	// Object IDs that end in 0xff check that the limit carries into the previous byte.
+	oids := []ulid.ULID{
+		{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10},
+		{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff},
+	}
 
-	k := New(oid, nil)
-	prefix, limit := k.ObjectPrefix(), k.ObjectLimit()
+	for _, oid := range oids {
+		t.Run(oid.String(), func(t *testing.T) {
+			k := New(oid, nil)
+			prefix, limit := k.ObjectPrefix(), k.ObjectLimit()
 
-	// The prefix should come before the key
-	require.True(t, bytes.Compare(prefix, k[:]) == -1)
+			require.Equal(t, -1, bytes.Compare(prefix, k[:]), "expected the prefix to sort before the key")
 
-	// The limit should be greater than the maximum possible version
-	maxver := New(oid, &lamport.Scalar{VID: math.MaxUint64, PID: math.MaxUint32})
-	require.True(t, bytes.Compare(limit, maxver[:]) == 1)
+			maxver := New(oid, &lamport.Scalar{VID: math.MaxUint64, PID: math.MaxUint32})
+			require.Equal(t, 1, bytes.Compare(limit, maxver[:]), "expected the limit to sort after the maximum possible version")
 
-	// The limit should be less than the zero valued version of the next object
-	next := make([]byte, 16)
-	copy(next[:15], oid[:15])
-	next[15] = oid[15] + 1
-	nver := New(ulid.ULID(next), nil)
-	require.True(t, bytes.Compare(limit, nver[:]) == -1)
+			next := New(ulid.ULID(limit), nil)
+			require.Equal(t, -1, bytes.Compare(limit, next[:]), "expected the limit to sort before the zero version of the next object")
+		})
+	}
 }
 
 func TestHasVersion(t *testing.T) {
@@ -252,10 +352,10 @@ func TestHasVersion(t *testing.T) {
 		k2 := New(ulid.Null, nil)
 
 		for _, vers := range cases {
-			copy(k1[17:29], vers)
-			copy(k2[17:29], vers)
-			require.True(t, k1.HasVersion())
-			require.True(t, k2.HasVersion())
+			copy(k1[16:28], vers)
+			copy(k2[16:28], vers)
+			require.True(t, k1.HasVersion(), "expected a key with a non-zero version byte to have a version")
+			require.True(t, k2.HasVersion(), "expected a null object key with a non-zero version byte to have a version")
 		}
 	})
 
