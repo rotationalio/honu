@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/suite"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
@@ -281,3 +283,142 @@ func TestInitializedEmpty(t *testing.T) {
 //===========================================================================
 // Fixtures Management
 //===========================================================================
+
+// Returned by the functions passed to View and Update to check that their error is
+// returned and that an Update is rolled back.
+var errTxFunc = errors.New("transaction function failed")
+
+func TestStoreViewUpdate(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Creates an object in the ducks collection in the transaction.
+	create := func(tx *store.Tx, meta *metadata.Metadata) error {
+		c, err := tx.Collection(ducks.ID)
+		if err != nil {
+			return err
+		}
+		return c.Create(meta, []byte(`{"color":"green"}`))
+	}
+
+	// Returns true if the object exists, read in a View.
+	exists := func(t *testing.T, id ulid.ULID) (exists bool) {
+		t.Helper()
+		err := db.View(func(tx *store.Tx) (err error) {
+			exists, err = tx.Exists(ducks.ID, id)
+			return err
+		})
+		require.NoError(t, err, "could not check if the object exists")
+		return exists
+	}
+
+	// Every transaction must be closed once View or Update returns.
+	requireNoOpenTx := func(t *testing.T) {
+		t.Helper()
+		require.Zero(t, db.DB().Stats().OpenTxN, "expected no read transaction to be left open")
+	}
+
+	t.Run("UpdateCommits", func(t *testing.T) {
+		meta := &metadata.Metadata{}
+		require.NoError(t, db.Update(func(tx *store.Tx) error { return create(tx, meta) }), "expected the update to commit")
+		require.True(t, exists(t, meta.ObjectID), "expected the committed object to exist")
+		requireNoOpenTx(t)
+	})
+
+	t.Run("UpdateRollsBack", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			panics bool
+			fn     func(tx *store.Tx, meta *metadata.Metadata) error
+		}{
+			{name: "Error", fn: func(tx *store.Tx, meta *metadata.Metadata) error {
+				if err := create(tx, meta); err != nil {
+					return err
+				}
+				return errTxFunc
+			}},
+			{name: "Panic", panics: true, fn: func(tx *store.Tx, meta *metadata.Metadata) error {
+				if err := create(tx, meta); err != nil {
+					return err
+				}
+				panic(errTxFunc)
+			}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				meta := &metadata.Metadata{ObjectID: ulid.MakeSecure()}
+				update := func() error { return db.Update(func(tx *store.Tx) error { return tc.fn(tx, meta) }) }
+
+				if tc.panics {
+					require.PanicsWithValue(t, errTxFunc, func() { update() }, "expected the panic to propagate from Update")
+				} else {
+					require.ErrorIs(t, update(), errTxFunc, "expected the error of the function to be returned")
+				}
+
+				require.False(t, exists(t, meta.ObjectID), "expected the write to be rolled back")
+				requireNoOpenTx(t)
+
+				// The write lock is released, so another update can run.
+				require.NoError(t, db.Update(func(tx *store.Tx) error { return create(tx, &metadata.Metadata{}) }), "expected a later update to run")
+			})
+		}
+	})
+
+	t.Run("ViewIsReadOnly", func(t *testing.T) {
+		err := db.View(func(tx *store.Tx) error { return create(tx, &metadata.Metadata{}) })
+		require.ErrorIs(t, err, errors.ErrReadOnlyTx, "expected a write in a view to be rejected")
+		requireNoOpenTx(t)
+	})
+
+	t.Run("ViewReturnsError", func(t *testing.T) {
+		require.ErrorIs(t, db.View(func(*store.Tx) error { return errTxFunc }), errTxFunc, "expected the error of the function to be returned")
+		requireNoOpenTx(t)
+	})
+
+	t.Run("ClosedAfterReturn", func(t *testing.T) {
+		for name, run := range map[string]func(func(*store.Tx) error) error{"View": db.View, "Update": db.Update} {
+			var saved *store.Tx
+			require.NoError(t, run(func(tx *store.Tx) error { saved = tx; return nil }), "expected %s to succeed", name)
+
+			_, err := saved.Collection(ducks.ID)
+			require.ErrorIs(t, err, errors.ErrTxClosed, "expected the transaction to be closed after %s returns", name)
+		}
+		requireNoOpenTx(t)
+	})
+}
+
+// Update is rejected by a read-only store, and both View and Update are rejected by a
+// closed store, without running the function.
+func TestStoreViewUpdateRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "honu-test.db")
+	conf := config.Config{PID: uint32(testPID), Region: testRegion, Store: config.StoreConfig{DataPath: path}}
+
+	db, err := store.Open(&conf)
+	require.NoError(t, err, "could not open the writable store")
+	require.NoError(t, db.Close(), "could not close the writable store")
+
+	called := func(*store.Tx) error {
+		require.Fail(t, "the transaction function must not run")
+		return nil
+	}
+
+	t.Run("ReadOnlyStore", func(t *testing.T) {
+		roconf := conf
+		roconf.Store.ReadOnly = true
+
+		rodb, err := store.Open(&roconf)
+		require.NoError(t, err, "could not open the store in read-only mode")
+		defer rodb.Close()
+
+		require.ErrorIs(t, rodb.Update(called), errors.ErrReadOnlyDB, "expected a read-only store to reject an update")
+		require.NoError(t, rodb.View(func(*store.Tx) error { return nil }), "expected a read-only store to allow a view")
+	})
+
+	t.Run("ClosedStore", func(t *testing.T) {
+		require.ErrorIs(t, db.View(called), errors.ErrClosed, "expected a closed store to reject a view")
+		require.ErrorIs(t, db.Update(called), errors.ErrClosed, "expected a closed store to reject an update")
+	})
+}

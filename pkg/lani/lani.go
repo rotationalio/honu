@@ -6,6 +6,7 @@ single skyward direction and decoding in a landward direction.
 package lani
 
 import (
+	"encoding/binary"
 	"io"
 	"math/bits"
 	"time"
@@ -179,6 +180,54 @@ func ReadFrom(r io.Reader, v Decodable) (n int64, err error) {
 		return n, ErrTrailingData
 	}
 	return n, nil
+}
+
+// WriteFrame writes payload to w as a frame: the size of the payload as a uvarint,
+// followed by the payload, which is written as it is rather than copied into an
+// encoder, so that bytes that are already encoded (such as a stored object) can be
+// sent without decoding or copying them. The size and the payload are written in
+// separate calls to Write. Returns the number of bytes written; io.ErrShortWrite is
+// returned if w writes fewer bytes than it is given without returning an error.
+func WriteFrame(w io.Writer, payload []byte) (n int64, err error) {
+	var header [binary.MaxVarintLen64]byte
+	size := binary.PutUvarint(header[:], uint64(len(payload)))
+
+	var m int
+	m, err = w.Write(header[:size])
+	n += int64(m)
+	if err == nil && m < size {
+		err = io.ErrShortWrite
+	}
+
+	if err != nil || len(payload) == 0 {
+		return n, err
+	}
+
+	m, err = w.Write(payload)
+	n += int64(m)
+	if err == nil && m < len(payload) {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+// ReadFrame reads one frame from r and returns its payload without decoding it. The
+// payload is a copy that the caller owns; an empty frame returns an empty, non-nil
+// payload. The errors and the handling of an untrusted frame size are the same as for
+// ReadFrom: io.EOF is returned only if r is at EOF before the frame.
+func ReadFrame(r io.Reader) (payload []byte, n int64, err error) {
+	frame := getFrameReader()
+	defer putFrameReader(frame)
+
+	if n, err = frame.read(r); err != nil {
+		return nil, n, err
+	}
+	return append([]byte{}, frame.buf...), n, nil
+}
+
+// FrameSize returns the number of bytes that WriteFrame writes for a payload of n bytes.
+func FrameSize(n int) int {
+	return SizeUvarint(uint64(n)) + n
 }
 
 //============================================================================

@@ -3,12 +3,12 @@ package lamport
 import (
 	"bytes"
 	"encoding"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"strconv"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 )
 
@@ -43,6 +43,16 @@ var (
 var (
 	ErrInvalidFormat = errors.New("could not parse text representation of a scalar")
 )
+
+// Parse a version in the form PID.VID using decimal notation, such as 8.12, from a
+// client (e.g. a version in a request path). ErrInvalidVersion, a 400 status error, is
+// returned if the version cannot be parsed (see UnmarshalText).
+func Parse(value string) (version Scalar, err error) {
+	if err = version.UnmarshalText([]byte(value)); err != nil {
+		return Scalar{}, errors.ErrInvalidVersion
+	}
+	return version, nil
+}
 
 // Compare returns an integer comparing two scalars using a happens before relationship.
 // The result will be 0 if a == b, -1 if a < b (e.g. a happens before b), and
@@ -154,6 +164,11 @@ func (s *Scalar) MarshalText() (_ []byte, err error) {
 	return []byte(s.String()), nil
 }
 
+// UnmarshalText parses a version in the form PID.VID using decimal notation, where the
+// PID is an unsigned 32 bit integer and the VID an unsigned 64 bit integer. The text
+// can come from a client (such as an ETag or a version in a request path), so a PID
+// or VID that does not fit returns ErrInvalidFormat; the scalar is only modified if
+// the text is valid.
 func (s *Scalar) UnmarshalText(text []byte) (err error) {
 	if !scre.Match(text) {
 		return ErrInvalidFormat
@@ -161,17 +176,23 @@ func (s *Scalar) UnmarshalText(text []byte) (err error) {
 
 	parts := bytes.Split(text, []byte{'.'})
 
-	var pid uint64
+	var pid, vid uint64
 	if pid, err = strconv.ParseUint(string(parts[0]), 10, 32); err != nil {
-		panic("pid is not parseable even though regular expression matched.")
-	}
-	s.PID = uint32(pid)
-
-	if s.VID, err = strconv.ParseUint(string(parts[1]), 10, 32); err != nil {
-		panic("pid is not parseable even though regular expression matched.")
+		return ErrInvalidFormat
 	}
 
+	if vid, err = strconv.ParseUint(string(parts[1]), 10, 64); err != nil {
+		return ErrInvalidFormat
+	}
+
+	s.PID, s.VID = uint32(pid), vid
 	return nil
+}
+
+// ETag returns the version as a strong HTTP entity tag: the version in the form PID.VID
+// in double quotes, e.g. "8.12". UnmarshalText parses the version between the quotes.
+func (s *Scalar) ETag() string {
+	return strconv.Quote(s.String())
 }
 
 // Returns a scalar version representation in the form PID.VID using decimal notation.

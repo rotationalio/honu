@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/errors"
 	. "go.rtnl.ai/honu/pkg/store/lamport"
 )
 
@@ -52,6 +53,40 @@ func TestScalar(t *testing.T) {
 			require.Equal(t, current, cmpr, "unmarshaled scalar does not match marshaled one")
 
 			current = randNextScalar(current)
+		}
+	})
+
+	// Regression test: UnmarshalText parsed the VID as a 32 bit integer and panicked
+	// when a PID or VID matched the format but did not fit, so a version in a request
+	// could crash the handler. VIDs are 64 bit integers.
+	t.Run("Limits", func(t *testing.T) {
+		tests := []struct {
+			text     string
+			expected *Scalar
+		}{
+			{"4294967295.1", &Scalar{PID: 4294967295, VID: 1}},
+			{"1.4294967296", &Scalar{PID: 1, VID: 4294967296}},
+			{"1.18446744073709551615", &Scalar{PID: 1, VID: 18446744073709551615}},
+			{"4294967296.1", nil},
+			{"1.18446744073709551616", nil},
+			{"99999999999999999999.1", nil},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.text, func(t *testing.T) {
+				vers := &Scalar{PID: 7, VID: 7}
+				var err error
+				require.NotPanics(t, func() { err = vers.UnmarshalText([]byte(tc.text)) }, "expected parsing a version not to panic")
+
+				if tc.expected == nil {
+					require.ErrorIs(t, err, ErrInvalidFormat, "expected a PID or VID that does not fit to be invalid")
+					require.Equal(t, &Scalar{PID: 7, VID: 7}, vers, "expected an invalid version not to modify the scalar")
+					return
+				}
+
+				require.NoError(t, err, "expected the largest PID and VID to parse")
+				require.Equal(t, tc.expected, vers, "expected the version to be parsed")
+			})
 		}
 	})
 
@@ -239,4 +274,43 @@ func randNextScalar(prev *Scalar) *Scalar {
 		}
 	}
 	return s
+}
+
+func TestETag(t *testing.T) {
+	tests := []struct {
+		version  Scalar
+		expected string
+	}{
+		{Scalar{PID: 8, VID: 12}, `"8.12"`},
+		{Scalar{}, `"0.0"`},
+		{Scalar{PID: 4294967295, VID: 18446744073709551615}, `"4294967295.18446744073709551615"`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.expected, func(t *testing.T) {
+			etag := tc.version.ETag()
+			require.Equal(t, tc.expected, etag, "expected the ETag to be the version in double quotes")
+
+			// The version between the quotes parses back to the same version.
+			parsed := &Scalar{}
+			require.NoError(t, parsed.UnmarshalText([]byte(etag[1:len(etag)-1])), "expected the quoted version to parse")
+			require.Equal(t, tc.version, *parsed, "expected the ETag to round trip")
+		})
+	}
+}
+
+func TestParse(t *testing.T) {
+	version, err := Parse("8.12")
+	require.NoError(t, err, "expected a PID.VID version to parse")
+	require.Equal(t, Scalar{PID: 8, VID: 12}, version, "expected the parsed version")
+
+	version, err = Parse("4294967295.18446744073709551615")
+	require.NoError(t, err, "expected the largest PID and VID to parse")
+	require.Equal(t, Scalar{PID: 4294967295, VID: 18446744073709551615}, version, "expected the largest version")
+
+	for _, value := range []string{"", "8", "8.", ".12", "a.b", "8.12.1", " 8.12", "-1.2", "4294967296.1", "1.18446744073709551616"} {
+		version, err := Parse(value)
+		require.ErrorIs(t, err, errors.ErrInvalidVersion, "expected %q not to parse as a version", value)
+		require.Equal(t, Scalar{}, version, "expected a zero version when parsing fails")
+	}
 }

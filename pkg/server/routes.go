@@ -29,6 +29,23 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("PUT /v1/collections/{collectionID}", s.UpdateCollection)
 	s.addRoute("DELETE /v1/collections/{collectionID}", s.DeleteCollection)
 
+	// Objects resource. ServeMux routes HEAD requests to the GET pattern, so
+	// RetrieveObject also serves HEAD.
+	s.addRoute("GET /v1/collections/{collectionID}/count", s.CountObjects)
+	s.addRoute("GET /v1/collections/{collectionID}/objects", s.ListObjects)
+	s.addRoute("POST /v1/collections/{collectionID}/objects", s.CreateObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}", s.RetrieveObject)
+	s.addRoute("PUT /v1/collections/{collectionID}/objects/{objectID}", s.UpdateObject)
+	s.addRoute("DELETE /v1/collections/{collectionID}/objects/{objectID}", s.DeleteObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/metadata", s.ObjectMetadata)
+
+	// Versions of an object. The version routes share the handlers of the latest
+	// version, which read the version from the path.
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions", s.ObjectVersions)
+	s.addRoute("POST /v1/collections/{collectionID}/objects/{objectID}/versions", s.RestoreObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}", s.RetrieveObject)
+	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}/metadata", s.ObjectMetadata)
+
 	// Indexes resource
 	s.addRoute("GET /v1/collections/{collectionID}/indexes", s.ListIndexes)
 	s.addRoute("POST /v1/collections/{collectionID}/indexes", s.CreateIndex)

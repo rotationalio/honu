@@ -2,8 +2,12 @@ package metadata
 
 import (
 	"encoding"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 )
 
@@ -26,6 +30,42 @@ var (
 	_ io.WriterTo                = (*SchemaVersion)(nil)
 	_ io.ReaderFrom              = (*SchemaVersion)(nil)
 )
+
+// ParseSchemaVersion parses a schema version formatted as name@major.minor.patch, such
+// as vasp@1.2.0 (see String). The name is split from the version at the last @, so
+// that the name can contain an @, and all three version numbers are required.
+// ErrInvalidSchema is returned if the value cannot be parsed.
+func ParseSchemaVersion(value string) (_ *SchemaVersion, err error) {
+	at := strings.LastIndexByte(value, '@')
+	if at <= 0 {
+		return nil, errors.ErrInvalidSchema
+	}
+
+	parts := strings.Split(value[at+1:], ".")
+	if len(parts) != 3 {
+		return nil, errors.ErrInvalidSchema
+	}
+
+	var version [3]uint64
+	for i, part := range parts {
+		if version[i], err = strconv.ParseUint(part, 10, 32); err != nil {
+			return nil, errors.ErrInvalidSchema
+		}
+	}
+
+	return &SchemaVersion{
+		Name:  value[:at],
+		Major: uint32(version[0]),
+		Minor: uint32(version[1]),
+		Patch: uint32(version[2]),
+	}, nil
+}
+
+// String formats the schema version as name@major.minor.patch, such as vasp@1.2.0,
+// which ParseSchemaVersion parses.
+func (o *SchemaVersion) String() string {
+	return fmt.Sprintf("%s@%d.%d.%d", o.Name, o.Major, o.Minor, o.Patch)
+}
 
 func (o *SchemaVersion) Size() (s int) {
 	s = sizeBytes(len(o.Name))

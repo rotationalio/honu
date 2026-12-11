@@ -13,6 +13,12 @@ var (
 	_ lani.Decodable = (*StatusReply)(nil)
 	_ lani.Encodable = (*DetailError)(nil)
 	_ lani.Decodable = (*DetailError)(nil)
+	_ lani.Encodable = (*StreamStatus)(nil)
+	_ lani.Decodable = (*StreamStatus)(nil)
+	_ lani.Encodable = (*RestoreRequest)(nil)
+	_ lani.Decodable = (*RestoreRequest)(nil)
+	_ lani.Encodable = (*CountReply)(nil)
+	_ lani.Decodable = (*CountReply)(nil)
 )
 
 //===========================================================================
@@ -172,6 +178,94 @@ func (s *StatusReply) Decode(d *lani.Decoder) (err error) {
 		return err
 	}
 	return nil
+}
+
+//===========================================================================
+// Stream Status
+//===========================================================================
+
+// Size returns the number of bytes that Encode writes for the stream status.
+func (s *StreamStatus) Size() int {
+	return lani.SizeUvarint(uint64(uint32(s.Code))) + sizeString(s.Message) + lani.SizeUvarint(s.Count)
+}
+
+// Encode the stream status as its status code, message, and count. The status code is
+// an HTTP status code, so it is encoded as an unsigned 32 bit integer.
+func (s *StreamStatus) Encode(e *lani.Encoder) (n int, err error) {
+	var m int
+	if m, err = e.EncodeUint32(uint32(s.Code)); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeString(s.Message); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeUint64(s.Count); err != nil {
+		return n + m, err
+	}
+	n += m
+	return n, nil
+}
+
+// Decode the stream status in the order that Encode writes it.
+func (s *StreamStatus) Decode(d *lani.Decoder) (err error) {
+	var code uint32
+	if code, err = d.DecodeUint32(); err != nil {
+		return err
+	}
+	s.Code = int(code)
+
+	if s.Message, err = d.DecodeString(); err != nil {
+		return err
+	}
+
+	if s.Count, err = d.DecodeUint64(); err != nil {
+		return err
+	}
+	return nil
+}
+
+//===========================================================================
+// Restore Request
+//===========================================================================
+
+// Size returns the number of bytes that Encode writes for the restore request.
+func (r *RestoreRequest) Size() int {
+	return sizeString(r.Version)
+}
+
+// Encode the restore request as its version string.
+func (r *RestoreRequest) Encode(e *lani.Encoder) (n int, err error) {
+	return e.EncodeString(r.Version)
+}
+
+// Decode the restore request in the order that Encode writes it.
+func (r *RestoreRequest) Decode(d *lani.Decoder) (err error) {
+	r.Version, err = d.DecodeString()
+	return err
+}
+
+//===========================================================================
+// Count Reply
+//===========================================================================
+
+// Size returns the number of bytes that Encode writes for the count reply.
+func (c *CountReply) Size() int {
+	return lani.SizeUvarint(c.Count)
+}
+
+// Encode the count reply as its count.
+func (c *CountReply) Encode(e *lani.Encoder) (n int, err error) {
+	return e.EncodeUint64(c.Count)
+}
+
+// Decode the count reply in the order that Encode writes it.
+func (c *CountReply) Decode(d *lani.Decoder) (err error) {
+	c.Count, err = d.DecodeUint64()
+	return err
 }
 
 //===========================================================================

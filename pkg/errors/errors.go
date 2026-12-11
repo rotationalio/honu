@@ -22,7 +22,7 @@ var (
 	ErrClosed               = Status(http.StatusGone, "database engine has been closed")
 	ErrTxClosed             = Status(http.StatusGone, "transaction has already been committed or rolled back")
 	ErrAlreadyExists        = Status(http.StatusConflict, "specified key already exists")
-	ErrVersionConflict      = Status(http.StatusConflict, "latest version of the object is not the expected version")
+	ErrVersionConflict      = Status(http.StatusPreconditionFailed, "latest version of the object is not the expected version")
 	ErrVersionNotFound      = Status(http.StatusNotFound, "specified version of the object does not exist")
 	ErrRestoreTombstone     = Status(http.StatusBadRequest, "cannot restore a version that deleted the object")
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
@@ -34,6 +34,23 @@ var (
 	ErrIDMismatch           = Status(http.StatusBadRequest, "specified ID does not match resource ID")
 	ErrNameImmutable        = Status(http.StatusBadRequest, "collection names cannot be changed")
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
+)
+
+// Object request errors for headers and path values that cannot be parsed.
+var (
+	ErrInvalidETag     = Status(http.StatusBadRequest, "If-Match must be a single strong ETag of an object version such as \"8.12\"")
+	ErrInvalidVersion  = Status(http.StatusBadRequest, "version must be formatted as PID.VID such as 8.12")
+	ErrInvalidObjectID = Status(http.StatusBadRequest, "object ID must be a ULID")
+	ErrInvalidDestroy  = Status(http.StatusBadRequest, "Honu-Destroy must be true or false")
+	ErrInvalidSchema   = Status(http.StatusBadRequest, "schema version must be formatted as name@major.minor.patch such as vasp@1.2.0")
+	ErrInvalidOwner    = Status(http.StatusBadRequest, "Honu-Owner must be a ULID")
+	ErrInvalidGroup    = Status(http.StatusBadRequest, "Honu-Group must be a ULID")
+	ErrInvalidListFlag = Status(http.StatusBadRequest, "tombstones and destroyed must be true or false")
+
+	ErrMissingContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
+	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
+	ErrDocumentTooLarge    = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
+	ErrStreamNotAcceptable = Status(http.StatusNotAcceptable, "streams are sent as application/honu+lani or newline-delimited application/json")
 )
 
 // Routing errors for requests that do not match a route.

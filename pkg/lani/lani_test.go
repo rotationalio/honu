@@ -2504,3 +2504,108 @@ func BenchmarkSizeVarint(b *testing.B) {
 		_ = n
 	})
 }
+
+func TestWriteReadFrame(t *testing.T) {
+	large := make([]byte, 3*readChunk+17)
+	_, err := crand.Read(large)
+	if err != nil {
+		t.Fatalf("could not generate a large payload: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		payload []byte
+	}{
+		{"Empty", []byte{}},
+		{"Nil", nil},
+		{"Byte", []byte{0x42}},
+		{"Small", []byte("quack")},
+		{"TwoByteSize", bytes.Repeat([]byte{0xab}, 200)},
+		{"Large", large},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			n, err := WriteFrame(&buf, tc.payload)
+			if err != nil {
+				t.Fatalf("could not write the frame: %v", err)
+			}
+
+			if int(n) != FrameSize(len(tc.payload)) || buf.Len() != int(n) {
+				t.Fatalf("expected %d bytes to be written, wrote %d (reported %d)", FrameSize(len(tc.payload)), buf.Len(), n)
+			}
+
+			// A frame written by WriteFrame is the same frame that Marshal writes for a
+			// value that encodes the payload as fixed bytes.
+			if expected, err := Marshal(raw(tc.payload)); err != nil || !bytes.Equal(expected, buf.Bytes()) {
+				t.Fatalf("expected WriteFrame to write the same frame as Marshal (err=%v)", err)
+			}
+
+			// Two frames in a row are read back one at a time, then EOF.
+			if _, err = WriteFrame(&buf, tc.payload); err != nil {
+				t.Fatalf("could not write the second frame: %v", err)
+			}
+
+			for i := range 2 {
+				payload, m, err := ReadFrame(&buf)
+				if err != nil {
+					t.Fatalf("could not read frame %d: %v", i, err)
+				}
+				if int(m) != FrameSize(len(tc.payload)) {
+					t.Fatalf("expected frame %d to read %d bytes, read %d", i, FrameSize(len(tc.payload)), m)
+				}
+				if payload == nil || !bytes.Equal(payload, tc.payload) {
+					t.Fatalf("expected frame %d to return a non-nil copy of the payload", i)
+				}
+			}
+
+			if _, _, err = ReadFrame(&buf); err != io.EOF {
+				t.Fatalf("expected io.EOF after the last frame, got %v", err)
+			}
+		})
+	}
+
+	t.Run("Truncated", func(t *testing.T) {
+		var buf bytes.Buffer
+		if _, err := WriteFrame(&buf, []byte("quack")); err != nil {
+			t.Fatalf("could not write the frame: %v", err)
+		}
+
+		data := buf.Bytes()
+		for i := 1; i < len(data); i++ {
+			if _, _, err := ReadFrame(bytes.NewReader(data[:i])); err != io.ErrUnexpectedEOF {
+				t.Fatalf("expected a frame truncated to %d bytes to return io.ErrUnexpectedEOF, got %v", i, err)
+			}
+		}
+	})
+
+	t.Run("ReturnsCopy", func(t *testing.T) {
+		var buf bytes.Buffer
+		for _, p := range []string{"first", "second"} {
+			if _, err := WriteFrame(&buf, []byte(p)); err != nil {
+				t.Fatalf("could not write the frame: %v", err)
+			}
+		}
+
+		first, _, err := ReadFrame(&buf)
+		if err != nil {
+			t.Fatalf("could not read the first frame: %v", err)
+		}
+		if _, _, err = ReadFrame(&buf); err != nil {
+			t.Fatalf("could not read the second frame: %v", err)
+		}
+		if string(first) != "first" {
+			t.Fatalf("expected the first payload not to be overwritten by the next frame, got %q", first)
+		}
+	})
+
+	t.Run("ShortWrite", func(t *testing.T) {
+		for _, limit := range []int{0, 1, 3} {
+			w := &shortWriter{limit: limit}
+			if _, err := WriteFrame(w, []byte("quack")); err != io.ErrShortWrite {
+				t.Fatalf("expected io.ErrShortWrite from a writer that accepts %d bytes, got %v", limit, err)
+			}
+		}
+	})
+}

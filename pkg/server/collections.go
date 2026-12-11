@@ -3,8 +3,10 @@ package server
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
+	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -40,7 +42,18 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err e
 	return render.Negotiate(r).Render(http.StatusCreated, w, collection)
 }
 
+// RetrieveCollection writes the metadata of the collection. A HEAD request also
+// receives the number of live objects in the collection in the Honu-Count header; GET
+// does not, so that it does not have to scan the collection to count its objects.
 func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	if r.Method == http.MethodHead {
+		var count uint64
+		if count, err = s.countObjects(r); err != nil {
+			return err
+		}
+		w.Header().Set(api.HeaderCount, strconv.FormatUint(count, 10))
+	}
+
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
 	var collection *metadata.Collection
 	if collection, err = s.db.Collection(parseIdentifier(r.PathValue("collectionID"))); err != nil {

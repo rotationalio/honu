@@ -75,3 +75,36 @@ func TestStatusReplyLani(t *testing.T) {
 		})
 	}
 }
+
+// The stream and object replies round trip through lani and do not decode from a
+// truncated frame.
+func TestObjectRepliesLani(t *testing.T) {
+	tests := []struct {
+		name string
+		in   lani.Encodable
+		out  func() lani.Decodable
+	}{
+		{"EmptyStreamStatus", &api.StreamStatus{}, func() lani.Decodable { return &api.StreamStatus{} }},
+		{"StreamStatus", &api.StreamStatus{Code: 200, Count: 1024}, func() lani.Decodable { return &api.StreamStatus{} }},
+		{"StreamStatusError", &api.StreamStatus{Code: 500, Message: "internal server error", Count: 3}, func() lani.Decodable { return &api.StreamStatus{} }},
+		{"EmptyRestoreRequest", &api.RestoreRequest{}, func() lani.Decodable { return &api.RestoreRequest{} }},
+		{"RestoreRequest", &api.RestoreRequest{Version: "8.12"}, func() lani.Decodable { return &api.RestoreRequest{} }},
+		{"EmptyCountReply", &api.CountReply{}, func() lani.Decodable { return &api.CountReply{} }},
+		{"CountReply", &api.CountReply{Count: 1 << 40}, func() lani.Decodable { return &api.CountReply{} }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := lani.Marshal(tc.in)
+			require.NoError(t, err, "expected the reply to encode exactly Size() bytes")
+
+			out := tc.out()
+			require.NoError(t, lani.Unmarshal(data, out), "expected the reply to decode")
+			require.Equal(t, tc.in, out, "expected the reply to round trip without loss")
+
+			for i := range len(data) - 1 {
+				require.Error(t, lani.Unmarshal(data[:i+1], tc.out()), "expected a frame truncated to %d bytes not to decode", i+1)
+			}
+		})
+	}
+}

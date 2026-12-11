@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/ulid"
 )
 
 func TestObject(t *testing.T) {
@@ -192,4 +194,17 @@ func loadFixture(t *testing.T, name string, v any) {
 
 	err = json.NewDecoder(f).Decode(v)
 	require.NoError(t, err, "could not decode %s", path)
+}
+
+func TestParseID(t *testing.T) {
+	expected := ulid.MakeSecure()
+	id, err := object.ParseID(expected.String())
+	require.NoError(t, err, "expected a ULID to parse as an object ID")
+	require.Equal(t, expected, id, "expected the parsed object ID")
+
+	for _, value := range []string{"", "ducks", "01M9K085GVYA344QNPMG43KKN", ulid.Zero.String()} {
+		id, err := object.ParseID(value)
+		require.ErrorIs(t, err, errors.ErrInvalidObjectID, "expected %q not to parse as an object ID", value)
+		require.Equal(t, ulid.Zero, id, "expected a zero ID when parsing fails")
+	}
 }
