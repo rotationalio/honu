@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/response"
@@ -212,4 +216,74 @@ func TestRequestIDHeader(t *testing.T) {
 			require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", w.Header().Get(tracing.RequestIDHeader), "expected the client's request ID to be sent back")
 		})
 	}
+}
+
+// Every request writes exactly one access log line with its request ID and route
+// pattern, including requests answered by middleware or that match no route.
+func TestAccessLogOneLinePerRequest(t *testing.T) {
+	s, _ := newServer(t)
+	s.SetStatus(true, true)
+
+	maintenance, _ := newServer(t, func(conf *config.Config) { conf.Maintenance = true })
+	maintenance.SetStatus(true, true)
+
+	tests := []struct {
+		name    string
+		server  *Server
+		method  string
+		path    string
+		status  int
+		pattern string
+		level   string
+	}{
+		{"Status", s, http.MethodGet, "/v1/status", http.StatusOK, "GET /v1/status", logger.DebugLevelName},
+		{"Healthz", s, http.MethodGet, "/healthz", http.StatusOK, "GET /healthz", logger.TraceLevelName},
+		{"Livez", s, http.MethodGet, "/livez", http.StatusOK, "GET /livez", logger.TraceLevelName},
+		{"Readyz", s, http.MethodGet, "/readyz", http.StatusOK, "GET /readyz", logger.TraceLevelName},
+		{"StatusError", s, http.MethodGet, "/v1/collections/ducks", http.StatusNotFound, "GET /v1/collections/{collectionID}", logger.WarnLevelName},
+		{"NotFound", s, http.MethodGet, "/v1/geese", http.StatusNotFound, "", logger.WarnLevelName},
+		{"NotAllowed", s, http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, "", logger.WarnLevelName},
+		{"Redirect", s, http.MethodGet, "/v1/status/", http.StatusMovedPermanently, "", logger.InfoLevelName},
+		{"Maintenance", maintenance, http.MethodGet, "/v1/status", http.StatusServiceUnavailable, "", logger.ErrorLevelName},
+		{"MaintenanceProbe", maintenance, http.MethodGet, "/readyz", http.StatusOK, "GET /readyz", logger.TraceLevelName},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// New configures the global logger, so the logs are captured after it.
+			logs := captureLogs(t)
+
+			w := httptest.NewRecorder()
+			tc.server.rootHandler().ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
+
+			var lines []map[string]any
+			for line := range strings.Lines(logs.String()) {
+				entry := map[string]any{}
+				require.NoError(t, json.Unmarshal([]byte(line), &entry), "expected every log line to be JSON")
+				if _, ok := entry[logger.HTTPRequestKey]; ok {
+					lines = append(lines, entry)
+				}
+			}
+
+			require.Len(t, lines, 1, "expected exactly one access log line for the request")
+			require.Equal(t, w.Header().Get(tracing.RequestIDHeader), lines[0][logger.RequestIDKey], "expected the access log line to have the request ID sent to the client")
+			require.Equal(t, tc.pattern, lines[0][logger.RoutePatternKey], "expected the route pattern, empty if no route matched")
+			require.Equal(t, tc.level, lines[0]["level"], "expected the level set by the handler, or the level for the status code if none")
+
+			httpRequest := lines[0][logger.HTTPRequestKey].(map[string]any)
+			require.Equal(t, float64(tc.status), httpRequest["status"], "expected the access log to have the status sent to the client")
+		})
+	}
+}
+
+// Replaces the global logger with one that writes JSON at the trace level to a buffer,
+// so that every access log record is captured.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	prev := slog.Default()
+	slog.SetDefault(logger.New(buf, logger.Config{LogLevel: logger.LevelDecoder(logger.LevelTrace)}))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
 }

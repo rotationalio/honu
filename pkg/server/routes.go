@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/render"
@@ -58,13 +59,16 @@ func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middle
 //
 // middleware.RequestID comes next, so that every reply, including redirects,
 // maintenance replies, and unmatched routes, carries a request ID, and so that every
-// middleware after it can read the request ID from the context. The access log
-// (sc-42032) and metrics (sc-42049) middleware belong directly after it.
+// middleware after it can read the request ID from the context. logger.AccessLog comes
+// directly after it, so that every request, including those answered by later
+// middleware, is logged once with its request ID. The metrics middleware (sc-42049)
+// belongs next to it.
 func (s *Server) rootHandler() http.Handler {
 	return middleware.Chain(
 		http.HandlerFunc(s.dispatch),
 		response.Record,
 		middleware.RequestID,
+		logger.AccessLog,
 		s.Maintenance(),
 		middleware.RedirectTrailingSlash,
 	)
