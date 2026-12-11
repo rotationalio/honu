@@ -1450,6 +1450,131 @@ func TestCollectionDestroy(t *testing.T) {
 	})
 }
 
+func TestCollectionRetrieve(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Returns the version with the given version ID stamped with the store's PID.
+	vers := func(vid uint64) *lamport.Scalar {
+		return &lamport.Scalar{PID: uint32(testPID), VID: vid}
+	}
+
+	// Returns the document that writeHistory stores for the color.
+	doc := func(color string) []byte {
+		return []byte(fmt.Sprintf(`{"color":%q}`, color))
+	}
+
+	var (
+		updated   = writeHistory(t, db, ducks.ID, "green", "teal", "wood")
+		deleted   = writeHistory(t, db, ducks.ID, "green", deleteVersion)
+		recreated = writeHistory(t, db, ducks.ID, "green", deleteVersion, "teal")
+		empty     = writeHistory(t, db, ducks.ID, "")
+		destroyed = writeHistory(t, db, ducks.ID, "green", "teal")
+	)
+
+	err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(destroyed) })
+	require.NoError(t, err, "could not destroy an object for the fixture")
+
+	// A nested bucket (like an index) whose key is an object ID is not an object.
+	bucketOnly := ulid.MakeSecure()
+	err = db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(ducks.ID[:]).CreateBucket(bucketOnly[:])
+		return err
+	})
+	require.NoError(t, err, "could not create a nested bucket in the collection")
+
+	t.Run("Found", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			id        ulid.ULID
+			version   *lamport.Scalar
+			vid       uint64 // the version ID of the version that is returned
+			data      []byte
+			tombstone bool
+			destroyed bool
+		}{
+			{name: "Latest", id: updated, version: nil, vid: 3, data: doc("wood")},
+			{name: "OlderVersion", id: updated, version: vers(1), vid: 1, data: doc("green")},
+			{name: "LatestVersion", id: updated, version: vers(3), vid: 3, data: doc("wood")},
+			{name: "Recreated", id: recreated, version: nil, vid: 3, data: doc("teal")},
+			{name: "BeforeDelete", id: recreated, version: vers(1), vid: 1, data: doc("green")},
+			{name: "EmptyDocument", id: empty, version: nil, vid: 1, data: nil},
+			{name: "Tombstone", id: deleted, version: vers(2), vid: 2, tombstone: true},
+			{name: "RecreatedTombstone", id: recreated, version: vers(2), vid: 2, tombstone: true},
+			{name: "DestroyMarker", id: destroyed, version: vers(3), vid: 3, tombstone: true, destroyed: true},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// The object and metadata are used after the read transaction ends, so
+				// that they must not reference database memory.
+				obj := readCollection(t, db, ducks.ID, func(c *store.Collection) object.Object {
+					obj, err := c.Retrieve(tc.id, tc.version)
+					require.NoError(t, err, "could not retrieve the object")
+					return obj
+				})
+				meta := readCollection(t, db, ducks.ID, func(c *store.Collection) *metadata.Metadata {
+					meta, err := c.Metadata(tc.id, tc.version)
+					require.NoError(t, err, "could not read the object metadata")
+					return meta
+				})
+
+				objMeta, err := obj.Metadata()
+				require.NoError(t, err, "could not decode the metadata of the retrieved object")
+				require.Equal(t, objMeta, meta, "expected Metadata to return the same metadata as Retrieve")
+
+				require.Equal(t, tc.id, meta.ObjectID, "expected the version of the requested object")
+				require.Equal(t, *vers(tc.vid), meta.Version.Scalar, "expected the requested or latest version")
+				require.Equal(t, tc.tombstone, meta.IsTombstone(), "expected the tombstone flag of the version")
+				require.Equal(t, tc.destroyed, meta.IsDestroyed(), "expected the destroyed flag of the version")
+				if !tc.tombstone {
+					require.Equal(t, fmt.Sprintf("application/x-v%d", tc.vid), meta.MIME, "expected the metadata stored with the version")
+				}
+
+				data, err := obj.Data()
+				require.NoError(t, err, "could not decode the data of the retrieved object")
+				require.Equal(t, tc.data, data, "expected the data stored with the version")
+			})
+		}
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			id      ulid.ULID
+			version *lamport.Scalar
+			err     error
+		}{
+			{name: "Missing", id: ulid.MakeSecure(), version: nil, err: errors.ErrNotFound},
+			{name: "MissingWithVersion", id: ulid.MakeSecure(), version: vers(1), err: errors.ErrNotFound},
+			{name: "BucketOnly", id: bucketOnly, version: nil, err: errors.ErrNotFound},
+			{name: "Deleted", id: deleted, version: nil, err: errors.ErrDeleted},
+			{name: "Destroyed", id: destroyed, version: nil, err: errors.ErrDeleted},
+			{name: "FutureVersion", id: updated, version: vers(4), err: errors.ErrVersionNotFound},
+			{name: "OtherPID", id: updated, version: &lamport.Scalar{PID: uint32(testPID) + 1, VID: 1}, err: errors.ErrVersionNotFound},
+			{name: "ZeroVersion", id: updated, version: &lamport.Scalar{}, err: errors.ErrVersionNotFound},
+			{name: "BeforeDestroy", id: destroyed, version: vers(1), err: errors.ErrVersionNotFound},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				readCollection(t, db, ducks.ID, func(c *store.Collection) bool {
+					obj, err := c.Retrieve(tc.id, tc.version)
+					require.ErrorIs(t, err, tc.err, "expected Retrieve to fail")
+					require.Nil(t, obj, "expected no object when Retrieve fails")
+
+					meta, err := c.Metadata(tc.id, tc.version)
+					require.ErrorIs(t, err, tc.err, "expected Metadata to fail with the same error as Retrieve")
+					require.Nil(t, meta, "expected no metadata when Metadata fails")
+					return true
+				})
+			})
+		}
+	})
+}
+
 // Marks a delete in the history passed to writeHistory.
 const deleteVersion = "\x00delete"
 

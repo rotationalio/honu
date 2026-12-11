@@ -16,6 +16,7 @@ var ErrInternal = Status(http.StatusInternalServerError, "internal server error"
 // Storage and query errors directly related to database operations.
 var (
 	ErrNotFound             = Status(http.StatusNotFound, "object not found")
+	ErrDeleted              = Status(http.StatusGone, "object has been deleted")
 	ErrReadOnlyDB           = Status(http.StatusUnprocessableEntity, "cannot execute operation in readonly mode")
 	ErrReadOnlyTx           = Status(http.StatusUnprocessableEntity, "cannot execute operation: transaction is read only")
 	ErrClosed               = Status(http.StatusGone, "database engine has been closed")
