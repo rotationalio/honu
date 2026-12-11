@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/tracing"
@@ -63,6 +64,16 @@ func TestRequestIDHeader(t *testing.T) {
 		require.NoError(t, err, "could not create request")
 		require.NotEmpty(t, req.Header.Get(tracing.RequestIDHeader), "expected an empty request ID on the context to be replaced with a generated one")
 	})
+}
+
+// The User-Agent identifies the client and the version of Honu it was built from.
+func TestUserAgent(t *testing.T) {
+	cli, err := client.New("http://localhost:3264")
+	require.NoError(t, err, "could not create api client")
+
+	req, err := cli.(*client.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	require.NoError(t, err, "could not create request")
+	require.Equal(t, "HonuDB API Client/"+pkg.Version(false), req.Header.Get("User-Agent"), "expected the user agent to carry the version of the client")
 }
 
 type testServerConfig struct {

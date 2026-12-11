@@ -3,28 +3,26 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"net/url"
 	"time"
 
+	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
 )
 
-const (
-	userAgent   = "HonuDB API Client/v1"
-	accept      = "application/honu+lani"
-	acceptLang  = "en-US,en"
-	contentType = "application/honu+lani"
-)
+const acceptLang = "en-US,en"
+
+// The User-Agent of the client, with the version of the Honu module that it was built
+// from, e.g. "HonuDB API Client/0.5.0-alpha.1".
+var userAgent = "HonuDB API Client/" + pkg.Version(false)
 
 // Client defines the service interface for interacting with the HonuDB service.
 type Client interface {
@@ -34,7 +32,7 @@ type Client interface {
 
 // New creates a new APIv1 client that implements the Client interface.
 func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
-	c := &APIv1{}
+	c := &APIv1{format: mime.HONU}
 	if c.endpoint, err = url.Parse(endpoint); err != nil {
 		return nil, fmt.Errorf("could not parse endpoint: %s", err)
 	}
@@ -62,6 +60,7 @@ func New(endpoint string, opts ...ClientOption) (_ Client, err error) {
 type APIv1 struct {
 	endpoint *url.URL     // the base url for all requests
 	client   *http.Client // used to make http requests to the server
+	format   mime.MIME    // the format of request and reply bodies, see WithFormat
 }
 
 // Ensure the APIv1 implements the Client interface
@@ -80,22 +79,23 @@ func (s *APIv1) Status(ctx context.Context) (out *api.StatusReply, err error) {
 		return nil, err
 	}
 
-	// NOTE: we cannot use s.Do because we want to parse 503 Unavailable errors
+	// NOTE: we cannot use s.Do because a server in maintenance mode replies with its
+	// status and 503 Service Unavailable.
+	out = &api.StatusReply{}
+	req.Header.Set("Accept", s.decodeFormat(out).String())
+
 	var rep *http.Response
 	if rep, err = s.client.Do(req); err != nil {
 		return nil, err
 	}
 	defer rep.Body.Close()
 
-	// Detect other errors
 	if rep.StatusCode != http.StatusOK && rep.StatusCode != http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("%s", rep.Status)
+		return nil, decodeError(rep)
 	}
 
-	// Deserialize the JSON data from the response
-	out = &api.StatusReply{}
-	if err = json.NewDecoder(rep.Body).Decode(out); err != nil {
-		return nil, fmt.Errorf("could not deserialize status reply: %s", err)
+	if err = decode(rep, out); err != nil {
+		return nil, fmt.Errorf("could not deserialize status reply: %w", err)
 	}
 	return out, nil
 }
@@ -169,7 +169,7 @@ func (s *APIv1) Create(ctx context.Context, endpoint string, in, out any) (err e
 		return err
 	}
 
-	if _, err = s.Do(req, &out, true); err != nil {
+	if _, err = s.Do(req, out, true); err != nil {
 		return err
 	}
 	return nil
@@ -181,7 +181,7 @@ func (s *APIv1) Retrieve(ctx context.Context, endpoint string, out any) (err err
 		return err
 	}
 
-	if _, err = s.Do(req, &out, true); err != nil {
+	if _, err = s.Do(req, out, true); err != nil {
 		return err
 	}
 	return nil
@@ -193,7 +193,7 @@ func (s *APIv1) Update(ctx context.Context, endpoint string, in, out any) (err e
 		return err
 	}
 
-	if _, err = s.Do(req, &out, true); err != nil {
+	if _, err = s.Do(req, out, true); err != nil {
 		return err
 	}
 	return nil
@@ -222,14 +222,16 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, p
 		url.RawQuery = params.Encode()
 	}
 
-	var body io.ReadWriter
-	switch {
-	case data == nil:
-		body = nil
-	default:
-		body = &bytes.Buffer{}
-		if err = json.NewEncoder(body).Encode(data); err != nil {
-			return nil, fmt.Errorf("could not serialize request data as json: %s", err)
+	// The body is sent in the client's format if the data can be encoded in it.
+	var (
+		body   io.Reader
+		format mime.MIME
+	)
+
+	if data != nil {
+		format = s.encodeFormat(data)
+		if body, err = encode(format, data); err != nil {
+			return nil, err
 		}
 	}
 
@@ -239,10 +241,14 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, p
 	}
 
 	// Set the headers on the request
+	// Accept is set again by Do, which knows the type of the reply; it defaults to the
+	// client's format.
 	req.Header.Add("User-Agent", userAgent)
-	req.Header.Add("Accept", accept)
+	req.Header.Add("Accept", s.format.String())
 	req.Header.Add("Accept-Language", acceptLang)
-	req.Header.Add("Content-Type", contentType)
+	if data != nil {
+		req.Header.Add("Content-Type", format.ContentType())
+	}
 
 	// If there is a request ID on the context, set it on the request, otherwise generate one
 	requestID, ok := tracing.RequestID(ctx)
@@ -255,48 +261,26 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, p
 }
 
 // Do executes an http request against the server, performs error checking, and
-// deserializes the response data into the specified struct.
+// decodes the reply into data. The request accepts the client's format if data can be
+// decoded from it, and JSON otherwise (see decodeFormat), and the reply is decoded in
+// the format of its Content-Type. If checkStatus is true, a reply whose status is not
+// 2xx is returned as an *api.StatusError, decoded in whatever format the server used.
 func (s *APIv1) Do(req *http.Request, data any, checkStatus bool) (rep *http.Response, err error) {
+	req.Header.Set("Accept", s.decodeFormat(data).String())
+
 	if rep, err = s.client.Do(req); err != nil {
-		return rep, fmt.Errorf("could not execute request: %s", err)
+		return rep, fmt.Errorf("could not execute request: %w", err)
 	}
 	defer rep.Body.Close()
 
-	// Detect http status errors if they've occurred
-	if checkStatus {
-		if rep.StatusCode < 200 || rep.StatusCode >= 300 {
-			// Attempt to read the error response from JSON, if available
-			serr := &api.StatusError{
-				Code: rep.StatusCode,
-			}
-
-			if err = json.NewDecoder(rep.Body).Decode(&serr.Reply); err == nil {
-				return rep, serr
-			}
-
-			serr.Reply = api.Unsuccessful
-			return rep, serr
-		}
+	if checkStatus && (rep.StatusCode < 200 || rep.StatusCode >= 300) {
+		return rep, decodeError(rep)
 	}
 
-	// Deserialize the JSON data from the body
 	if data != nil && rep.StatusCode >= 200 && rep.StatusCode < 300 && rep.StatusCode != http.StatusNoContent {
-		ct := rep.Header.Get("Content-Type")
-		if ct != "" {
-			mt, _, err := mime.ParseMediaType(ct)
-			if err != nil {
-				return nil, fmt.Errorf("malformed content-type header: %w", err)
-			}
-
-			if mt != accept {
-				return nil, fmt.Errorf("unexpected content type: %q", mt)
-			}
-		}
-
-		if err = json.NewDecoder(rep.Body).Decode(data); err != nil {
-			return nil, fmt.Errorf("could not deserialize response data: %s", err)
+		if err = decode(rep, data); err != nil {
+			return rep, err
 		}
 	}
-
 	return rep, nil
 }
