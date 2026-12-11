@@ -169,8 +169,16 @@ func withTLS(path string, verifyClients bool) func(*config.Config) {
 // Returns a client that only speaks the HTTP major version: 1 for HTTP/1.1 and 2 for
 // HTTP/2, which is cleartext with prior knowledge if tlsConf is nil and negotiated
 // with ALPN otherwise.
+//
+// tlsConf is cloned, because a transport that speaks HTTP/2 adds "h2" to the
+// NextProtos of its TLS config, so an HTTP/1.1 client that shared the config would
+// negotiate HTTP/2 with the server and then fail to read its reply.
 func newClient(t *testing.T, tlsConf *tls.Config, version int) *http.Client {
 	t.Helper()
+	if tlsConf != nil {
+		tlsConf = tlsConf.Clone()
+	}
+
 	protocols := new(http.Protocols)
 	switch {
 	case version == 1:
