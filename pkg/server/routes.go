@@ -44,6 +44,10 @@ func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middle
 	s.router.Handle(pattern, middleware.Chain(h, m...))
 }
 
+//===========================================================================
+// Root Handler and Dispatching
+//===========================================================================
+
 // Returns the root handler of the server, which applies the top-level middleware to
 // every request, whether or not it matches a route, and then dispatches it.
 //

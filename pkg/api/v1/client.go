@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"go.rtnl.ai/honu/pkg/api/v1/credentials"
-	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
 	"go.rtnl.ai/x/query"
 )
@@ -265,11 +265,11 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data interf
 	req.Header.Add("Content-Type", contentType)
 
 	// If there is a request ID on the context, set it on the request, otherwise generate one
-	var requestID string
-	if requestID, _ = RequestIDFromContext(ctx); requestID == "" {
-		requestID = ulid.Make().String()
+	requestID, ok := tracing.RequestID(ctx)
+	if !ok {
+		requestID = tracing.NewRequestID()
 	}
-	req.Header.Add("X-Request-ID", requestID)
+	req.Header.Add(tracing.RequestIDHeader, requestID)
 
 	// Add authentication and authorization header.
 	if s.creds != nil {

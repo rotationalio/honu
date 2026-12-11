@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/tracing"
+	"go.rtnl.ai/ulid"
 )
 
 var (
@@ -32,6 +34,34 @@ func TestStatus(t *testing.T) {
 	rep, err := client.Status(ctx)
 	require.NoError(t, err, "could not execute status request")
 	require.Equal(t, fixture, rep, "expected reply to be equal to fixture")
+}
+
+func TestRequestIDHeader(t *testing.T) {
+	client, err := api.New("http://localhost:3264")
+	require.NoError(t, err, "could not create api client")
+
+	t.Run("FromContext", func(t *testing.T) {
+		ctx := tracing.WithRequestID(context.Background(), "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3")
+		req, err := client.(*api.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
+		require.NoError(t, err, "could not create request")
+		require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", req.Header.Get(tracing.RequestIDHeader), "expected the request ID on the context to be sent so the server can log it")
+	})
+
+	t.Run("Generated", func(t *testing.T) {
+		req, err := client.(*api.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+		require.NoError(t, err, "could not create request")
+
+		requestID := req.Header.Get(tracing.RequestIDHeader)
+		_, err = ulid.Parse(requestID)
+		require.NoError(t, err, "expected a generated ULID request ID when the context has none")
+	})
+
+	t.Run("EmptyInContext", func(t *testing.T) {
+		ctx := tracing.WithRequestID(context.Background(), "")
+		req, err := client.(*api.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
+		require.NoError(t, err, "could not create request")
+		require.NotEmpty(t, req.Header.Get(tracing.RequestIDHeader), "expected an empty request ID on the context to be replaced with a generated one")
+	})
 }
 
 type testServerConfig struct {
