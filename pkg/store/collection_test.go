@@ -617,6 +617,10 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 				return err
 			},
 		},
+		{
+			name:  "destroy",
+			write: func(c *store.Collection) error { return c.Destroy(ulid.MakeSecure()) },
+		},
 	}
 
 	// Runs every write against a collection opened in a read-only transaction.
@@ -1261,6 +1265,186 @@ func TestCollectionRestore(t *testing.T) {
 				_, err := restore(t, id, tc.version)
 				require.ErrorIs(t, err, tc.err, "expected the restore to fail")
 				require.Len(t, storedObjectVersions(t, db, ducks.ID, id), len(tc.history), "expected a failed restore not to store a version")
+			})
+		}
+	})
+}
+
+func TestCollectionDestroy(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Returns the version with the given version ID stamped with the store's PID.
+	vers := func(vid uint64) lamport.Scalar {
+		return lamport.Scalar{PID: uint32(testPID), VID: vid}
+	}
+
+	destroy := func(id ulid.ULID) error {
+		return writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(id) })
+	}
+
+	// Checks that the only stored version of the object is a destroy marker that
+	// follows the latest version before the destroy, and returns the marker.
+	requireDestroyed := func(t *testing.T, id ulid.ULID, previous lamport.Scalar) storedObject {
+		t.Helper()
+		versions := storedObjectVersions(t, db, ducks.ID, id)
+		require.Len(t, versions, 1, "expected the destroy to leave only the destroy marker")
+
+		marker := versions[0]
+		require.Equal(t, testPID.Next(&previous), marker.meta.Version.Scalar, "expected the marker to be the next version after the latest version")
+		require.Equal(t, &previous, marker.meta.Version.Parent, "expected the parent of the marker to be the latest version before the destroy")
+		require.Equal(t, testRegion, marker.meta.Version.Region, "expected the marker to be stamped with the store's region")
+		require.True(t, marker.tombstone, "expected the marker to be a tombstone")
+		require.True(t, marker.meta.Version.Destroyed, "expected the marker to be flagged as destroyed")
+		require.Empty(t, marker.data, "expected the marker to have no data")
+		require.Equal(t, ducks.ID, marker.meta.CollectionID, "expected the marker to keep the collection ID")
+		return marker
+	}
+
+	t.Run("Destroyed", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			history []string
+		}{
+			{name: "Created", history: []string{"green"}},
+			{name: "Updated", history: []string{"green", "teal", "wood"}},
+			{name: "Deleted", history: []string{"green", deleteVersion}},
+			{name: "Recreated", history: []string{"green", deleteVersion, "teal"}},
+			{name: "RecreatedThenDeleted", history: []string{"green", deleteVersion, "teal", deleteVersion}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := writeHistory(t, db, ducks.ID, tc.history...)
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+
+				require.NoError(t, destroy(id), "could not destroy the object")
+				requireDestroyed(t, id, prior[len(prior)-1].meta.Version.Scalar)
+
+				has := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Has(id) })
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+				require.True(t, has, "expected a destroyed object to still have its destroy marker stored")
+				require.False(t, exists, "expected a destroyed object not to exist")
+			})
+		}
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			history []string
+			destroy int // the number of times the object is destroyed before the test
+		}{
+			{name: "Missing", history: nil},
+			{name: "Destroyed", history: []string{"green"}, destroy: 1},
+			{name: "DeletedThenDestroyed", history: []string{"green", deleteVersion}, destroy: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				if len(tc.history) > 0 {
+					id = writeHistory(t, db, ducks.ID, tc.history...)
+				}
+
+				for range tc.destroy {
+					require.NoError(t, destroy(id), "could not destroy the object before the test")
+				}
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+
+				require.ErrorIs(t, destroy(id), errors.ErrNotFound, "expected destroying a missing or destroyed object to fail")
+				require.Equal(t, prior, storedObjectVersions(t, db, ducks.ID, id), "expected a failed destroy not to change the stored versions")
+			})
+		}
+	})
+
+	// Only the versions of the destroyed object are removed: the versions of objects
+	// whose IDs sort next to it and a nested bucket (like an index) whose key is the
+	// object ID are kept.
+	t.Run("Neighbors", func(t *testing.T) {
+		oid := func(b byte) ulid.ULID {
+			return ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, b}
+		}
+
+		green := []byte(`{"color":"green"}`)
+		before, target, after := oid(0x0f), oid(0x10), oid(0x11)
+		putObjectVersions(t, db, ducks.ID, before, green, false, false)
+		putObjectVersions(t, db, ducks.ID, target, green, false, false, true)
+		putObjectVersions(t, db, ducks.ID, after, green, false, false)
+
+		err := db.DB().Update(func(tx *bbolt.Tx) error {
+			_, err := tx.Bucket(ducks.ID[:]).CreateBucket(target[:])
+			return err
+		})
+		require.NoError(t, err, "could not create a nested bucket with the object ID as its key")
+
+		require.NoError(t, destroy(target), "could not destroy the object")
+		requireDestroyed(t, target, vers(3))
+
+		require.Len(t, storedObjectVersions(t, db, ducks.ID, before), 2, "expected the versions of the object before the destroyed object to be kept")
+		require.Len(t, storedObjectVersions(t, db, ducks.ID, after), 2, "expected the versions of the object after the destroyed object to be kept")
+
+		err = db.DB().View(func(tx *bbolt.Tx) error {
+			require.NotNil(t, tx.Bucket(ducks.ID[:]).Bucket(target[:]), "expected the nested bucket to be kept")
+			return nil
+		})
+		require.NoError(t, err, "could not read the nested bucket")
+	})
+
+	// A create after a destroy writes the next version after the destroy marker, so
+	// that the creation replicates as newer than the destroy.
+	t.Run("CreateAfterDestroy", func(t *testing.T) {
+		id := writeHistory(t, db, ducks.ID, "green", "teal")
+		require.NoError(t, destroy(id), "could not destroy the object")
+		marker := requireDestroyed(t, id, vers(2)).meta.Version.Scalar
+
+		data := []byte(`{"color":"mallard"}`)
+		meta := &metadata.Metadata{ObjectID: id}
+		err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(meta, data) })
+		require.NoError(t, err, "could not create the destroyed object again")
+
+		require.Equal(t, testPID.Next(&marker), meta.Version.Scalar, "expected the creation to be the next version after the destroy marker")
+		require.Equal(t, &marker, meta.Version.Parent, "expected the parent of the creation to be the destroy marker")
+		require.False(t, meta.Version.Tombstone, "expected the created object not to be a tombstone")
+		require.False(t, meta.Version.Destroyed, "expected the created object not to be flagged as destroyed")
+
+		versions := storedObjectVersions(t, db, ducks.ID, id)
+		require.Len(t, versions, 2, "expected the destroy marker and the new version to be stored")
+		require.True(t, versions[0].meta.IsDestroyed(), "expected the destroy marker to be kept")
+		require.Equal(t, data, versions[1].data, "expected the new document to be stored")
+
+		exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+		require.True(t, exists, "expected the created object to exist")
+
+		// The object can be destroyed again once it has been created again.
+		require.NoError(t, destroy(id), "could not destroy the created object")
+		requireDestroyed(t, id, meta.Version.Scalar)
+	})
+
+	t.Run("RestoreAfterDestroy", func(t *testing.T) {
+		id := writeHistory(t, db, ducks.ID, "green", "teal")
+		require.NoError(t, destroy(id), "could not destroy the object")
+
+		tests := []struct {
+			name    string
+			version lamport.Scalar
+			err     error
+		}{
+			{name: "Oldest", version: vers(1), err: errors.ErrVersionNotFound},
+			{name: "Latest", version: vers(2), err: errors.ErrVersionNotFound},
+			{name: "Marker", version: vers(3), err: errors.ErrRestoreTombstone},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error {
+					_, err := c.Restore(id, tc.version)
+					return err
+				})
+				require.ErrorIs(t, err, tc.err, "expected restoring a version from before the destroy to fail")
+				require.Len(t, storedObjectVersions(t, db, ducks.ID, id), 1, "expected a failed restore not to store a version")
 			})
 		}
 	})

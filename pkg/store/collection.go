@@ -70,11 +70,11 @@ func (c *Collection) Exists(id ulid.ULID) bool {
 // the object was uniquely created, however it will guarantee that the object version
 // history starts from the current object and branches can be detected later.
 //
-// A new object is written as version 1. If the object was deleted, it is recreated by
-// writing the next version after its tombstone, with the tombstone as its parent, so
-// that the creation replicates as a newer version than the deletion (a version 1 would
-// lose to the tombstone under last-writer-wins). The version history is kept and the
-// creation time is the time of the recreation.
+// A new object is written as version 1. If the object was deleted or destroyed, it is
+// recreated by writing the next version after its tombstone or destroy marker, with
+// that version as its parent, so that the creation replicates as a newer version than
+// the deletion (a version 1 would lose to the tombstone under last-writer-wins). The
+// version history is kept and the creation time is the time of the recreation.
 //
 // The store sets the collection ID, version, creation, and modification time; values
 // set in the metadata are overridden without error.
@@ -288,12 +288,64 @@ func (c *Collection) Restore(id ulid.ULID, version lamport.Scalar) (meta *metada
 	return meta, nil
 }
 
-// Destroy the object and all of its versions from the collection. This method adds a
-// truncated record to the object, which is replicated to all replicas. Any object that
-// gets created with the same key in the future will start from version 1, even if
-// the truncation happens concurrently with the creation of the new object.
-func (c *Collection) Destroy(key keys.Key) error {
-	return errors.ErrNotImplemented
+// Destroy an object by removing its whole version history and writing a destroy marker
+// in its place, in the same transaction. The destroy marker is a tombstone version with
+// no data that is flagged as destroyed (see metadata.Metadata.Destroy); it is the next
+// version after the latest version of the object, and the latest version is its parent.
+// The marker is kept so that the destroy replicates and older versions of the object
+// held by peers cannot come back. Use Destroy to free space or to remove data that
+// must not be kept; use Delete to keep the version history.
+//
+// Destroy works on a live or a deleted object. ErrNotFound is returned if the object
+// has no stored version or if it has already been destroyed (its latest version is a
+// destroy marker).
+//
+// After a destroy, the object can be created again (see Create), which writes the next
+// version after the destroy marker. The versions removed by the destroy cannot be
+// restored; Restore returns ErrVersionNotFound for them.
+//
+// Edge case: if an object is destroyed on one replica while it is concurrently updated
+// on another and the update wins under last-writer-wins, the object survives, but the
+// replica that destroyed it has already removed its history and holds only the
+// versions from the update onward. This matches the edge case documented for
+// Store.Drop. To avoid it, destroy objects in quorum or on the highest priority
+// replica.
+//
+// TODO: remove the object's index entries in the same transaction once the index
+// engine lands (sc-42039); a destroyed object has no index entries.
+func (c *Collection) Destroy(id ulid.ULID) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
+
+	var meta *metadata.Metadata
+	if meta, err = c.latestStored(id); err != nil {
+		return err
+	}
+
+	if meta == nil || meta.IsDestroyed() {
+		return errors.ErrNotFound
+	}
+
+	// Collect the keys of every stored version before deleting them; deleting while
+	// iterating with a bbolt cursor can skip keys. The keys are copied because they
+	// point into the bbolt memory map. Nested buckets (nil values) are not versions.
+	var versions [][]byte
+	cursor := c.bkt.Cursor()
+	for k, v := cursor.Seek(id[:]); k != nil && bytes.HasPrefix(k, id[:]); k, v = cursor.Next() {
+		if v != nil && keys.Key(k).Check() == nil {
+			versions = append(versions, bytes.Clone(k))
+		}
+	}
+
+	for _, key := range versions {
+		if err = c.bkt.Delete(key); err != nil {
+			return fmt.Errorf("could not delete a version of object %s: %w", id, err)
+		}
+	}
+
+	meta.Destroy(c.pid, c.region)
+	return c.put(meta, nil)
 }
 
 //===========================================================================

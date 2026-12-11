@@ -45,6 +45,7 @@ type plainVersion struct {
 	Region    uint32       `msg:"region"`
 	Parent    *plainScalar `msg:"parent,omitempty"`
 	Tombstone bool         `msg:"tombstone,omitempty"`
+	Destroyed bool         `msg:"destroyed,omitempty"`
 	Created   time.Time    `msg:"created"`
 }
 
@@ -100,6 +101,7 @@ func newPlainMetadata(m *metadata.Metadata) *plainMetadata {
 			Scalar:    plainScalar{PID: v.Scalar.PID, VID: v.Scalar.VID},
 			Region:    uint32(v.Region),
 			Tombstone: v.Tombstone,
+			Destroyed: v.Destroyed,
 			Created:   v.Created,
 		}
 		if v.Parent != nil {

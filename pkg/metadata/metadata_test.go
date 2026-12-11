@@ -28,7 +28,7 @@ func TestMetadata(t *testing.T) {
 		Name:        "Metadata",
 		Fixture:     "metadata.json",
 		StaticSize:  staticSize,
-		FixtureSize: 400,
+		FixtureSize: 401,
 		New:         func() TestObject { return &Metadata{} },
 	}
 
@@ -87,6 +87,7 @@ func TestMetadataTombstone(t *testing.T) {
 	require.Equal(t, region.DEVELOPMENT, meta.Version.Region, "expected the tombstone to be stamped with the region")
 	require.True(t, meta.Version.Tombstone, "expected the version to be a tombstone")
 	require.True(t, meta.IsTombstone(), "expected the metadata to be a tombstone")
+	require.False(t, meta.IsDestroyed(), "expected a tombstone not to be a destroy marker")
 	require.True(t, meta.Modified.Equal(meta.Version.Created), "expected the modification time to be the time of the tombstone")
 	require.Equal(t, scalar, orig.Version.Scalar, "expected the previous version not to be modified")
 
@@ -111,4 +112,45 @@ func TestMetadataTombstone(t *testing.T) {
 	// The cached key must be for the tombstone version, not the previous version.
 	require.NotEqual(t, staleKey, meta.Key(), "expected the cached key to be cleared")
 	require.Equal(t, meta.Version.Scalar, meta.Key().Version(), "expected the key to be for the tombstone version")
+}
+
+func TestMetadataDestroy(t *testing.T) {
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		tombstone bool
+	}{
+		{name: "Live", tombstone: false},
+		{name: "Deleted", tombstone: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			scalar := lamport.Scalar{PID: 3, VID: 7}
+			meta := &Metadata{
+				ObjectID:     ulid.MakeSecure(),
+				CollectionID: ulid.MakeSecure(),
+				Version:      &Version{Scalar: scalar, Region: region.DEVELOPMENT, Tombstone: tc.tombstone, Created: created},
+				MIME:         "application/json",
+				Owner:        ulid.MakeSecure(),
+				Created:      created,
+				Modified:     created,
+			}
+			owner := meta.Owner
+			require.False(t, meta.IsDestroyed(), "expected the version before the destroy not to be a destroy marker")
+
+			meta.Destroy(lamport.PID(8), region.DEVELOPMENT)
+
+			require.Equal(t, lamport.Scalar{PID: 8, VID: 8}, meta.Version.Scalar, "expected the destroy marker to be the next version for the PID")
+			require.Equal(t, &scalar, meta.Version.Parent, "expected the parent of the destroy marker to be the previous version")
+			require.True(t, meta.Version.Tombstone, "expected the destroy marker to be a tombstone")
+			require.True(t, meta.Version.Destroyed, "expected the destroy marker to be flagged as destroyed")
+			require.True(t, meta.IsTombstone(), "expected a destroy marker to be a tombstone")
+			require.True(t, meta.IsDestroyed(), "expected the metadata to be a destroy marker")
+			require.Empty(t, meta.MIME, "expected the destroy marker to remove non-essential fields like a tombstone")
+			require.Equal(t, owner, meta.Owner, "expected the destroy marker to keep essential fields like a tombstone")
+			require.Equal(t, meta.Version.Scalar, meta.Key().Version(), "expected the key to be for the destroy marker")
+		})
+	}
 }

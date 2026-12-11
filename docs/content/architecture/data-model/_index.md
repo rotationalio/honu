@@ -12,3 +12,13 @@ The database engine manages the data as key/value pairs on disk such that the ke
 The layout of the `keys` and the data objects are important to understand.
 
 {{< img name="keylayout" size="large" lazy=false >}}
+
+## Deleting and Destroying Objects
+
+Every write to an object adds a version; earlier versions are kept. A **delete** writes a _tombstone_: a version with no data whose parent is the latest version. The object's history is kept, so an earlier version can be restored, and creating the object again writes the next version after the tombstone.
+
+A **destroy** removes the object's whole version history and writes a single _destroy marker_ in its place, in one transaction. The marker is a tombstone that is also flagged as destroyed. It is the next version after the latest version, and the latest version is its parent. The marker is kept so that the destroy replicates: peers that still hold older versions see a newer version and drop them, and those versions cannot come back. Creating the object again writes the next version after the marker. Versions from before the destroy cannot be restored.
+
+Lamport versions compare by version ID first, so a new version must always follow the latest version. If a recreated object started over at version 1, it would lose to the tombstone or marker under last-writer-wins.
+
+**Concurrent destroy and update.** Suppose one replica destroys an object while another replica updates it. If the update wins last-writer-wins, the object survives, but the replica that destroyed it has already dropped its history. It holds only the versions from the update onward. Dropping a collection concurrently with a change to it has the same edge case. To avoid it, destroy objects in quorum or on the highest priority replica.

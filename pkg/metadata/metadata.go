@@ -40,8 +40,16 @@ type Metadata struct {
 // Metadata Helper Methods
 //===========================================================================
 
+// IsTombstone returns true if the version is a tombstone, which includes a destroy
+// marker (see IsDestroyed).
 func (m *Metadata) IsTombstone() bool {
 	return m.Version != nil && m.Version.Tombstone
+}
+
+// IsDestroyed returns true if the version is a destroy marker: a tombstone written
+// when the version history of the object was removed.
+func (m *Metadata) IsDestroyed() bool {
+	return m.Version != nil && m.Version.Tombstone && m.Version.Destroyed
 }
 
 // Modifies the current metadata in place to be a tombstone version that follows the
@@ -72,6 +80,14 @@ func (m *Metadata) Tombstone(pid lamport.PID, region region.Region) {
 
 	// The cached key was computed from the previous version.
 	m.key = nil
+}
+
+// Modifies the current metadata in place to be a destroy marker that follows the
+// current version: a tombstone version (see Tombstone) that is also flagged as
+// destroyed, recording that the version history before it was removed.
+func (m *Metadata) Destroy(pid lamport.PID, region region.Region) {
+	m.Tombstone(pid, region)
+	m.Version.Destroyed = true
 }
 
 //===========================================================================
