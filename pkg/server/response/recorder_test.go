@@ -192,3 +192,11 @@ func TestRecord(t *testing.T) {
 		require.False(t, isRecorder, "record should pass the original writer through when a recorder exists")
 	})
 }
+
+func TestRecorderPattern(t *testing.T) {
+	rec := New(httptest.NewRecorder())
+	require.Empty(t, rec.Pattern(), "expected no pattern before the request matches a route")
+
+	rec.SetPattern("GET /v1/collections/{collectionID}")
+	require.Equal(t, "GET /v1/collections/{collectionID}", rec.Pattern(), "expected the recorder to return the pattern the server recorded")
+}

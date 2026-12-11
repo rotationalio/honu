@@ -10,11 +10,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/response"
+	"go.rtnl.ai/honu/pkg/tracing"
+	"go.rtnl.ai/ulid"
 )
 
 // A request that matches no route receives a 404, and a request for a known path with
@@ -112,8 +115,9 @@ func observe(obs *observed) middleware.Middleware {
 			next.ServeHTTP(w, r)
 
 			rec := response.Find(w)
-			*obs = observed{found: rec != nil, pattern: r.Pattern}
+			*obs = observed{found: rec != nil}
 			if rec != nil {
+				obs.pattern = rec.Pattern()
 				obs.status = rec.Status()
 				obs.written = rec.Written()
 				obs.duration = rec.Duration()
@@ -162,6 +166,50 @@ func TestMiddlewareObservesRequest(t *testing.T) {
 			require.Positive(t, obs.written, "every response in the test has a body to count")
 			require.Positive(t, obs.duration, "the middleware should read the duration of the request")
 			require.Equal(t, tc.pattern, obs.pattern, "the middleware should read the route pattern, empty if no route matched")
+		})
+	}
+}
+
+// Every reply carries a request ID, including replies from middleware and for
+// requests that match no route, and the client's request ID is reused.
+func TestRequestIDHeader(t *testing.T) {
+	s, _ := newServer(t)
+	s.SetStatus(true, true)
+
+	maintenance, _ := newServer(t, func(conf *config.Config) { conf.Maintenance = true })
+	maintenance.SetStatus(true, true)
+
+	tests := []struct {
+		name   string
+		server *Server
+		method string
+		path   string
+		status int
+	}{
+		{"Status", s, http.MethodGet, "/v1/status", http.StatusOK},
+		{"Probe", s, http.MethodGet, "/readyz", http.StatusOK},
+		{"StatusError", s, http.MethodGet, "/v1/collections/ducks", http.StatusNotFound},
+		{"NotFound", s, http.MethodGet, "/v1/geese", http.StatusNotFound},
+		{"NotAllowed", s, http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed},
+		{"Redirect", s, http.MethodGet, "/v1/status/", http.StatusMovedPermanently},
+		{"Maintenance", maintenance, http.MethodGet, "/v1/status", http.StatusServiceUnavailable},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.server.rootHandler()
+
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
+			_, err := ulid.Parse(w.Header().Get(tracing.RequestIDHeader))
+			require.NoError(t, err, "expected a generated request ID when the client sends none")
+
+			w = httptest.NewRecorder()
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set(tracing.RequestIDHeader, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3")
+			h.ServeHTTP(w, r)
+			require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", w.Header().Get(tracing.RequestIDHeader), "expected the client's request ID to be sent back")
 		})
 	}
 }

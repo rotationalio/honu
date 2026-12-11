@@ -6,9 +6,15 @@ import (
 )
 
 // Recorder wraps an http.ResponseWriter to record the status code and the number of
-// bytes written in the response, and when the request started. It is created once per
-// request at the root of the handler chain by Record, so that middleware outside of a
-// handler can read what the handler wrote after it returns.
+// bytes written in the response, when the request started, and the route pattern that
+// the request matched. It is created once per request at the root of the handler chain
+// by Record, so that middleware outside of a handler can read what the handler wrote
+// after it returns.
+//
+// The route pattern is recorded here rather than read from r.Pattern, because the
+// router sets r.Pattern on the request that it receives, and a middleware that adds a
+// value to the context, such as the request ID, passes a copy of the request on, so
+// middleware outside of it would never see the pattern.
 //
 // Recorder implements Unwrap so that http.ResponseController can reach the underlying
 // writer to flush or to set deadlines.
@@ -17,6 +23,7 @@ type Recorder struct {
 	status  int
 	written int64
 	start   time.Time
+	pattern string
 }
 
 // New wraps w and starts the request timer.
@@ -98,6 +105,19 @@ func (rec *Recorder) Status() int {
 // Written returns the number of bytes written to the response body.
 func (rec *Recorder) Written() int64 {
 	return rec.written
+}
+
+// SetPattern records the route pattern that the request matched, such as
+// "GET /v1/collections/{collectionID}". It is called by the server when the router
+// matches a route.
+func (rec *Recorder) SetPattern(pattern string) {
+	rec.pattern = pattern
+}
+
+// Pattern returns the route pattern that the request matched, or an empty string if it
+// matched no route.
+func (rec *Recorder) Pattern() string {
+	return rec.pattern
 }
 
 // Duration returns the time since the recorder was created at the start of the

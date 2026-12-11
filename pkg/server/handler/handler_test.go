@@ -16,6 +16,7 @@ import (
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/server/response"
+	"go.rtnl.ai/honu/pkg/tracing"
 )
 
 // An internal error whose message must never be sent to the client.
@@ -220,6 +221,57 @@ func TestFuncUsesRootRecorder(t *testing.T) {
 	h.ServeHTTP(&wrapper{root}, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, http.StatusAccepted, root.Status(), "the root recorder should record the handler's status")
 	require.Contains(t, logs.String(), "handler error after response started", "the adapter should use the root recorder to see the response started")
+}
+
+// Errors and panics are logged with the request ID, so that they can be found from the
+// access log line of the request.
+func TestFuncLogsRequestID(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler Func
+	}{
+		{
+			name: "plain error",
+			handler: func(w http.ResponseWriter, r *http.Request) error {
+				return errSecret
+			},
+		},
+		{
+			name: "error after response started",
+			handler: func(w http.ResponseWriter, r *http.Request) error {
+				render.Text(http.StatusOK, w, "partial")
+				return errSecret
+			},
+		},
+		{
+			name: "panic",
+			handler: func(w http.ResponseWriter, r *http.Request) error {
+				panic("secret panic detail")
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r = r.WithContext(tracing.WithRequestID(r.Context(), "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3"))
+			tc.handler.ServeHTTP(httptest.NewRecorder(), r)
+
+			entry := map[string]any{}
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), "expected one JSON log line for the error")
+			require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", entry["request_id"], "expected the error to be logged with the request ID from the context")
+		})
+	}
+
+	t.Run("no request ID", func(t *testing.T) {
+		logs := captureLogs(t)
+		tests[0].handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+
+		entry := map[string]any{}
+		require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), "expected one JSON log line for the error")
+		require.NotContains(t, entry, "request_id", "expected no empty request_id when the context has no request ID")
+	})
 }
 
 // Replaces the default logger with one that writes to a buffer for the test.

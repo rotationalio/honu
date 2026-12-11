@@ -10,6 +10,7 @@ import (
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/server/response"
+	"go.rtnl.ai/honu/pkg/tracing"
 )
 
 // Func is an HTTP handler that returns an error instead of writing it to the response.
@@ -83,11 +84,17 @@ func (f Func) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	render.Error(w, r, err)
 }
 
-// Returns the attributes that identify the request in a log message.
+// Returns the attributes that identify the request in a log message. The request ID
+// links the message to the access log line of the request.
 func requestAttrs(r *http.Request, attrs ...slog.Attr) []slog.Attr {
-	return append([]slog.Attr{
+	identity := []slog.Attr{
 		slog.String("method", r.Method),
 		slog.String("path", r.URL.Path),
 		slog.String("pattern", r.Pattern),
-	}, attrs...)
+	}
+
+	if requestID, ok := tracing.RequestID(r.Context()); ok {
+		identity = append(identity, slog.String("request_id", requestID))
+	}
+	return append(identity, attrs...)
 }
