@@ -11,6 +11,7 @@ import (
 
 	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/mime"
 )
@@ -48,7 +49,8 @@ func (s *APIv1) decodeFormat(v any) mime.MIME {
 
 	switch s.format {
 	case mime.HONU:
-		if _, ok := v.(lani.Decodable); ok {
+		switch v.(type) {
+		case lani.Decodable, frameDecoder:
 			return mime.HONU
 		}
 	case mime.MSGPACK:
@@ -98,6 +100,14 @@ func decode(rep *http.Response, v any) (err error) {
 
 	switch format {
 	case mime.HONU:
+		// A list is a sequence of frames, one per item.
+		if frames, ok := v.(frameDecoder); ok {
+			if err = frames.decodeFrames(rep.Body); err != nil {
+				return fmt.Errorf("could not decode lani reply: %w", err)
+			}
+			return nil
+		}
+
 		decodable, ok := v.(lani.Decodable)
 		if !ok {
 			return fmt.Errorf("%w: %s", ErrUnexpectedContentType, format)
@@ -127,6 +137,36 @@ func decode(rep *http.Response, v any) (err error) {
 		return fmt.Errorf("%w: %s", ErrUnexpectedContentType, format)
 	}
 	return nil
+}
+
+// A frameDecoder decodes a lani reply that is a sequence of frames rather than one.
+type frameDecoder interface {
+	decodeFrames(body io.Reader) error
+}
+
+// frameList is a list reply, such as the list of collections, which the server sends
+// as a JSON array or as a sequence of lani frames, one per item, until the end of the
+// body (see render.Frames). T is the type of the items and P is a pointer to it.
+type frameList[T any, P interface {
+	*T
+	lani.Decodable
+}] []P
+
+// Decodes lani frames into the list until the end of the body.
+func (f *frameList[T, P]) decodeFrames(body io.Reader) (err error) {
+	// lani.ReadFrom reads the frame size one byte at a time, so buffer the body.
+	reader := bufio.NewReader(body)
+	for {
+		if _, err = reader.Peek(1); errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		item := P(new(T))
+		if _, err = lani.ReadFrom(reader, item); err != nil {
+			return err
+		}
+		*f = append(*f, item)
+	}
 }
 
 // Returns the error of a reply whose status is not 2xx as an *api.StatusError, with the

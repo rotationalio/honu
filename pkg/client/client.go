@@ -15,6 +15,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
@@ -31,6 +32,13 @@ var userAgent = "HonuDB API Client/" + pkg.Version(false)
 type Client interface {
 	Status(context.Context) (*api.StatusReply, error)
 	WaitForReady(context.Context) error
+
+	// Collections
+	ListCollections(context.Context) ([]*metadata.Collection, error)
+	CreateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
+	RetrieveCollection(ctx context.Context, collectionID string) (*metadata.Collection, error)
+	UpdateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
+	DeleteCollection(ctx context.Context, collectionID string) error
 }
 
 // New creates a client of the Honu replica described by the DSN, such as
@@ -263,8 +271,14 @@ func (s *APIv1) Delete(ctx context.Context, endpoint string) (err error) {
 //===========================================================================
 
 func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, params *url.Values) (req *http.Request, err error) {
-	// Resolve the URL reference from the path
-	url := s.endpoint.ResolveReference(&url.URL{Path: path})
+	// Resolve the URL reference from the path, which is escaped: values in the path,
+	// such as a collection name, are escaped with url.PathEscape.
+	var ref *url.URL
+	if ref, err = url.Parse(path); err != nil {
+		return nil, fmt.Errorf("could not parse request path: %w", err)
+	}
+
+	url := s.endpoint.ResolveReference(ref)
 	if params != nil && len(*params) > 0 {
 		url.RawQuery = params.Encode()
 	}
