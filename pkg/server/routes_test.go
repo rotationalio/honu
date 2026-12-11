@@ -244,7 +244,7 @@ func TestAccessLogOneLinePerRequest(t *testing.T) {
 		{"NotFound", s, http.MethodGet, "/v1/geese", http.StatusNotFound, "", logger.WarnLevelName},
 		{"NotAllowed", s, http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, "", logger.WarnLevelName},
 		{"Redirect", s, http.MethodGet, "/v1/status/", http.StatusMovedPermanently, "", logger.InfoLevelName},
-		{"Maintenance", maintenance, http.MethodGet, "/v1/status", http.StatusServiceUnavailable, "", logger.ErrorLevelName},
+		{"Maintenance", maintenance, http.MethodGet, "/v1/status", http.StatusServiceUnavailable, "", logger.WarnLevelName},
 		{"MaintenanceProbe", maintenance, http.MethodGet, "/readyz", http.StatusOK, "GET /readyz", logger.TraceLevelName},
 	}
 
