@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -70,11 +71,16 @@ func (c *Collection) Empty() error {
 	return errors.ErrNotImplemented
 }
 
-// Create a new object in the collection with the given key and value. The key must be
-// unique within the collection, and if it already exists, it will return an error.
+// Create a new object in the collection, writing version 1 of the object. The store
+// assigns a ULID as the object ID unless the caller sets a 16 byte ObjectID, which
+// lets callers keep their own IDs (e.g. UUIDs). ErrAlreadyExists is returned if the
+// ID has any stored version, including a tombstone, so a deleted ID cannot be reused.
 // Note that because of the replicated nature of Honu, we can't guarantee that the
 // object was uniquely created, however it will guarantee that the object version
 // history starts from the current object and branches can be detected later.
+//
+// The store sets the collection ID, version, creation, and modification time; values
+// set in the metadata are overridden without error.
 //
 // NOTE: the metadata pointer will be modified to include the assigned version and
 // ID, and timestamps, so the caller can use the modified instance after the call.
@@ -83,17 +89,27 @@ func (c *Collection) Create(meta *metadata.Metadata, data []byte) (err error) {
 		return err
 	}
 
-	// Override the ObjectID, CollectionID, Version, and timestamps.
-	meta.ObjectID = ulid.MakeSecure()
+	if meta.ObjectID.IsZero() {
+		meta.ObjectID = ulid.MakeSecure()
+	}
+
+	if c.Has(meta.ObjectID) {
+		return errors.ErrAlreadyExists
+	}
+
+	// Set the fields that are managed by the store.
 	meta.CollectionID = c.ID
 	meta.Version = &metadata.Version{
-		Scalar:  lamport.Scalar{PID: 0, VID: 1},
-		Created: time.Now(),
+		Scalar:    c.pid.Next(nil),
+		Region:    c.region,
+		Parent:    nil,
+		Tombstone: false,
+		Created:   time.Now(),
 	}
 	meta.Created = meta.Version.Created
 	meta.Modified = meta.Version.Created
 
-	return nil
+	return c.put(meta, data)
 }
 
 // Retrieve the latest version of the object with the given key from the collection. If
@@ -149,6 +165,21 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Marshals the object and stores it under the key of its object ID and version. The
+// key is built from the metadata rather than with meta.Key(), which caches the key and
+// would return a stale key if the caller reused the metadata.
+func (c *Collection) put(meta *metadata.Metadata, data []byte) (err error) {
+	var obj object.Object
+	if obj, err = object.Marshal(meta, data); err != nil {
+		return fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
+	}
+
+	if err = c.bkt.Put(keys.New(meta.ObjectID, &meta.Version.Scalar), obj); err != nil {
+		return fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
+	}
+	return nil
+}
 
 // Returns ErrReadOnlyTx if the collection was opened in a read-only transaction, so
 // that writes are rejected before they reach bbolt.

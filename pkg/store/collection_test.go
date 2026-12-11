@@ -706,41 +706,20 @@ func TestCollectionHasExists(t *testing.T) {
 		maxID:        {false, true},
 	}
 
-	err := db.DB().Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(ducks.ID[:])
-		for id, versions := range objects {
-			var parent *lamport.Scalar
-			for _, tombstone := range versions {
-				scalar := testPID.Next(parent)
-				meta := &metadata.Metadata{
-					ObjectID:     id,
-					CollectionID: ducks.ID,
-					Version: &metadata.Version{
-						Scalar:    scalar,
-						Region:    testRegion,
-						Parent:    parent,
-						Tombstone: tombstone,
-						Created:   time.Now(),
-					},
-				}
-
-				var data []byte
-				if !tombstone && id != empty {
-					data = []byte(`{"color":"green"}`)
-				}
-
-				obj, err := object.Marshal(meta, data)
-				require.NoError(t, err, "could not marshal an object version")
-				require.NoError(t, bucket.Put(keys.New(id, &scalar), obj), "could not store an object version")
-				parent = &scalar
-			}
+	for id, versions := range objects {
+		data := []byte(`{"color":"green"}`)
+		if id == empty {
+			data = []byte{}
 		}
+		putObjectVersions(t, db, ducks.ID, id, data, versions...)
+	}
 
-		// A nested bucket (like an index) whose key is an object ID is not an object.
-		_, err := bucket.CreateBucket(bucketOnly[:])
+	// A nested bucket (like an index) whose key is an object ID is not an object.
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(ducks.ID[:]).CreateBucket(bucketOnly[:])
 		return err
 	})
-	require.NoError(t, err, "could not write the object versions")
+	require.NoError(t, err, "could not create a nested bucket in the collection")
 
 	tests := []struct {
 		name   string
@@ -776,4 +755,202 @@ func TestCollectionHasExists(t *testing.T) {
 			require.Equal(t, tc.exists, c.Exists(tc.id), "expected Exists to report whether the latest version of the object is not a tombstone")
 		})
 	}
+}
+
+func TestCollectionCreate(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// A live object and a deleted object that a create must not overwrite.
+	existing, deleted := ulid.MakeSecure(), ulid.MakeSecure()
+	putObjectVersions(t, db, ducks.ID, existing, []byte(`{"color":"green"}`), false)
+	putObjectVersions(t, db, ducks.ID, deleted, []byte(`{"color":"green"}`), false, true)
+
+	// A 16 byte ID chosen by the caller, such as a UUID.
+	uuid := ulid.ULID{0x6f, 0x9a, 0x1c, 0x2e, 0x4b, 0x3d, 0x4f, 0x8a, 0x9b, 0x0c, 0x1d, 0x2e, 0x3f, 0x40, 0x51, 0x62}
+
+	t.Run("Created", func(t *testing.T) {
+		tests := []struct {
+			name string
+			id   ulid.ULID
+			data []byte
+		}{
+			{name: "GeneratedID", id: ulid.Zero, data: []byte(`{"color":"mallard"}`)},
+			{name: "SuppliedID", id: uuid, data: []byte(`{"color":"teal"}`)},
+			{name: "EmptyDocument", id: ulid.Zero, data: []byte{}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				// Fields managed by the store are set to values that must be overridden.
+				stale := lamport.Scalar{PID: 99, VID: 42}
+				meta := &metadata.Metadata{
+					ObjectID:     tc.id,
+					CollectionID: ulid.MakeSecure(),
+					Version:      &metadata.Version{Scalar: stale, Parent: &stale, Tombstone: true},
+					MIME:         "application/json",
+				}
+
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(meta, tc.data) })
+				require.NoError(t, err, "could not create the object")
+
+				if tc.id.IsZero() {
+					require.False(t, meta.ObjectID.IsZero(), "expected the store to assign an object ID")
+				} else {
+					require.Equal(t, tc.id, meta.ObjectID, "expected the supplied object ID to be kept")
+				}
+
+				require.Equal(t, ducks.ID, meta.CollectionID, "expected the collection ID to be set by the store")
+				require.Equal(t, lamport.Scalar{PID: uint32(testPID), VID: 1}, meta.Version.Scalar, "expected the first version to be stamped with the store's PID")
+				require.Equal(t, testRegion, meta.Version.Region, "expected the version to be stamped with the store's region")
+				require.Nil(t, meta.Version.Parent, "expected the first version to have no parent")
+				require.False(t, meta.Version.Tombstone, "expected a created object not to be a tombstone")
+				require.False(t, meta.Version.Created.IsZero(), "expected the version to have a creation time")
+				require.True(t, meta.Created.Equal(meta.Version.Created), "expected the object creation time to be the version creation time")
+				require.True(t, meta.Modified.Equal(meta.Version.Created), "expected the object modification time to be the version creation time")
+
+				versions := storedObjectVersions(t, db, ducks.ID, meta.ObjectID)
+				require.Len(t, versions, 1, "expected exactly one version of the created object to be stored")
+				require.Equal(t, meta.Version.Scalar, versions[0].meta.Version.Scalar, "expected the stored version to be the version returned to the caller")
+				require.Equal(t, "application/json", versions[0].meta.MIME, "expected caller metadata to be stored")
+				require.False(t, versions[0].tombstone, "expected an empty document not to be stored as a tombstone")
+				if len(tc.data) == 0 {
+					require.Empty(t, versions[0].data, "expected the empty document to be stored")
+				} else {
+					require.Equal(t, tc.data, versions[0].data, "expected the document to be stored")
+				}
+
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(meta.ObjectID) })
+				require.True(t, exists, "expected the created object to exist")
+			})
+		}
+	})
+
+	t.Run("AlreadyExists", func(t *testing.T) {
+		// An object created with the write method rather than written directly.
+		created := &metadata.Metadata{}
+		err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(created, []byte(`{"color":"white"}`)) })
+		require.NoError(t, err, "could not create an object to create again")
+
+		tests := []struct {
+			name string
+			id   ulid.ULID
+			n    int
+		}{
+			{name: "Live", id: existing, n: 1},
+			{name: "Deleted", id: deleted, n: 2},
+			{name: "Created", id: created.ObjectID, n: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				meta := &metadata.Metadata{ObjectID: tc.id}
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(meta, []byte(`{"color":"brown"}`)) })
+				require.ErrorIs(t, err, errors.ErrAlreadyExists, "expected a create with an ID that has a stored version to fail")
+				require.Len(t, storedObjectVersions(t, db, ducks.ID, tc.id), tc.n, "expected a failed create not to store a version")
+			})
+		}
+	})
+}
+
+// A stored version of an object, as read directly from the collection bucket.
+type storedObject struct {
+	meta      *metadata.Metadata
+	data      []byte
+	tombstone bool
+}
+
+// Writes versions of the object directly to the collection bucket, so that tests do
+// not depend on the write methods. Each tombstone argument is one version, in order;
+// tombstone versions have no data and other versions store the data.
+func putObjectVersions(t *testing.T, db *store.Store, collectionID, id ulid.ULID, data []byte, tombstones ...bool) {
+	t.Helper()
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(collectionID[:])
+		var parent *lamport.Scalar
+		for _, tombstone := range tombstones {
+			scalar := testPID.Next(parent)
+			meta := &metadata.Metadata{
+				ObjectID:     id,
+				CollectionID: collectionID,
+				Version: &metadata.Version{
+					Scalar:    scalar,
+					Region:    testRegion,
+					Parent:    parent,
+					Tombstone: tombstone,
+					Created:   time.Now(),
+				},
+			}
+
+			var vdata []byte
+			if !tombstone {
+				vdata = data
+			}
+
+			obj, err := object.Marshal(meta, vdata)
+			require.NoError(t, err, "could not marshal an object version")
+			require.NoError(t, bucket.Put(keys.New(id, &scalar), obj), "could not store an object version")
+			parent = &scalar
+		}
+		return nil
+	})
+	require.NoError(t, err, "could not write the object versions")
+}
+
+// Returns every stored version of the object in version order.
+func storedObjectVersions(t *testing.T, db *store.Store, collectionID, id ulid.ULID) (versions []storedObject) {
+	t.Helper()
+	err := db.DB().View(func(tx *bbolt.Tx) error {
+		cursor := tx.Bucket(collectionID[:]).Cursor()
+		for key, value := cursor.Seek(id[:]); key != nil && bytes.HasPrefix(key, id[:]); key, value = cursor.Next() {
+			if value == nil {
+				continue
+			}
+
+			obj := object.Object(value)
+			meta, err := obj.Metadata()
+			require.NoError(t, err, "could not decode the metadata of a stored object version")
+			require.Equal(t, keys.Key(key).Version(), meta.Version.Scalar, "expected the version to be stored under the key of its version")
+
+			data, err := obj.Data()
+			require.NoError(t, err, "could not decode the data of a stored object version")
+			versions = append(versions, storedObject{meta: meta, data: bytes.Clone(data), tombstone: obj.Tombstone()})
+		}
+		return nil
+	})
+	require.NoError(t, err, "could not read the object versions")
+	return versions
+}
+
+// Runs the write in a write transaction on the collection, committing the transaction
+// if the write succeeds and rolling it back otherwise. Returns the write error.
+func writeObject(t *testing.T, db *store.Store, collectionID ulid.ULID, write func(*store.Collection) error) error {
+	t.Helper()
+	tx, err := db.Begin(nil)
+	require.NoError(t, err, "could not begin a write transaction")
+	defer tx.Rollback()
+
+	c, err := tx.Collection(collectionID)
+	require.NoError(t, err, "could not open the collection in a write transaction")
+
+	if err = write(c); err != nil {
+		return err
+	}
+
+	require.NoError(t, tx.Commit(), "could not commit the write transaction")
+	return nil
+}
+
+// Runs the read in a read-only transaction on the collection and returns its result.
+func readCollection[T any](t *testing.T, db *store.Store, collectionID ulid.ULID, read func(*store.Collection) T) T {
+	t.Helper()
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+
+	c, err := tx.Collection(collectionID)
+	require.NoError(t, err, "could not open the collection in a read-only transaction")
+	return read(c)
 }
