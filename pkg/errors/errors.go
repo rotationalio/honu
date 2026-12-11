@@ -32,6 +32,12 @@ var (
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
 )
 
+// Routing errors for requests that do not match a route.
+var (
+	ErrRouteNotFound    = Status(http.StatusNotFound, "resource not found")
+	ErrMethodNotAllowed = Status(http.StatusMethodNotAllowed, "method not allowed")
+)
+
 // Access control errors
 var (
 	ErrAccessDenied = Status(http.StatusForbidden, "permission denied")

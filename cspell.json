@@ -23,7 +23,10 @@
     "ibckt",
     "tdata",
     "tkey",
-    "staticcheck"
+    "staticcheck",
+    "healthz",
+    "livez",
+    "readyz"
   ],
   "ignorePaths": [
     "go.mod",

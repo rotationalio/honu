@@ -1,6 +1,9 @@
 package middleware
 
-import "net/http"
+import (
+	"net/http"
+	"slices"
+)
 
 // Middleware wraps an http.Handler with behavior that runs before or after it, or that
 // replies to the request without calling it.
@@ -16,9 +19,9 @@ func Chain(h http.Handler, m ...Middleware) http.Handler {
 
 	// Wrap the handler in the middleware in a reverse loop to preserve order
 	wrapped := h
-	for i := len(m) - 1; i >= 0; i-- {
-		if m[i] != nil {
-			wrapped = m[i](wrapped)
+	for _, v := range slices.Backward(m) {
+		if v != nil {
+			wrapped = v(wrapped)
 		}
 	}
 	return wrapped

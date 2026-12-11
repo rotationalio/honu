@@ -11,8 +11,9 @@ import (
 	"go.rtnl.ai/honu/pkg/mime"
 )
 
-// In maintenance mode every API route replies with the maintenance status, in the
-// content type that the client accepts, while the probes keep reporting health.
+// In maintenance mode every request, whether or not it matches a route, replies with
+// the maintenance status in the content type that the client accepts, while the probes
+// keep reporting health.
 func TestMaintenance(t *testing.T) {
 	srv, _ := newServer(t, func(conf *config.Config) { conf.Maintenance = true })
 	serve(t, srv)
@@ -30,6 +31,9 @@ func TestMaintenance(t *testing.T) {
 		{"ListCollections", http.MethodGet, "/v1/collections", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 		{"CreateCollection", http.MethodPost, "/v1/collections", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 		{"RetrieveCollection", http.MethodGet, "/v1/collections/ducks", "application/honu+lani", mime.HONU.ContentType(), decodeLaniStatus},
+		{"UnknownRoute", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
+		{"WrongMethod", http.MethodDelete, "/v1/status", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
+		{"TrailingSlash", http.MethodGet, "/v1/status/", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 	}
 
 	for _, tc := range tests {
@@ -50,7 +54,7 @@ func TestMaintenance(t *testing.T) {
 		})
 	}
 
-	// The probes are registered outside of the middleware, so that kubernetes does not
+	// The maintenance middleware passes the probes through, so that kubernetes does not
 	// restart a server that is in maintenance mode.
 	for _, path := range []string{"/healthz", "/livez", "/readyz"} {
 		t.Run(path, func(t *testing.T) {

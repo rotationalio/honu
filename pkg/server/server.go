@@ -61,7 +61,7 @@ func New(conf *config.Config) (s *Server, err error) {
 	// Create the http server
 	s.srv = &http.Server{
 		Addr:              s.conf.BindAddr,
-		Handler:           s.router,
+		Handler:           s.rootHandler(),
 		ErrorLog:          nil,
 		ReadHeaderTimeout: s.conf.ReadTimeout,
 		WriteTimeout:      s.conf.WriteTimeout,

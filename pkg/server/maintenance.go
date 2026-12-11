@@ -11,11 +11,20 @@ import (
 )
 
 // If the server is in maintenance mode, aborts the current request and renders the
-// maintenance mode page instead. Returns nil if not in maintenance mode.
+// maintenance mode status instead. Returns nil if not in maintenance mode.
+//
+// The kubernetes probes are passed to the next handler, so that a server in
+// maintenance mode still reports that it is healthy and is not restarted.
 func (s *Server) Maintenance() middleware.Middleware {
 	if s.conf.Maintenance {
 		return func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/healthz", "/livez", "/readyz":
+					next.ServeHTTP(w, r)
+					return
+				}
+
 				render.Negotiate(r).Render(http.StatusServiceUnavailable, w, &api.StatusReply{
 					Status:  serverStatusMaintenance,
 					Version: pkg.Version(false),
