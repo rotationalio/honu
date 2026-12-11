@@ -2,11 +2,14 @@ package render
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/mime"
 )
 
@@ -42,13 +45,24 @@ type negotiate struct {
 	contentType mime.MIME
 }
 
+// Render writes obj in the negotiated content type. If obj cannot be written in that
+// content type, a 406 Not Acceptable response is written instead, so that a client
+// never receives an empty success response.
 func (n *negotiate) Render(code int, w http.ResponseWriter, obj any) error {
 	switch n.contentType {
 	case mime.MSGPACK, mime.OCTET_STREAM:
 		if msg, ok := obj.(msgp.Encodable); ok {
 			return MsgPack(code, w, msg)
 		}
-		return fmt.Errorf("object of type %T cannot be serialized as msgpack", obj)
+		return notAcceptable(w, n.contentType, obj)
+	case mime.HONU:
+		switch v := obj.(type) {
+		case frameWriter:
+			return v.writeFrames(code, w)
+		case lani.Encodable:
+			return Lani(code, w, v)
+		}
+		return notAcceptable(w, n.contentType, obj)
 	case mime.JSON, mime.ANY:
 		return JSON(code, w, obj)
 	case mime.UNKNOWN:
@@ -83,4 +97,22 @@ func ParseAccept(acceptHeader string) []string {
 		}
 	}
 	return out
+}
+
+// Writes a 406 Not Acceptable response because obj cannot be written in the negotiated
+// content type, and logs it because it means the route does not support a content type
+// that the server negotiates. The reply is written in the negotiated content type, so
+// that the client can decode it.
+func notAcceptable(w http.ResponseWriter, contentType mime.MIME, obj any) error {
+	logger.Warn("object cannot be rendered in the negotiated content type", slog.String("type", fmt.Sprintf("%T", obj)), slog.String("content_type", contentType.String()))
+
+	reply := api.NotAcceptable
+	switch contentType {
+	case mime.MSGPACK, mime.OCTET_STREAM:
+		return MsgPack(http.StatusNotAcceptable, w, &reply)
+	case mime.HONU:
+		return Lani(http.StatusNotAcceptable, w, &reply)
+	default:
+		return JSON(http.StatusNotAcceptable, w, &reply)
+	}
 }

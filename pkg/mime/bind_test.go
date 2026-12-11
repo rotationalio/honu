@@ -10,13 +10,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/store/lamport"
+	"go.rtnl.ai/ulid"
 )
 
 func TestBind(t *testing.T) {
@@ -66,7 +71,7 @@ func TestBind(t *testing.T) {
 		r.Header.Set("Content-Type", "application/foo")
 
 		err := mime.Bind(w, r, &api.StatusReply{})
-		require.EqualError(t, err, `[415] unknown mediatype "application/foo"`)
+		require.EqualError(t, err, `[415] unknown mediatype`)
 	})
 }
 
@@ -319,4 +324,105 @@ func generateMsgPack(path string) (err error) {
 		return err
 	}
 	return nil
+}
+
+func TestBindLaniFrame(t *testing.T) {
+	collection := &metadata.Collection{
+		ID:   ulid.MakeSecure(),
+		Name: "ducks",
+		Version: &metadata.Version{
+			Scalar:  lamport.Scalar{PID: 8, VID: 2},
+			Created: time.Now().Truncate(time.Millisecond),
+		},
+		Flags: 7,
+	}
+
+	frame, err := lani.Marshal(collection)
+	require.NoError(t, err, "could not marshal the collection as a lani frame")
+
+	// The expected value is decoded from the frame so that it is compared with the
+	// bound value after the same decoding.
+	expected := &metadata.Collection{}
+	require.NoError(t, lani.Unmarshal(frame, expected), "could not unmarshal the expected collection")
+
+	tooLarge, err := lani.Marshal(&metadata.Collection{Name: strings.Repeat("a", mime.MaxPayloadSize+100)})
+	require.NoError(t, err, "could not marshal the oversized collection")
+
+	tests := []struct {
+		name string
+		body []byte
+		dst  any
+		err  error  // the expected error, nil if the body binds
+		msg  string // the expected error message prefix when err is nil and the bind fails
+	}{
+		{"one frame", frame, &metadata.Collection{}, nil, ""},
+		{"not decodable", frame, &struct{}{}, mime.ErrNotLaniDecodable, ""},
+		{"empty body", nil, &metadata.Collection{}, mime.ErrEmptyBody, ""},
+		{"two frames", append(append([]byte{}, frame...), frame...), &metadata.Collection{}, mime.ErrLaniSingleFrame, ""},
+		{"trailing byte", append(append([]byte{}, frame...), 0x01), &metadata.Collection{}, mime.ErrLaniSingleFrame, ""},
+		{"truncated frame", frame[:len(frame)-1], &metadata.Collection{}, nil, "[400]"},
+		{"too large", tooLarge, &metadata.Collection{}, mime.ErrBodyTooLarge, ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", "/test", bytes.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/honu+lani")
+
+			err := mime.Bind(w, r, tc.dst)
+			switch {
+			case tc.err != nil:
+				require.ErrorIs(t, err, tc.err, "expected the bind to fail with the expected error")
+			case tc.msg != "":
+				require.ErrorContains(t, err, tc.msg, "expected the bind to fail with a bad request error")
+			default:
+				require.NoError(t, err, "expected the lani frame to bind")
+				require.Equal(t, expected, tc.dst, "expected the bound collection to match the encoded collection")
+			}
+		})
+	}
+}
+
+func TestBindLani(t *testing.T) {
+	status := &api.StatusReply{Status: "ok", Uptime: "1h", Version: "1.0.0"}
+	frame, err := lani.Marshal(status)
+	require.NoError(t, err, "could not marshal the status reply as a lani frame")
+
+	t.Run("Happy", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/test", bytes.NewReader(frame))
+		r.Header.Set("Content-Type", "application/honu+lani")
+
+		actual := &api.StatusReply{}
+		require.NoError(t, mime.BindLani(w, r, actual), "expected the lani frame to bind")
+		require.Equal(t, status, actual, "expected the bound reply to match the encoded reply")
+	})
+
+	t.Run("WrongType", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/test", readFixture(t, "data.json"))
+		r.Header.Set("Content-Type", "application/json")
+
+		err := mime.BindLani(w, r, &api.StatusReply{})
+		require.EqualError(t, err, `[415] content type application/honu+lani required for this endpoint`, "expected BindLani to require the lani content type")
+	})
+
+	t.Run("NoType", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/test", bytes.NewReader(frame))
+		r.Header.Set("Content-Type", "")
+
+		err := mime.BindLani(w, r, &api.StatusReply{})
+		require.EqualError(t, err, `[415] mime: no media type`, "expected BindLani to require a content type")
+	})
+
+	t.Run("Decodable", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/test", bytes.NewReader(frame))
+		r.Header.Set("Content-Type", "application/honu+lani")
+
+		err := mime.BindLani(w, r, &struct{}{})
+		require.ErrorIs(t, err, mime.ErrNotLaniDecodable, "expected BindLani to require a lani.Decodable destination")
+	})
 }
