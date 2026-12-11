@@ -1,10 +1,15 @@
 package middleware
 
-import "github.com/julienschmidt/httprouter"
+import "net/http"
 
-type Middleware func(next httprouter.Handle) httprouter.Handle
+// Middleware wraps an http.Handler with behavior that runs before or after it, or that
+// replies to the request without calling it.
+type Middleware func(next http.Handler) http.Handler
 
-func Chain(h httprouter.Handle, m ...Middleware) httprouter.Handle {
+// Chain wraps h in the middleware so that the first middleware is the outermost: it
+// runs first before the handler and last after it. Nil middleware are skipped, so that
+// middleware that is disabled by configuration can return nil.
+func Chain(h http.Handler, m ...Middleware) http.Handler {
 	if len(m) < 1 {
 		return h
 	}

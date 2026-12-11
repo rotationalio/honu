@@ -108,8 +108,8 @@ func TestShutdownSignal(t *testing.T) {
 
 // Creates a server that listens on a random local port and stores its data in a
 // temporary directory. The server is shut down when the test ends if it is still
-// running.
-func newServer(t *testing.T) (*server.Server, config.Config) {
+// running. Options modify the configuration before the server is created.
+func newServer(t *testing.T, opts ...func(*config.Config)) (*server.Server, config.Config) {
 	t.Helper()
 	conf := config.Config{
 		Config: logger.Config{
@@ -124,6 +124,10 @@ func newServer(t *testing.T) (*server.Server, config.Config) {
 		Store: config.StoreConfig{
 			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
 		},
+	}
+
+	for _, opt := range opts {
+		opt(&conf)
 	}
 
 	srv, err := server.New(&conf)

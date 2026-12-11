@@ -40,5 +40,16 @@ func (s *Server) setupRoutes() (err error) {
 }
 
 func (s *Server) addRoute(method, path string, h httprouter.Handle, m ...middleware.Middleware) {
-	s.router.Handle(method, path, middleware.Chain(h, m...))
+	s.router.Handler(method, path, middleware.Chain(legacy(h), m...))
+}
+
+// Adapts an httprouter handle to an http.Handler so that it can be wrapped in the
+// http.Handler middleware. httprouter stores the path parameters in the request
+// context when it calls an http.Handler, so they are passed back to the handle.
+//
+// TODO(sc-42056): remove once the handlers are converted to handler.Func.
+func legacy(h httprouter.Handle) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h(w, r, httprouter.ParamsFromContext(r.Context()))
+	})
 }
