@@ -763,10 +763,12 @@ func TestCollectionCreate(t *testing.T) {
 	ducks := &metadata.Collection{Name: "ducks"}
 	require.NoError(t, db.New(ducks), "could not create the ducks collection")
 
-	// A live object and a deleted object that a create must not overwrite.
-	existing, deleted := ulid.MakeSecure(), ulid.MakeSecure()
-	putObjectVersions(t, db, ducks.ID, existing, []byte(`{"color":"green"}`), false)
-	putObjectVersions(t, db, ducks.ID, deleted, []byte(`{"color":"green"}`), false, true)
+	green := []byte(`{"color":"green"}`)
+
+	// A live object and a recreated object that a create must not overwrite.
+	existing, recreated := ulid.MakeSecure(), ulid.MakeSecure()
+	putObjectVersions(t, db, ducks.ID, existing, green, false)
+	putObjectVersions(t, db, ducks.ID, recreated, green, false, true, false)
 
 	// A 16 byte ID chosen by the caller, such as a UUID.
 	uuid := ulid.ULID{0x6f, 0x9a, 0x1c, 0x2e, 0x4b, 0x3d, 0x4f, 0x8a, 0x9b, 0x0c, 0x1d, 0x2e, 0x3f, 0x40, 0x51, 0x62}
@@ -840,7 +842,7 @@ func TestCollectionCreate(t *testing.T) {
 			n    int
 		}{
 			{name: "Live", id: existing, n: 1},
-			{name: "Deleted", id: deleted, n: 2},
+			{name: "Recreated", id: recreated, n: 3},
 			{name: "Created", id: created.ObjectID, n: 1},
 		}
 
@@ -848,8 +850,58 @@ func TestCollectionCreate(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				meta := &metadata.Metadata{ObjectID: tc.id}
 				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(meta, []byte(`{"color":"brown"}`)) })
-				require.ErrorIs(t, err, errors.ErrAlreadyExists, "expected a create with an ID that has a stored version to fail")
+				require.ErrorIs(t, err, errors.ErrAlreadyExists, "expected a create with the ID of a live object to fail")
 				require.Len(t, storedObjectVersions(t, db, ducks.ID, tc.id), tc.n, "expected a failed create not to store a version")
+			})
+		}
+	})
+
+	// A create with the ID of a deleted object writes the next version after the
+	// tombstone, so that the recreation replicates as newer than the deletion.
+	t.Run("Recreated", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			tombstones []bool
+		}{
+			{name: "Deleted", tombstones: []bool{false, true}},
+			{name: "UpdatedThenDeleted", tombstones: []bool{false, false, false, true}},
+			{name: "DeletedTwice", tombstones: []bool{false, true, false, true}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				putObjectVersions(t, db, ducks.ID, id, green, tc.tombstones...)
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+				tombstone := prior[len(prior)-1].meta.Version.Scalar
+
+				data := []byte(`{"color":"mallard"}`)
+				meta := &metadata.Metadata{ObjectID: id, MIME: "application/json"}
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Create(meta, data) })
+				require.NoError(t, err, "could not recreate the deleted object")
+
+				require.Equal(t, id, meta.ObjectID, "expected the object ID to be kept")
+				require.Equal(t, testPID.Next(&tombstone), meta.Version.Scalar, "expected the recreation to be the next version after the tombstone")
+				require.Equal(t, &tombstone, meta.Version.Parent, "expected the parent of the recreation to be the tombstone")
+				require.False(t, meta.Version.Tombstone, "expected a recreated object not to be a tombstone")
+				require.True(t, meta.Created.Equal(meta.Version.Created), "expected the creation time to be the time of the recreation")
+				require.True(t, meta.Created.After(prior[0].meta.Created), "expected the recreation to be created after the original object")
+
+				versions := storedObjectVersions(t, db, ducks.ID, id)
+				require.Len(t, versions, len(prior)+1, "expected the recreation to add one version")
+
+				// The version history, including the tombstone, is kept.
+				for i, p := range prior {
+					require.Equal(t, p.meta.Version.Scalar, versions[i].meta.Version.Scalar, "expected earlier version %d to be kept", i)
+					require.Equal(t, p.tombstone, versions[i].tombstone, "expected earlier version %d to keep its tombstone flag", i)
+				}
+
+				latest := versions[len(versions)-1]
+				require.Equal(t, meta.Version.Scalar, latest.meta.Version.Scalar, "expected the stored version to be the version returned to the caller")
+				require.Equal(t, data, latest.data, "expected the new document to be stored")
+
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+				require.True(t, exists, "expected the recreated object to exist")
 			})
 		}
 	})

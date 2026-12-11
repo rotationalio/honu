@@ -71,13 +71,18 @@ func (c *Collection) Empty() error {
 	return errors.ErrNotImplemented
 }
 
-// Create a new object in the collection, writing version 1 of the object. The store
-// assigns a ULID as the object ID unless the caller sets a 16 byte ObjectID, which
-// lets callers keep their own IDs (e.g. UUIDs). ErrAlreadyExists is returned if the
-// ID has any stored version, including a tombstone, so a deleted ID cannot be reused.
-// Note that because of the replicated nature of Honu, we can't guarantee that the
-// object was uniquely created, however it will guarantee that the object version
+// Create a new object in the collection. The store assigns a ULID as the object ID
+// unless the caller sets a 16 byte ObjectID, which lets callers keep their own IDs
+// (e.g. UUIDs). ErrAlreadyExists is returned if the latest version of the object is
+// live. Note that because of the replicated nature of Honu, we can't guarantee that
+// the object was uniquely created, however it will guarantee that the object version
 // history starts from the current object and branches can be detected later.
+//
+// A new object is written as version 1. If the object was deleted, it is recreated by
+// writing the next version after its tombstone, with the tombstone as its parent, so
+// that the creation replicates as a newer version than the deletion (a version 1 would
+// lose to the tombstone under last-writer-wins). The version history is kept and the
+// creation time is the time of the recreation.
 //
 // The store sets the collection ID, version, creation, and modification time; values
 // set in the metadata are overridden without error.
@@ -93,16 +98,27 @@ func (c *Collection) Create(meta *metadata.Metadata, data []byte) (err error) {
 		meta.ObjectID = ulid.MakeSecure()
 	}
 
-	if c.Has(meta.ObjectID) {
-		return errors.ErrAlreadyExists
+	var prev *metadata.Metadata
+	if prev, err = c.latestStored(meta.ObjectID); err != nil {
+		return err
+	}
+
+	var parent *lamport.Scalar
+	if prev != nil {
+		if !prev.IsTombstone() {
+			return errors.ErrAlreadyExists
+		}
+
+		tombstone := prev.Version.Scalar
+		parent = &tombstone
 	}
 
 	// Set the fields that are managed by the store.
 	meta.CollectionID = c.ID
 	meta.Version = &metadata.Version{
-		Scalar:    c.pid.Next(nil),
+		Scalar:    c.pid.Next(parent),
 		Region:    c.region,
-		Parent:    nil,
+		Parent:    parent,
 		Tombstone: false,
 		Created:   time.Now(),
 	}
@@ -199,17 +215,26 @@ func (c *Collection) Destroy(key keys.Key) error {
 // Returns the metadata of the latest version of the object. ErrNotFound is returned if
 // the object has no stored version or if its latest version is a tombstone.
 func (c *Collection) latest(id ulid.ULID) (meta *metadata.Metadata, err error) {
+	if meta, err = c.latestStored(id); err != nil {
+		return nil, err
+	}
+
+	if meta == nil || meta.IsTombstone() {
+		return nil, errors.ErrNotFound
+	}
+	return meta, nil
+}
+
+// Returns the metadata of the latest stored version of the object, which may be a
+// tombstone, or nil if the object has no stored version.
+func (c *Collection) latestStored(id ulid.ULID) (meta *metadata.Metadata, err error) {
 	key, data := latestVersion(c.bkt, id)
 	if key == nil {
-		return nil, errors.ErrNotFound
+		return nil, nil
 	}
 
 	if meta, err = object.Object(data).Metadata(); err != nil {
 		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
-	}
-
-	if meta.IsTombstone() {
-		return nil, errors.ErrNotFound
 	}
 	return meta, nil
 }
