@@ -703,6 +703,7 @@ func TestCollectionHasExists(t *testing.T) {
 		missingTail  = oid(0x30, 0xff) // no versions; the next object ID has a version
 		afterMissing = oid(0x31, 0x00) // a live version
 		bucketOnly   = oid(0x40, 0x00) // no versions; a nested bucket has the object ID
+		destroyed    = oid(0x50, 0x00) // two live versions, then destroyed
 		maxID        = ulid.ULID{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
 	)
 
@@ -716,6 +717,7 @@ func TestCollectionHasExists(t *testing.T) {
 		tail:         {false},
 		afterTail:    {false, true},
 		afterMissing: {false},
+		destroyed:    {false, false},
 		maxID:        {false, true},
 	}
 
@@ -733,6 +735,9 @@ func TestCollectionHasExists(t *testing.T) {
 		return err
 	})
 	require.NoError(t, err, "could not create a nested bucket in the collection")
+
+	err = writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(destroyed) })
+	require.NoError(t, err, "could not destroy an object for the fixture")
 
 	tests := []struct {
 		name   string
@@ -752,6 +757,7 @@ func TestCollectionHasExists(t *testing.T) {
 		{name: "AfterTail", id: afterTail, has: true, exists: false},
 		{name: "MissingTail", id: missingTail, has: false, exists: false},
 		{name: "BucketOnly", id: bucketOnly, has: false, exists: false},
+		{name: "Destroyed", id: destroyed, has: true, exists: false},
 		{name: "MaxID", id: maxID, has: true, exists: false},
 	}
 
@@ -766,6 +772,62 @@ func TestCollectionHasExists(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.has, c.Has(tc.id), "expected Has to report whether any version of the object is stored")
 			require.Equal(t, tc.exists, c.Exists(tc.id), "expected Exists to report whether the latest version of the object is not a tombstone")
+
+			// The transaction methods delegate to the collection and must agree with it.
+			has, err := tx.Has(ducks.ID, tc.id)
+			require.NoError(t, err, "expected Tx.Has to open the collection")
+			require.Equal(t, tc.has, has, "expected Tx.Has to agree with Collection.Has")
+
+			exists, err := tx.Exists(ducks.ID, tc.id)
+			require.NoError(t, err, "expected Tx.Exists to open the collection")
+			require.Equal(t, tc.exists, exists, "expected Tx.Exists to agree with Collection.Exists")
+		})
+	}
+}
+
+// Tx.Has and Tx.Exists return the errors of opening the collection instead of
+// reporting that the object is missing.
+func TestTxHasExistsErrors(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	geese := &metadata.Collection{Name: "geese"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+	require.NoError(t, db.New(geese), "could not create the geese collection")
+	require.NoError(t, db.Drop(geese.ID), "could not drop the geese collection")
+
+	id := writeHistory(t, db, ducks.ID, "green")
+
+	tests := []struct {
+		name       string
+		collection ulid.ULID
+		closed     bool
+		err        error
+	}{
+		{name: "MissingCollection", collection: ulid.MakeSecure(), err: errors.ErrNoCollection},
+		{name: "DroppedCollection", collection: geese.ID, err: errors.ErrNoCollection},
+		{name: "ZeroCollection", collection: ulid.Zero, err: errors.ErrCollectionIdentifier},
+		{name: "SystemCollection", collection: store.SystemCollections, err: errors.ErrCollectionIdentifier},
+		{name: "ClosedTx", collection: ducks.ID, closed: true, err: errors.ErrTxClosed},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+			require.NoError(t, err, "could not begin a read-only transaction")
+			defer tx.Rollback()
+
+			if tc.closed {
+				require.NoError(t, tx.Rollback(), "could not close the transaction")
+			}
+
+			has, err := tx.Has(tc.collection, id)
+			require.ErrorIs(t, err, tc.err, "expected Tx.Has to return the error of opening the collection")
+			require.False(t, has, "expected Tx.Has to be false when it fails")
+
+			exists, err := tx.Exists(tc.collection, id)
+			require.ErrorIs(t, err, tc.err, "expected Tx.Exists to return the error of opening the collection")
+			require.False(t, exists, "expected Tx.Exists to be false when it fails")
 		})
 	}
 }

@@ -134,21 +134,26 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 
 // Has returns true if the object with the specified ID has any version (including
 // tombstones) stored in the specified collection. See Exists() for checking if the
-// latest version of the object is not a tombstone.
-func (t *Tx) Has(collection ulid.ULID, id ulid.ULID) (exists bool, err error) {
-	if t.closed {
-		return false, errors.ErrTxClosed
+// latest version of the object is not a tombstone. The errors of Collection are
+// returned if the collection cannot be opened, such as ErrNoCollection if it does not
+// exist or has been dropped and ErrTxClosed if the transaction has ended.
+func (t *Tx) Has(collection ulid.ULID, id ulid.ULID) (has bool, err error) {
+	var c *Collection
+	if c, err = t.Collection(collection); err != nil {
+		return false, err
 	}
-	panic("not implemented yet")
+	return c.Has(id), nil
 }
 
 // Exists returns true if the object with the specified ID exists in the specified
-// collection and the latest version is not a tombstone.
+// collection and the latest version is not a tombstone (including a destroy marker).
+// The same errors as Has are returned if the collection cannot be opened.
 func (t *Tx) Exists(collection ulid.ULID, id ulid.ULID) (exists bool, err error) {
-	if t.closed {
-		return false, errors.ErrTxClosed
+	var c *Collection
+	if c, err = t.Collection(collection); err != nil {
+		return false, err
 	}
-	panic("not implemented yet")
+	return c.Exists(id), nil
 }
 
 // writeable returns true if the transaction is not read-only and has not been closed.
