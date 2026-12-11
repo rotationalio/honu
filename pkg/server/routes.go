@@ -3,42 +3,116 @@ package server
 import (
 	"net/http"
 
-	"github.com/julienschmidt/httprouter"
+	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/middleware"
+	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/server/response"
 )
 
 // Sets up the server's middleware and routes.
 func (s *Server) setupRoutes() (err error) {
-	middleware := []middleware.Middleware{
-		s.Maintenance(),
-	}
-
-	// Kubernetes liveness probes added before middleware.
-	s.router.GET("/healthz", s.Healthz)
-	s.router.GET("/livez", s.Healthz)
-	s.router.GET("/readyz", s.Readyz)
+	// Kubernetes liveness probes.
+	s.router.Handle("GET /healthz", handler.Func(s.Healthz))
+	s.router.Handle("GET /livez", handler.Func(s.Healthz))
+	s.router.Handle("GET /readyz", handler.Func(s.Readyz))
 
 	// API Routes
 	// Status/Heartbeat endpoint
-	s.addRoute(http.MethodGet, "/v1/status", s.Status, middleware...)
+	s.addRoute("GET /v1/status", s.Status)
 
 	// Collections resource
-	s.addRoute(http.MethodGet, "/v1/collections", s.ListCollections, middleware...)
-	s.addRoute(http.MethodPost, "/v1/collections", s.CreateCollection, middleware...)
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID", s.RetrieveCollection, middleware...)
-	s.addRoute(http.MethodPut, "/v1/collections/:collectionID", s.UpdateCollection, middleware...)
-	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID", s.DeleteCollection, middleware...)
+	s.addRoute("GET /v1/collections", s.ListCollections)
+	s.addRoute("POST /v1/collections", s.CreateCollection)
+	s.addRoute("GET /v1/collections/{collectionID}", s.RetrieveCollection)
+	s.addRoute("PUT /v1/collections/{collectionID}", s.UpdateCollection)
+	s.addRoute("DELETE /v1/collections/{collectionID}", s.DeleteCollection)
 
 	// Indexes resource
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes", s.ListIndexes, middleware...)
-	s.addRoute(http.MethodPost, "/v1/collections/:collectionID/indexes", s.CreateIndex, middleware...)
-	s.addRoute(http.MethodGet, "/v1/collections/:collectionID/indexes/:indexID", s.RetrieveIndex, middleware...)
-	s.addRoute(http.MethodPut, "/v1/collections/:collectionID/indexes/:indexID", s.UpdateIndex, middleware...)
-	s.addRoute(http.MethodDelete, "/v1/collections/:collectionID/indexes/:indexID", s.DeleteIndex, middleware...)
+	s.addRoute("GET /v1/collections/{collectionID}/indexes", s.ListIndexes)
+	s.addRoute("POST /v1/collections/{collectionID}/indexes", s.CreateIndex)
+	s.addRoute("GET /v1/collections/{collectionID}/indexes/{indexID}", s.RetrieveIndex)
+	s.addRoute("PUT /v1/collections/{collectionID}/indexes/{indexID}", s.UpdateIndex)
+	s.addRoute("DELETE /v1/collections/{collectionID}/indexes/{indexID}", s.DeleteIndex)
 
 	return nil
 }
 
-func (s *Server) addRoute(method, path string, h httprouter.Handle, m ...middleware.Middleware) {
-	s.router.Handle(method, path, middleware.Chain(h, m...))
+// Registers the handler for the pattern, which includes the method, such as
+// "GET /v1/collections/{collectionID}", wrapped in the middleware.
+func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middleware) {
+	s.router.Handle(pattern, middleware.Chain(h, m...))
+}
+
+// Returns the root handler of the server, which applies the top-level middleware to
+// every request, whether or not it matches a route, and then dispatches it.
+//
+// response.Record is the outermost middleware, so that every middleware after it can
+// read the status code, bytes written, and duration of the request from the
+// response.Recorder after calling next, and the route pattern from r.Pattern, which
+// the router sets on the request when it matches a route. The access log (sc-42032)
+// and metrics (sc-42049) middleware belong directly after it.
+func (s *Server) rootHandler() http.Handler {
+	return middleware.Chain(
+		http.HandlerFunc(s.dispatch),
+		response.Record,
+		s.Maintenance(),
+		middleware.RedirectTrailingSlash,
+	)
+}
+
+// Serves a request that matches a route with the router. A request that matches no
+// route receives a 404, and a request for a known path with the wrong method receives
+// a 405 with the Allow header, both rendered in the negotiated content type.
+//
+// ServeMux has no hook for these replies, so the router's own handler for the request
+// is run against a writer that captures its status and headers, and the reply is then
+// rendered with render.Error. A catch-all route is not used, because it would also
+// match the requests that should receive a 405.
+func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	h, pattern := s.router.Handler(r)
+	if pattern != "" {
+		// ServeHTTP is used rather than h, so that the router sets r.Pattern and the
+		// path values for the handler.
+		s.router.ServeHTTP(w, r)
+		return
+	}
+
+	unmatched := &unmatchedWriter{header: make(http.Header)}
+	h.ServeHTTP(unmatched, r)
+
+	switch unmatched.code {
+	case http.StatusNotFound:
+		render.Error(w, r, errors.ErrRouteNotFound)
+	case http.StatusMethodNotAllowed:
+		w.Header().Set("Allow", unmatched.header.Get("Allow"))
+		render.Error(w, r, errors.ErrMethodNotAllowed)
+	default:
+		// Not expected from ServeMux; let the router reply as it would by default.
+		s.router.ServeHTTP(w, r)
+	}
+}
+
+// Captures the status code and headers that the router writes for a request that
+// matches no route, and discards the plain text body.
+type unmatchedWriter struct {
+	header http.Header
+	code   int
+}
+
+func (u *unmatchedWriter) Header() http.Header {
+	return u.header
+}
+
+func (u *unmatchedWriter) WriteHeader(code int) {
+	if u.code == 0 {
+		u.code = code
+	}
+}
+
+func (u *unmatchedWriter) Write(b []byte) (int, error) {
+	if u.code == 0 {
+		u.code = http.StatusOK
+	}
+	return len(b), nil
 }

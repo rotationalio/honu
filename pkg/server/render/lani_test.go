@@ -1,9 +1,8 @@
-package render_test
+package render
 
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,22 +11,21 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/api/v1"
-	honuerrors "go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
-	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/ulid"
 )
 
 func TestLani(t *testing.T) {
 	w := httptest.NewRecorder()
 	out := &metadata.Collection{ID: ulid.MakeSecure(), Name: "ducks"}
-	require.NoError(t, render.Lani(http.StatusCreated, w, out), "could not render the collection as lani")
+	require.NoError(t, Lani(http.StatusCreated, w, out), "could not render the collection as lani")
 
 	rep := w.Result()
 	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the status code to be written")
-	require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(render.ContentType), "expected the lani content type")
+	require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(ContentType), "expected the lani content type")
 
 	body, _ := io.ReadAll(rep.Body)
 	expected, err := lani.Marshal(out)
@@ -36,10 +34,10 @@ func TestLani(t *testing.T) {
 }
 
 func TestNegotiateLani(t *testing.T) {
-	negotiate := func(accept string) render.Renderer {
+	negotiate := func(accept string) Renderer {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set(render.Accept, accept)
-		return render.Negotiate(r)
+		r.Header.Set(Accept, accept)
+		return Negotiate(r)
 	}
 
 	collections := []*metadata.Collection{
@@ -69,7 +67,7 @@ func TestNegotiateLani(t *testing.T) {
 
 		rep := w.Result()
 		require.Equal(t, http.StatusOK, rep.StatusCode, "expected the status code to be written")
-		require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(render.ContentType), "expected the lani content type")
+		require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(ContentType), "expected the lani content type")
 
 		frames := readFrames(t, rep.Body)
 		require.Len(t, frames, 1, "expected one frame for a single collection")
@@ -78,11 +76,11 @@ func TestNegotiateLani(t *testing.T) {
 
 	t.Run("Frames", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		require.NoError(t, negotiate("application/honu+lani").Render(http.StatusOK, w, render.Frames[*metadata.Collection](collections)), "could not render the collections")
+		require.NoError(t, negotiate("application/honu+lani").Render(http.StatusOK, w, Frames[*metadata.Collection](collections)), "could not render the collections")
 
 		rep := w.Result()
 		require.Equal(t, http.StatusOK, rep.StatusCode, "expected the status code to be written")
-		require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(render.ContentType), "expected the lani content type")
+		require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(ContentType), "expected the lani content type")
 
 		frames := readFrames(t, rep.Body)
 		require.Len(t, frames, len(collections), "expected one frame per collection")
@@ -93,7 +91,7 @@ func TestNegotiateLani(t *testing.T) {
 
 	t.Run("EmptyFrames", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		require.NoError(t, negotiate("application/honu+lani").Render(http.StatusOK, w, render.Frames[*metadata.Collection](nil)), "could not render an empty list")
+		require.NoError(t, negotiate("application/honu+lani").Render(http.StatusOK, w, Frames[*metadata.Collection](nil)), "could not render an empty list")
 
 		rep := w.Result()
 		require.Equal(t, http.StatusOK, rep.StatusCode, "expected an empty list to be a success")
@@ -102,7 +100,7 @@ func TestNegotiateLani(t *testing.T) {
 
 	t.Run("FramesJSON", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		require.NoError(t, negotiate("application/json").Render(http.StatusOK, w, render.Frames[*metadata.Collection](collections)), "could not render the collections as JSON")
+		require.NoError(t, negotiate("application/json").Render(http.StatusOK, w, Frames[*metadata.Collection](collections)), "could not render the collections as JSON")
 
 		var out []*metadata.Collection
 		require.NoError(t, json.NewDecoder(w.Result().Body).Decode(&out), "expected the list to render as a JSON array")
@@ -130,7 +128,7 @@ func TestNegotiateLani(t *testing.T) {
 
 				rep := w.Result()
 				require.Equal(t, http.StatusNotAcceptable, rep.StatusCode, "expected a 406 instead of an empty success response")
-				require.Equal(t, tc.accept, rep.Header.Get(render.ContentType), "expected the 406 reply in the negotiated content type")
+				require.Equal(t, tc.accept, rep.Header.Get(ContentType), "expected the 406 reply in the negotiated content type")
 
 				reply := &api.Reply{}
 				require.NoError(t, tc.decode(rep.Body, reply), "expected the 406 reply to decode in the negotiated content type")
@@ -144,12 +142,12 @@ func TestNegotiateLani(t *testing.T) {
 func TestErrorLani(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Header.Set(render.Accept, "application/honu+lani")
-	render.Error(w, r, honuerrors.ErrNoCollection)
+	r.Header.Set(Accept, "application/honu+lani")
+	Error(w, r, errors.ErrNoCollection)
 
 	rep := w.Result()
 	require.Equal(t, http.StatusNotFound, rep.StatusCode, "expected the status code of the error")
-	require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(render.ContentType), "expected the error to be written as lani")
+	require.Equal(t, mime.HONU.ContentType(), rep.Header.Get(ContentType), "expected the error to be written as lani")
 
 	reply := &api.Reply{}
 	require.NoError(t, decodeLaniReply(rep.Body, reply), "expected the error body to be one lani frame")

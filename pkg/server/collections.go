@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/julienschmidt/httprouter"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -13,163 +12,133 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
-func (s *Server) ListCollections(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
-	var (
-		err         error
-		collections []*metadata.Collection
-	)
-
+func (s *Server) ListCollections(w http.ResponseWriter, r *http.Request) (err error) {
+	var collections []*metadata.Collection
 	if collections, err = s.db.Collections(); err != nil {
-		render.Error(w, r, err)
-		return
+		return err
 	}
+
 	// The list is an array in JSON and a stream of frames in lani. An empty list is
 	// rendered as an empty JSON array rather than null.
 	if collections == nil {
 		collections = make([]*metadata.Collection, 0)
 	}
-	render.Negotiate(r).Render(http.StatusOK, w, render.Frames[*metadata.Collection](collections))
+	return render.Negotiate(r).Render(http.StatusOK, w, render.Frames[*metadata.Collection](collections))
 }
 
-func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
-	var (
-		err        error
-		collection *metadata.Collection
-	)
-
-	collection = &metadata.Collection{}
+func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	collection := &metadata.Collection{}
 	if err = mime.Bind(w, r, collection); err != nil {
-		render.Error(w, r, err)
-		return
+		return err
 	}
 
 	// NOTE: collection validation happens at the database layer.
 	if err = s.db.New(collection); err != nil {
-		render.Error(w, r, err)
-		return
+		return err
 	}
 
-	render.Negotiate(r).Render(http.StatusCreated, w, collection)
+	return render.Negotiate(r).Render(http.StatusCreated, w, collection)
 }
 
-func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request, q httprouter.Params) {
-	var (
-		err        error
-		identifier any
-		collection *metadata.Collection
-	)
-
+func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err error) {
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	identifier = parseIdentifier(q[0])
-	if collection, err = s.db.Collection(identifier); err != nil {
-		render.Error(w, r, err)
-		return
+	var collection *metadata.Collection
+	if collection, err = s.db.Collection(parseIdentifier(r.PathValue("collectionID"))); err != nil {
+		return err
 	}
 
-	render.Negotiate(r).Render(http.StatusOK, w, collection)
+	return render.Negotiate(r).Render(http.StatusOK, w, collection)
 }
 
-func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request, q httprouter.Params) {
-	var (
-		err        error
-		identifier any
-		collection *metadata.Collection
-	)
-
+func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err error) {
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	identifier = parseIdentifier(q[0])
+	identifier := parseIdentifier(r.PathValue("collectionID"))
 
 	// Parse the collection metadata from the request body.
-	collection = &metadata.Collection{}
+	collection := &metadata.Collection{}
 	if err = mime.Bind(w, r, collection); err != nil {
-		render.Error(w, r, err)
-		return
+		return err
 	}
 
 	// Ensure that the URL param is on the collection object if missing or that it matches.
 	switch id := identifier.(type) {
 	case ulid.ULID:
 		if !collection.ID.IsZero() && !collection.ID.Equals(id) {
-			render.Error(w, r, errors.ErrIDMismatch)
-			return
-		} else {
-			collection.ID = id
+			return errors.ErrIDMismatch
 		}
+		collection.ID = id
 	case string:
 		// A different name in the body is a rename, which is not allowed because the
 		// collection ID is derived from the name. A rename by ID is rejected by Modify.
 		if collection.Name != "" && collection.Name != id {
-			render.Error(w, r, errors.ErrNameImmutable)
-			return
-		} else {
-			collection.Name = id
+			return errors.ErrNameImmutable
 		}
+		collection.Name = id
 	}
 
 	// NOTE: collection validation happens at the database layer.
 	if err = s.db.Modify(collection); err != nil {
-		render.Error(w, r, err)
-		return
+		return err
 	}
 
-	render.Negotiate(r).Render(http.StatusOK, w, collection)
+	return render.Negotiate(r).Render(http.StatusOK, w, collection)
 }
 
-func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request, q httprouter.Params) {
-	var (
-		err        error
-		params     url.Values
-		identifier any
-		operation  string
-	)
-
+func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err error) {
 	// Parse the operation from the query parameters
+	var params url.Values
 	if params, err = url.ParseQuery(r.URL.RawQuery); err != nil {
-		render.Error(w, r, errors.Status(http.StatusBadRequest, "invalid query parameters"))
-		return
+		return errors.Status(http.StatusBadRequest, "invalid query parameters")
 	}
 
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	identifier = parseIdentifier(q[0])
+	identifier := parseIdentifier(r.PathValue("collectionID"))
 
-	operation = strings.ToLower(strings.TrimSpace(params.Get("operation")))
-	switch operation {
+	switch strings.ToLower(strings.TrimSpace(params.Get("operation"))) {
 	case "drop":
 		if err = s.db.Drop(identifier); err != nil {
-			render.Error(w, r, err)
-			return
+			return err
 		}
 	case "truncate":
 		// TODO: truncate is deferred past v1; the store returns ErrNotImplemented.
 		if err = s.db.Truncate(identifier); err != nil {
-			render.Error(w, r, err)
-			return
+			return err
 		}
 	case "":
-		render.Error(w, r, errors.Status(http.StatusBadRequest, "missing operation parameter"))
-		return
+		return errors.Status(http.StatusBadRequest, "missing operation parameter")
 	default:
-		render.Error(w, r, errors.Status(http.StatusBadRequest, "invalid operation parameter"))
-		return
+		return errors.Status(http.StatusBadRequest, "invalid operation parameter")
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
-func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
+// TODO(sc-42040): implement the index handlers.
+func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request) error {
+	return errors.ErrNotImplemented
+}
 
-func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
+func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) error {
+	return errors.ErrNotImplemented
+}
 
-func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
+func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request) error {
+	return errors.ErrNotImplemented
+}
 
-func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
+func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request) error {
+	return errors.ErrNotImplemented
+}
 
-func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {}
+func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request) error {
+	return errors.ErrNotImplemented
+}
 
-// Returns a ULID from the parameter otherwise simply returns the parameter string value.
-func parseIdentifier(param httprouter.Param) any {
-	if id, err := ulid.Parse(param.Value); err == nil {
+// Returns a ULID from the path value, otherwise simply returns the path value string.
+func parseIdentifier(value string) any {
+	if id, err := ulid.Parse(value); err == nil {
 		return id
 	}
-	return param.Value
+	return value
 }

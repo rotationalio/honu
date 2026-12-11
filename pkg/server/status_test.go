@@ -1,4 +1,4 @@
-package server_test
+package server
 
 import (
 	"encoding/json"
@@ -66,6 +66,47 @@ func TestStatus(t *testing.T) {
 		defer rep.Body.Close()
 		require.Equal(t, http.StatusNotAcceptable, rep.StatusCode, "expected an unsupported Accept header to be not acceptable")
 	})
+}
+
+// The kubernetes probes report the health and ready status of the server as text.
+func TestProbes(t *testing.T) {
+	srv, _ := newServer(t)
+	serve(t, srv)
+
+	tests := []struct {
+		name    string
+		healthy bool
+		ready   bool
+		path    string
+		status  int
+		body    string
+	}{
+		{"HealthzOK", true, true, "/healthz", http.StatusOK, "ok"},
+		{"LivezOK", true, true, "/livez", http.StatusOK, "ok"},
+		{"ReadyzOK", true, true, "/readyz", http.StatusOK, "ok"},
+		{"HealthzNotReady", true, false, "/healthz", http.StatusOK, "ok"},
+		{"ReadyzNotReady", true, false, "/readyz", http.StatusServiceUnavailable, "not ready"},
+		{"HealthzUnhealthy", false, false, "/healthz", http.StatusServiceUnavailable, "unhealthy"},
+		{"LivezUnhealthy", false, false, "/livez", http.StatusServiceUnavailable, "unhealthy"},
+		{"ReadyzUnhealthy", false, false, "/readyz", http.StatusServiceUnavailable, "not ready"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.SetStatus(tc.healthy, tc.ready)
+			t.Cleanup(func() { srv.SetStatus(true, true) })
+
+			rep, err := http.Get(srv.URL() + tc.path)
+			require.NoError(t, err, "expected the server to respond to the probe")
+			defer rep.Body.Close()
+
+			body, err := io.ReadAll(rep.Body)
+			require.NoError(t, err, "could not read the probe body")
+			require.Equal(t, tc.status, rep.StatusCode, "expected the probe status code to reflect the server status")
+			require.Equal(t, "text/plain; charset=utf-8", rep.Header.Get("Content-Type"), "expected the probe to reply in plain text")
+			require.Equal(t, tc.body+"\n", string(body), "expected the probe body to describe the server status")
+		})
+	}
 }
 
 func decodeJSONStatus(t *testing.T, body io.Reader) *api.StatusReply {

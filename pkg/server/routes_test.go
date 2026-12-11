@@ -1,0 +1,167 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/server/middleware"
+	"go.rtnl.ai/honu/pkg/server/response"
+)
+
+// A request that matches no route receives a 404, and a request for a known path with
+// the wrong method receives a 405 with the Allow header, in the requested content type.
+func TestUnmatchedRoutes(t *testing.T) {
+	srv, _ := newServer(t)
+	serve(t, srv)
+
+	tests := []struct {
+		name        string
+		method      string
+		path        string
+		accept      string
+		contentType string
+		status      int
+		message     string
+		allow       string // the Allow header, empty if it should not be sent
+	}{
+		{"NotFoundJSON", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
+		{"NotFoundLani", http.MethodGet, "/v1/geese", "application/honu+lani", mime.HONU.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
+		{"NotFoundDefault", http.MethodGet, "/nope", "", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
+		{"NotFoundNested", http.MethodGet, "/v1/collections/ducks/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
+		{"NotAllowedJSON", http.MethodDelete, "/v1/collections", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD, POST"},
+		{"NotAllowedLani", http.MethodDelete, "/v1/collections", "application/honu+lani", mime.HONU.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD, POST"},
+		{"NotAllowedCollection", http.MethodPost, "/v1/collections/ducks", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "DELETE, GET, HEAD, PUT"},
+		{"NotAllowedStatus", http.MethodPost, "/v1/status", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, srv.URL()+tc.path, nil)
+			require.NoError(t, err, "could not create the request")
+			if tc.accept != "" {
+				req.Header.Set("Accept", tc.accept)
+			}
+
+			rep, err := http.DefaultClient.Do(req)
+			require.NoError(t, err, "expected the server to respond to an unmatched request")
+			defer rep.Body.Close()
+
+			require.Equal(t, tc.status, rep.StatusCode, "expected the status code for an unmatched request")
+			require.Equal(t, tc.contentType, rep.Header.Get("Content-Type"), "expected the error in the requested content type")
+			require.Equal(t, tc.allow, rep.Header.Get("Allow"), "expected the Allow header to list the methods of the path")
+
+			body, err := io.ReadAll(rep.Body)
+			require.NoError(t, err, "could not read the error body")
+
+			reply := &api.Reply{}
+			if tc.contentType == mime.HONU.ContentType() {
+				require.NoError(t, lani.Unmarshal(body, reply), "expected the error body to be one lani frame")
+			} else {
+				require.NoError(t, json.Unmarshal(body, reply), "expected the error body to be JSON")
+			}
+			require.False(t, reply.Success, "expected the error reply not to be successful")
+			require.Equal(t, tc.message, reply.Error, "expected the error message for an unmatched request")
+		})
+	}
+}
+
+// A request with a trailing slash is redirected to the route without it.
+func TestTrailingSlash(t *testing.T) {
+	srv, _ := newServer(t)
+	serve(t, srv)
+
+	// The client follows the redirect to the status route.
+	rep, err := http.Get(srv.URL() + "/v1/status/")
+	require.NoError(t, err, "expected the server to respond to a path with a trailing slash")
+	defer rep.Body.Close()
+	require.Equal(t, http.StatusOK, rep.StatusCode, "expected the redirect to reach the status route")
+	require.Equal(t, "/v1/status", rep.Request.URL.Path, "expected the client to be redirected to the path without the trailing slash")
+
+	// Without following, the redirect is permanent and keeps the query.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	rep, err = client.Get(srv.URL() + "/v1/collections/?q=ducks")
+	require.NoError(t, err, "expected the server to respond to a path with a trailing slash")
+	defer rep.Body.Close()
+	require.Equal(t, http.StatusMovedPermanently, rep.StatusCode, "expected a permanent redirect for a GET request")
+	require.Equal(t, "/v1/collections?q=ducks", rep.Header.Get("Location"), "expected the redirect to keep the query")
+}
+
+// What a middleware observed about a request after the handler returned.
+type observed struct {
+	found    bool
+	status   int
+	written  int64
+	duration time.Duration
+	pattern  string
+}
+
+// Returns a middleware that records what it can read about each request after calling
+// the next handler, as the access log and metrics middleware will.
+func observe(obs *observed) middleware.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r)
+
+			rec := response.Find(w)
+			*obs = observed{found: rec != nil, pattern: r.Pattern}
+			if rec != nil {
+				obs.status = rec.Status()
+				obs.written = rec.Written()
+				obs.duration = rec.Duration()
+			}
+		})
+	}
+}
+
+// A middleware at the root can read the status code, bytes written, duration, and
+// route pattern of every request, whether or not it matches a route.
+func TestMiddlewareObservesRequest(t *testing.T) {
+	s, _ := newServer(t)
+	s.SetStatus(true, true)
+
+	// The test middleware is outside of the root handler, and the root handler reuses
+	// the recorder installed here, so the middleware sees what the root records.
+	obs := &observed{}
+	h := response.Record(observe(obs)(s.rootHandler()))
+
+	tests := []struct {
+		name    string
+		method  string
+		path    string
+		status  int
+		pattern string
+	}{
+		{"Status", http.MethodGet, "/v1/status", http.StatusOK, "GET /v1/status"},
+		{"Probe", http.MethodGet, "/readyz", http.StatusOK, "GET /readyz"},
+		{"StatusError", http.MethodGet, "/v1/collections/ducks", http.StatusNotFound, "GET /v1/collections/{collectionID}"},
+		{"NotFound", http.MethodGet, "/v1/geese", http.StatusNotFound, ""},
+		{"NotAllowed", http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, ""},
+		{"Redirect", http.MethodGet, "/v1/status/", http.StatusMovedPermanently, ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set("Accept", "application/json")
+			h.ServeHTTP(w, r)
+
+			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
+			require.True(t, obs.found, "the middleware should find the recorder installed at the root")
+			require.Equal(t, w.Code, obs.status, "the middleware should read the status code of the response")
+			require.Equal(t, int64(w.Body.Len()), obs.written, "the middleware should read the number of bytes written")
+			require.Positive(t, obs.written, "every response in the test has a body to count")
+			require.Positive(t, obs.duration, "the middleware should read the duration of the request")
+			require.Equal(t, tc.pattern, obs.pattern, "the middleware should read the route pattern, empty if no route matched")
+		})
+	}
+}

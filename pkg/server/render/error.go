@@ -1,18 +1,19 @@
 package render
 
 import (
-	"errors"
 	"net/http"
 
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/mime"
 )
 
 // Error replies to the request with the specified error message. If the error is a
-// StatusError then the status code will be used, otherwise
-// http.StatusInternalServerError will be used. It does not otherwise end the request;
-// the caller should ensure no further writes are done to w.
+// StatusError then its status code and reply are used. Any other error is logged and
+// the client receives a generic 500 reply, so that internal details are not leaked.
+// It does not otherwise end the request; the caller should ensure no further writes
+// are done to w.
 //
 // While http.Error ensures that the response is plain text, this function will attempt
 // to negotiate the content type of the response based on the request's Accept header.
@@ -37,11 +38,12 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	// from MIME-sniffing a response away from the declared Content-Type.
 	h.Set(XContentTypeOptions, "nosniff")
 
-	// Determine the status code to use from the error type.
-	statusError := &api.StatusError{}
+	// Determine the status code to use from the error type. Any other error is logged
+	// and replaced with a generic reply, so that internal details are never sent.
+	var statusError *api.StatusError
 	if !errors.As(err, &statusError) {
-		statusError.Code = http.StatusInternalServerError
-		statusError.Reply = api.Error(err)
+		logger.Error("internal server error", logger.Err(err))
+		statusError = errors.ErrInternal
 	}
 
 	// Negotiate the content type to use for the error response.

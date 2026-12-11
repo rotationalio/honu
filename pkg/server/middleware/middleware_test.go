@@ -1,4 +1,4 @@
-package middleware_test
+package middleware
 
 import (
 	"fmt"
@@ -6,28 +6,26 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/julienschmidt/httprouter"
 	"github.com/stretchr/testify/require"
-	. "go.rtnl.ai/honu/pkg/server/middleware"
 )
 
 func MakeTestMiddleware(name string, abort bool, calls *Calls) Middleware {
-	return func(next httprouter.Handle) httprouter.Handle {
-		return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.before(name)
 			if !abort {
-				next(w, r, p)
+				next.ServeHTTP(w, r)
 				calls.after(name)
 			}
-		}
+		})
 	}
 }
 
-func MakeTestHandler(calls *Calls) httprouter.Handle {
-	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+func MakeTestHandler(calls *Calls) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.call("handler")
 		fmt.Fprintln(w, "success")
-	}
+	})
 }
 
 func TestChain(t *testing.T) {
@@ -108,10 +106,10 @@ func TestChainWithNil(t *testing.T) {
 	require.Equal(t, expected, calls.callers, "middleware not chained correctly")
 }
 
-func testServer(t *testing.T, h httprouter.Handle) *httptest.Server {
+func testServer(t *testing.T, h http.Handler) *httptest.Server {
 	// Setup the test server and router
-	router := httprouter.New()
-	router.GET("/", h)
+	router := http.NewServeMux()
+	router.Handle("GET /", h)
 
 	srv := httptest.NewServer(router)
 

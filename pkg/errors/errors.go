@@ -9,6 +9,10 @@ import (
 // TODO: remove this error when we release Honu v1.0.0!
 var ErrNotImplemented = Status(http.StatusNotImplemented, "not feature has not been implemented yet")
 
+// ErrInternal is the reply sent to clients for any error that is not a status error, so
+// that internal details such as storage or file errors are logged but never sent.
+var ErrInternal = Status(http.StatusInternalServerError, "internal server error")
+
 // Storage and query errors directly related to database operations.
 var (
 	ErrNotFound             = Status(http.StatusNotFound, "object not found")
@@ -26,6 +30,12 @@ var (
 	ErrIDMismatch           = Status(http.StatusBadRequest, "specified ID does not match resource ID")
 	ErrNameImmutable        = Status(http.StatusBadRequest, "collection names cannot be changed")
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
+)
+
+// Routing errors for requests that do not match a route.
+var (
+	ErrRouteNotFound    = Status(http.StatusNotFound, "resource not found")
+	ErrMethodNotAllowed = Status(http.StatusMethodNotAllowed, "method not allowed")
 )
 
 // Access control errors

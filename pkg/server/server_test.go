@@ -1,4 +1,4 @@
-package server_test
+package server
 
 import (
 	"bytes"
@@ -17,7 +17,6 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/server"
 	"go.rtnl.ai/x/region"
 )
 
@@ -43,7 +42,7 @@ func TestServeFromEnvironment(t *testing.T) {
 		"HONU_STORE_DATA_PATH": dataPath,
 	}.Set())
 
-	srv, err := server.New(nil)
+	srv, err := New(nil)
 	require.NoError(t, err, "could not create the server from environment config")
 	served := serve(t, srv)
 
@@ -108,8 +107,8 @@ func TestShutdownSignal(t *testing.T) {
 
 // Creates a server that listens on a random local port and stores its data in a
 // temporary directory. The server is shut down when the test ends if it is still
-// running.
-func newServer(t *testing.T) (*server.Server, config.Config) {
+// running. Options modify the configuration before the server is created.
+func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Config) {
 	t.Helper()
 	conf := config.Config{
 		Config: logger.Config{
@@ -126,7 +125,11 @@ func newServer(t *testing.T) (*server.Server, config.Config) {
 		},
 	}
 
-	srv, err := server.New(&conf)
+	for _, opt := range opts {
+		opt(&conf)
+	}
+
+	srv, err := New(&conf)
 	require.NoError(t, err, "could not create the server")
 
 	t.Cleanup(func() {
@@ -139,7 +142,7 @@ func newServer(t *testing.T) (*server.Server, config.Config) {
 
 // Runs Serve in a goroutine and waits until the server reports that it is ready.
 // Returns a channel that receives the result of Serve.
-func serve(t *testing.T, srv *server.Server) <-chan error {
+func serve(t *testing.T, srv *Server) <-chan error {
 	t.Helper()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve() }()
