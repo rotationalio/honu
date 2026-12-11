@@ -14,11 +14,16 @@ import (
 // Metadata Version
 //===========================================================================
 
+// Version describes one version of an object or collection. A tombstone version marks
+// a deletion and stores no data. A destroyed version is a tombstone that also marks
+// that the version history before it was removed (a destroy marker); Destroyed is
+// only ever set along with Tombstone.
 type Version struct {
 	Scalar    lamport.Scalar  `json:"scalar" msg:"scalar"`
 	Region    region.Region   `json:"region" msg:"region"`
 	Parent    *lamport.Scalar `json:"parent,omitempty" msg:"parent,omitempty"`
 	Tombstone bool            `json:"tombstone,omitempty" msg:"tombstone,omitempty"`
+	Destroyed bool            `json:"destroyed,omitempty" msg:"destroyed,omitempty"`
 	Created   time.Time       `json:"created" msg:"created"`
 }
 
@@ -42,6 +47,7 @@ func (o *Version) Size() (s int) {
 	}
 
 	s += 1 // Tombstone bool
+	s += 1 // Destroyed bool
 	s += lani.SizeTime(o.Created)
 	return
 }
@@ -64,6 +70,11 @@ func (o *Version) Encode(e *lani.Encoder) (n int, err error) {
 	n += m
 
 	if m, err = e.EncodeBool(o.Tombstone); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeBool(o.Destroyed); err != nil {
 		return n + m, err
 	}
 	n += m
@@ -99,6 +110,10 @@ func (o *Version) Decode(d *lani.Decoder) (err error) {
 	}
 
 	if o.Tombstone, err = d.DecodeBool(); err != nil {
+		return err
+	}
+
+	if o.Destroyed, err = d.DecodeBool(); err != nil {
 		return err
 	}
 

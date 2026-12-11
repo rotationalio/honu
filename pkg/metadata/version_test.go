@@ -12,6 +12,7 @@ func TestVersion(t *testing.T) {
 	staticSize += 1     // Region (zero valued uvarint)
 	staticSize += 1     // Parent not nil bool
 	staticSize += 1     // Tombstone bool
+	staticSize += 1     // Destroyed bool
 	staticSize += 1     // Created (zero valued time)
 
 	// Create a test generic case and execute the tests
@@ -19,7 +20,7 @@ func TestVersion(t *testing.T) {
 		Name:        "Version",
 		Fixture:     "version.json",
 		StaticSize:  staticSize,
-		FixtureSize: 19,
+		FixtureSize: 20,
 		New:         func() TestObject { return &metadata.Version{} },
 	}
 

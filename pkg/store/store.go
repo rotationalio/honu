@@ -499,10 +499,13 @@ func (s *Store) Drop(identifier any) (err error) {
 // Collection.Empty method which adds a new tombstone version to remove objects from
 // the collection but keeps the version history intact.
 //
-// NOTE: truncate adds a truncated record to every object in the collection, thereby
-// replicating the truncation operation to all replicas. Objects that are added after
-// the truncation operation will start from version 1, even if that truncation happens
-// concurrently with the creation of the new object.
+// NOTE: truncate destroys every object in the collection (see Collection.Destroy),
+// leaving a destroy marker for each object so that the truncation replicates to all
+// replicas. An object created again after the truncation writes the next version after
+// its destroy marker, so that the creation replicates as newer than the truncation (a
+// version 1 would lose to the marker under last-writer-wins). Objects that this
+// replica has not yet received from its peers when the truncation runs get no marker
+// and are not truncated.
 func (s *Store) Truncate(identifier any) error {
 	return errors.ErrNotImplemented
 }

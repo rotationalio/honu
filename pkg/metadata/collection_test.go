@@ -24,7 +24,7 @@ func TestCollection(t *testing.T) {
 		Name:        "Collection",
 		Fixture:     "collection.json",
 		StaticSize:  staticSize,
-		FixtureSize: 376,
+		FixtureSize: 377,
 		New:         func() TestObject { return &metadata.Collection{} },
 	}
 

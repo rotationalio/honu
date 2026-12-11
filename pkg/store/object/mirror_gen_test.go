@@ -2275,6 +2275,12 @@ func (z *plainVersion) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Tombstone")
 				return
 			}
+		case "destroyed":
+			z.Destroyed, err = dc.ReadBool()
+			if err != nil {
+				err = msgp.WrapError(err, "Destroyed")
+				return
+			}
 		case "created":
 			z.Created, err = dc.ReadTime()
 			if err != nil {
@@ -2294,11 +2300,11 @@ func (z *plainVersion) DecodeMsg(dc *msgp.Reader) (err error) {
 
 // EncodeMsg implements msgp.Encodable
 func (z *plainVersion) EncodeMsg(en *msgp.Writer) (err error) {
-	// map header, size 5
+	// map header, size 6
 	// write "scalar"
 	// map header, size 2
 	// write "pid"
-	err = en.Append(0x85, 0xa6, 0x73, 0x63, 0x61, 0x6c, 0x61, 0x72, 0x82, 0xa3, 0x70, 0x69, 0x64)
+	err = en.Append(0x86, 0xa6, 0x73, 0x63, 0x61, 0x6c, 0x61, 0x72, 0x82, 0xa3, 0x70, 0x69, 0x64)
 	if err != nil {
 		return
 	}
@@ -2370,6 +2376,16 @@ func (z *plainVersion) EncodeMsg(en *msgp.Writer) (err error) {
 		err = msgp.WrapError(err, "Tombstone")
 		return
 	}
+	// write "destroyed"
+	err = en.Append(0xa9, 0x64, 0x65, 0x73, 0x74, 0x72, 0x6f, 0x79, 0x65, 0x64)
+	if err != nil {
+		return
+	}
+	err = en.WriteBool(z.Destroyed)
+	if err != nil {
+		err = msgp.WrapError(err, "Destroyed")
+		return
+	}
 	// write "created"
 	err = en.Append(0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
 	if err != nil {
@@ -2386,11 +2402,11 @@ func (z *plainVersion) EncodeMsg(en *msgp.Writer) (err error) {
 // MarshalMsg implements msgp.Marshaler
 func (z *plainVersion) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 5
+	// map header, size 6
 	// string "scalar"
 	// map header, size 2
 	// string "pid"
-	o = append(o, 0x85, 0xa6, 0x73, 0x63, 0x61, 0x6c, 0x61, 0x72, 0x82, 0xa3, 0x70, 0x69, 0x64)
+	o = append(o, 0x86, 0xa6, 0x73, 0x63, 0x61, 0x6c, 0x61, 0x72, 0x82, 0xa3, 0x70, 0x69, 0x64)
 	o = msgp.AppendUint32(o, z.Scalar.PID)
 	// string "vid"
 	o = append(o, 0xa3, 0x76, 0x69, 0x64)
@@ -2414,6 +2430,9 @@ func (z *plainVersion) MarshalMsg(b []byte) (o []byte, err error) {
 	// string "tombstone"
 	o = append(o, 0xa9, 0x74, 0x6f, 0x6d, 0x62, 0x73, 0x74, 0x6f, 0x6e, 0x65)
 	o = msgp.AppendBool(o, z.Tombstone)
+	// string "destroyed"
+	o = append(o, 0xa9, 0x64, 0x65, 0x73, 0x74, 0x72, 0x6f, 0x79, 0x65, 0x64)
+	o = msgp.AppendBool(o, z.Destroyed)
 	// string "created"
 	o = append(o, 0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
 	o = msgp.AppendTime(o, z.Created)
@@ -2531,6 +2550,12 @@ func (z *plainVersion) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Tombstone")
 				return
 			}
+		case "destroyed":
+			z.Destroyed, bts, err = msgp.ReadBoolBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Destroyed")
+				return
+			}
 		case "created":
 			z.Created, bts, err = msgp.ReadTimeBytes(bts)
 			if err != nil {
@@ -2557,6 +2582,6 @@ func (z *plainVersion) Msgsize() (s int) {
 	} else {
 		s += 1 + 4 + msgp.Uint32Size + 4 + msgp.Uint64Size
 	}
-	s += 10 + msgp.BoolSize + 8 + msgp.TimeSize
+	s += 10 + msgp.BoolSize + 10 + msgp.BoolSize + 8 + msgp.TimeSize
 	return
 }
