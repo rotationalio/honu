@@ -23,7 +23,12 @@ func (s *Server) ListCollections(w http.ResponseWriter, r *http.Request, _ httpr
 		render.Error(w, r, err)
 		return
 	}
-	render.Negotiate(r).Render(http.StatusOK, w, collections)
+	// The list is an array in JSON and a stream of frames in lani. An empty list is
+	// rendered as an empty JSON array rather than null.
+	if collections == nil {
+		collections = make([]*metadata.Collection, 0)
+	}
+	render.Negotiate(r).Render(http.StatusOK, w, render.Frames[*metadata.Collection](collections))
 }
 
 func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
@@ -33,7 +38,7 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request, _ http
 	)
 
 	collection = &metadata.Collection{}
-	if err = mime.Bind(w, r, &collection); err != nil {
+	if err = mime.Bind(w, r, collection); err != nil {
 		render.Error(w, r, err)
 		return
 	}
@@ -76,7 +81,7 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request, q http
 
 	// Parse the collection metadata from the request body.
 	collection = &metadata.Collection{}
-	if err = mime.Bind(w, r, &collection); err != nil {
+	if err = mime.Bind(w, r, collection); err != nil {
 		render.Error(w, r, err)
 		return
 	}
