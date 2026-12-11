@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/errors"
 	. "go.rtnl.ai/honu/pkg/store/lamport"
 )
 
@@ -273,4 +274,43 @@ func randNextScalar(prev *Scalar) *Scalar {
 		}
 	}
 	return s
+}
+
+func TestETag(t *testing.T) {
+	tests := []struct {
+		version  Scalar
+		expected string
+	}{
+		{Scalar{PID: 8, VID: 12}, `"8.12"`},
+		{Scalar{}, `"0.0"`},
+		{Scalar{PID: 4294967295, VID: 18446744073709551615}, `"4294967295.18446744073709551615"`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.expected, func(t *testing.T) {
+			etag := tc.version.ETag()
+			require.Equal(t, tc.expected, etag, "expected the ETag to be the version in double quotes")
+
+			// The version between the quotes parses back to the same version.
+			parsed := &Scalar{}
+			require.NoError(t, parsed.UnmarshalText([]byte(etag[1:len(etag)-1])), "expected the quoted version to parse")
+			require.Equal(t, tc.version, *parsed, "expected the ETag to round trip")
+		})
+	}
+}
+
+func TestParse(t *testing.T) {
+	version, err := Parse("8.12")
+	require.NoError(t, err, "expected a PID.VID version to parse")
+	require.Equal(t, Scalar{PID: 8, VID: 12}, version, "expected the parsed version")
+
+	version, err = Parse("4294967295.18446744073709551615")
+	require.NoError(t, err, "expected the largest PID and VID to parse")
+	require.Equal(t, Scalar{PID: 4294967295, VID: 18446744073709551615}, version, "expected the largest version")
+
+	for _, value := range []string{"", "8", "8.", ".12", "a.b", "8.12.1", " 8.12", "-1.2", "4294967296.1", "1.18446744073709551616"} {
+		version, err := Parse(value)
+		require.ErrorIs(t, err, errors.ErrInvalidVersion, "expected %q not to parse as a version", value)
+		require.Equal(t, Scalar{}, version, "expected a zero version when parsing fails")
+	}
 }

@@ -32,12 +32,18 @@ type StatusReply struct {
 }
 
 // Honu headers carry object metadata in requests and responses. An object's version
-// is its ETag (e.g. "8.12"), so it has no Honu header.
+// is its ETag (e.g. "8.12") and its MIME type is the Content-Type of its document, so
+// they have no Honu headers. On Create and Update, the schema, owner, and group
+// headers set those fields of the new version; on Update, a field whose header is not
+// sent keeps its value from the latest version.
 const (
 	HeaderObjectID = "Honu-Object-ID" // the object ID (a ULID), also used on Create to supply the ID
 	HeaderCreated  = "Honu-Created"   // when the object was created, in RFC 3339 format
 	HeaderDestroy  = "Honu-Destroy"   // true on DELETE to destroy the object's history
 	HeaderCount    = "Honu-Count"     // the number of live objects in a collection
+	HeaderSchema   = "Honu-Schema"    // the schema of the document, as name@major.minor.patch
+	HeaderOwner    = "Honu-Owner"     // the owner of the object (a ULID)
+	HeaderGroup    = "Honu-Group"     // the group of the object (a ULID)
 )
 
 // Frame kinds mark each frame of a lani stream (such as a list of objects or the

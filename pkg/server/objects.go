@@ -1,6 +1,9 @@
 package server
 
 import (
+	"fmt"
+	"io"
+	stdmime "mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
@@ -27,14 +31,304 @@ const (
 var laniContentType = mime.HONU.ContentType()
 
 //===========================================================================
-// Versions and ETags
+// Object Handlers
 //===========================================================================
 
-// Returns the ETag of an object version: the version in the form PID.VID as a strong,
-// quoted entity tag, e.g. "8.12".
-func formatETag(version lamport.Scalar) string {
-	return strconv.Quote(version.String())
+// CreateObject stores the request body as the document of a new object. The document's
+// Content-Type is stored as the object's MIME type, and the Honu metadata headers set
+// its schema, owner, and group. The store assigns the object ID unless the client sends
+// one in the Honu-Object-ID header. Creating an object with the ID of a deleted or
+// destroyed object recreates it as the next version after its tombstone.
+//
+// The reply is 201 with the object's metadata, the object headers, and the Location of
+// the object; 409 if the object already exists.
+func (s *Server) CreateObject(w http.ResponseWriter, r *http.Request) (err error) {
+	meta := &metadata.Metadata{}
+	if value := r.Header.Get(api.HeaderObjectID); value != "" {
+		if meta.ObjectID, err = object.ParseID(value); err != nil {
+			return err
+		}
+	}
+
+	if err = parseMetadataHeaders(r, meta); err != nil {
+		return err
+	}
+
+	// The document is read before the write transaction begins, so that a slow client
+	// does not hold the database's single write transaction.
+	var data []byte
+	if data, err = s.readDocument(w, r, meta); err != nil {
+		return err
+	}
+
+	err = s.db.Update(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+		return c.Create(meta, data)
+	})
+	if err != nil {
+		return err
+	}
+
+	w.Header().Set("Location", r.URL.JoinPath(meta.ObjectID.String()).Path)
+	return writeMetadata(w, r, http.StatusCreated, meta)
 }
+
+// RetrieveObject writes the latest version of an object (see writeObject), and also
+// serves HEAD requests, which receive the same headers without the body. The reply is
+// 404 if the object has never been stored, and 410 if it was deleted or destroyed; the
+// 410 reply carries the headers of the tombstone, so that a client can see when and
+// at which version the object was deleted.
+func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err error) {
+	var id ulid.ULID
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return err
+	}
+
+	// The object is copied out of the database by Retrieve, so it is written after the
+	// read transaction ends.
+	var obj object.Object
+	err = s.db.View(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		if obj, err = c.Retrieve(id, nil); errors.Is(err, errors.ErrDeleted) {
+			setTombstoneHeaders(w.Header(), c, id)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	return writeObject(w, r, http.StatusOK, obj)
+}
+
+// ObjectMetadata writes the metadata of the latest version of an object, without its
+// document, in the negotiated content type. The reply is 404 if the object has never
+// been stored and 410 if it was deleted or destroyed.
+func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err error) {
+	var id ulid.ULID
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return err
+	}
+
+	var meta *metadata.Metadata
+	err = s.db.View(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		if meta, err = c.Metadata(id, nil); errors.Is(err, errors.ErrDeleted) {
+			setTombstoneHeaders(w.Header(), c, id)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	return writeMetadata(w, r, http.StatusOK, meta)
+}
+
+// UpdateObject stores the request body as the document of a new version of a live
+// object. The document's Content-Type is stored as the MIME type, and the Honu
+// metadata headers that are sent replace the schema, owner, and group of the latest
+// version; the fields whose headers are not sent are kept.
+//
+// If-Match with the ETag of the latest version makes the update conditional: the
+// reply is 412 if the latest version is not that version. The reply is 200 with the
+// new version's metadata and object headers, 404 if the object has never been stored,
+// and 410 if it was deleted or destroyed.
+func (s *Server) UpdateObject(w http.ResponseWriter, r *http.Request) (err error) {
+	var id ulid.ULID
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return err
+	}
+
+	var expected *lamport.Scalar
+	if expected, err = parseIfMatch(r); err != nil {
+		return err
+	}
+
+	// The headers are parsed into an empty metadata first, to find out which fields
+	// the client set; they are applied to the latest version in the transaction.
+	update := &metadata.Metadata{}
+	if err = parseMetadataHeaders(r, update); err != nil {
+		return err
+	}
+
+	var data []byte
+	if data, err = s.readDocument(w, r, update); err != nil {
+		return err
+	}
+
+	var meta *metadata.Metadata
+	err = s.db.Update(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		if meta, err = c.Metadata(id, nil); err != nil {
+			return err
+		}
+
+		meta.MIME = update.MIME
+		applyMetadataHeaders(r, meta, update)
+		return c.Update(meta, data, expected)
+	})
+	if err != nil {
+		return err
+	}
+
+	return writeMetadata(w, r, http.StatusOK, meta)
+}
+
+// DeleteObject deletes an object by writing a tombstone, or destroys it if the
+// Honu-Destroy header is true, removing its version history and leaving a destroy
+// marker. The reply is 204, or 404 if the object is missing or already deleted (for a
+// delete) or already destroyed (for a destroy). A Honu-Destroy header that is not true
+// or false is rejected with 400.
+func (s *Server) DeleteObject(w http.ResponseWriter, r *http.Request) (err error) {
+	var id ulid.ULID
+	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+		return err
+	}
+
+	var destroy bool
+	if destroy, err = parseDestroy(r); err != nil {
+		return err
+	}
+
+	err = s.db.Update(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		if destroy {
+			return c.Destroy(id)
+		}
+		return c.Delete(id)
+	})
+	if err != nil {
+		return err
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+//===========================================================================
+// Object Requests
+//===========================================================================
+
+// Opens the collection in the collectionID path value of the request, which is either
+// a collection ID or a name.
+func (s *Server) collection(tx *store.Tx, r *http.Request) (*store.Collection, error) {
+	return tx.Collection(parseIdentifier(r.PathValue("collectionID")))
+}
+
+// Reads the document in the request body and stores its Content-Type as the MIME type
+// of the metadata. The Content-Type is required (415 if it is missing or is not a valid
+// media type) and is stored in its canonical form, e.g. "application/json;
+// charset=utf-8". The body is limited to the maximum document size (413).
+func (s *Server) readDocument(w http.ResponseWriter, r *http.Request, meta *metadata.Metadata) (data []byte, err error) {
+	contentType := strings.TrimSpace(r.Header.Get(render.ContentType))
+	if contentType == "" {
+		return nil, errors.ErrMissingContentType
+	}
+
+	mediaType, params, perr := stdmime.ParseMediaType(contentType)
+	if perr != nil {
+		return nil, errors.ErrInvalidContentType
+	}
+
+	// FormatMediaType returns an empty string if the type cannot be formatted.
+	if meta.MIME = stdmime.FormatMediaType(mediaType, params); meta.MIME == "" {
+		return nil, errors.ErrInvalidContentType
+	}
+
+	limit := s.conf.DocumentSizeLimit()
+	if r.ContentLength > limit {
+		return nil, errors.ErrDocumentTooLarge
+	}
+
+	body := http.MaxBytesReader(w, r.Body, limit)
+	defer body.Close()
+
+	if data, err = io.ReadAll(body); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, errors.ErrDocumentTooLarge
+		}
+		return nil, fmt.Errorf("could not read the document: %w", err)
+	}
+	return data, nil
+}
+
+// Parses the Honu metadata headers of the request (schema, owner, and group) into the
+// metadata. A header that is not sent leaves its field unchanged.
+func parseMetadataHeaders(r *http.Request, meta *metadata.Metadata) (err error) {
+	if value := r.Header.Get(api.HeaderSchema); value != "" {
+		if meta.Schema, err = metadata.ParseSchemaVersion(value); err != nil {
+			return err
+		}
+	}
+
+	if value := r.Header.Get(api.HeaderOwner); value != "" {
+		if meta.Owner, err = ulid.Parse(value); err != nil {
+			return errors.ErrInvalidOwner
+		}
+	}
+
+	if value := r.Header.Get(api.HeaderGroup); value != "" {
+		if meta.Group, err = ulid.Parse(value); err != nil {
+			return errors.ErrInvalidGroup
+		}
+	}
+	return nil
+}
+
+// Copies the fields of the update whose Honu metadata headers were sent in the request
+// to the metadata, keeping the other fields of the metadata.
+func applyMetadataHeaders(r *http.Request, meta, update *metadata.Metadata) {
+	if r.Header.Get(api.HeaderSchema) != "" {
+		meta.Schema = update.Schema
+	}
+
+	if r.Header.Get(api.HeaderOwner) != "" {
+		meta.Owner = update.Owner
+	}
+
+	if r.Header.Get(api.HeaderGroup) != "" {
+		meta.Group = update.Group
+	}
+}
+
+// Parses the Honu-Destroy header: true destroys the object, and false or no header
+// deletes it. The values are not case sensitive; any other value is ErrInvalidDestroy.
+func parseDestroy(r *http.Request) (bool, error) {
+	value := strings.TrimSpace(r.Header.Get(api.HeaderDestroy))
+	switch {
+	case value == "", strings.EqualFold(value, "false"):
+		return false, nil
+	case strings.EqualFold(value, "true"):
+		return true, nil
+	default:
+		return false, errors.ErrInvalidDestroy
+	}
+}
+
+//===========================================================================
+// Versions and ETags
+//===========================================================================
 
 // Returns the version in the If-Match header of the request, or nil if there is no
 // If-Match header or if it is "*", which matches any current version of the object.
@@ -69,37 +363,17 @@ func parseIfMatch(r *http.Request) (_ *lamport.Scalar, err error) {
 	return version, nil
 }
 
-// Parses a version in a request path, in the form PID.VID. ErrInvalidVersion is
-// returned if the version cannot be parsed.
-func parseVersion(value string) (version lamport.Scalar, err error) {
-	if err = version.UnmarshalText([]byte(value)); err != nil {
-		return lamport.Scalar{}, errors.ErrInvalidVersion
-	}
-	return version, nil
-}
-
-// Parses an object ID in a request path or header. Object IDs are always ULIDs (a
-// caller that supplies its own 16 byte ID, such as a UUID, sends it as a ULID string).
-// ErrInvalidObjectID is returned if the ID cannot be parsed or is zero.
-func parseObjectID(value string) (id ulid.ULID, err error) {
-	if id, err = ulid.Parse(value); err != nil || id.IsZero() {
-		return ulid.Zero, errors.ErrInvalidObjectID
-	}
-	return id, nil
-}
-
 //===========================================================================
 // Object Responses
 //===========================================================================
 
 // Sets the headers that describe an object version from its metadata: the ETag, the
-// modification and creation times, the object ID, and the content type of its
-// document. The content type is omitted if the version has no MIME type, such as a
-// tombstone. The content length is set by the caller, since it depends on how the
-// object is written.
+// modification and creation times, the object ID, and the schema, owner, and group if
+// they are set. The content type and length are set by the caller, since they depend
+// on how the object is written.
 func setObjectHeaders(header http.Header, meta *metadata.Metadata) {
 	if meta.Version != nil {
-		header.Set(headerETag, formatETag(meta.Version.Scalar))
+		header.Set(headerETag, meta.Version.Scalar.ETag())
 	}
 
 	if !meta.Modified.IsZero() {
@@ -112,9 +386,40 @@ func setObjectHeaders(header http.Header, meta *metadata.Metadata) {
 
 	header.Set(api.HeaderObjectID, meta.ObjectID.String())
 
-	if meta.MIME != "" {
-		header.Set(render.ContentType, meta.MIME)
+	if meta.Schema != nil {
+		header.Set(api.HeaderSchema, meta.Schema.String())
 	}
+
+	if !meta.Owner.IsZero() {
+		header.Set(api.HeaderOwner, meta.Owner.String())
+	}
+
+	if !meta.Group.IsZero() {
+		header.Set(api.HeaderGroup, meta.Group.String())
+	}
+}
+
+// Sets the object headers of the latest version of a deleted or destroyed object, its
+// tombstone, so that a 410 reply shows when and at which version it was deleted. The
+// headers are not set if the tombstone cannot be read; the reply is still a 410.
+func setTombstoneHeaders(header http.Header, c *store.Collection, id ulid.ULID) {
+	versions := c.Versions(id)
+	defer versions.Release()
+
+	if !versions.Next() {
+		return
+	}
+
+	if meta, err := versions.Object().Metadata(); err == nil {
+		setObjectHeaders(header, meta)
+	}
+}
+
+// Writes the metadata of an object version with its object headers, in the
+// negotiated content type (JSON by default, or lani).
+func writeMetadata(w http.ResponseWriter, r *http.Request, code int, meta *metadata.Metadata) error {
+	setObjectHeaders(w.Header(), meta)
+	return render.Negotiate(r).Render(code, w, meta)
 }
 
 // Returns true if the client accepts the object as a lani frame: if any of the types
@@ -152,10 +457,14 @@ func writeObject(w http.ResponseWriter, r *http.Request, code int, obj object.Ob
 	setObjectHeaders(header, meta)
 
 	asLani := acceptsLani(r)
-	if asLani {
+	switch {
+	case asLani:
 		header.Set(render.ContentType, laniContentType)
 		header.Set(render.ContentLength, strconv.Itoa(lani.FrameSize(len(obj))))
-	} else {
+	default:
+		if meta.MIME != "" {
+			header.Set(render.ContentType, meta.MIME)
+		}
 		header.Set(render.ContentLength, strconv.Itoa(len(data)))
 	}
 

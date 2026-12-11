@@ -3,9 +3,11 @@ package object
 import (
 	"encoding/binary"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/ulid"
 )
 
 // A compatibility indicator, increment this number any time the underlying storage is
@@ -18,6 +20,17 @@ const StorageVersion uint8 = 1
 // and the metadata serialized in a format that can be easily unmarshaled and marshaled
 // without requiring copying of data into multiple byte slices.
 type Object []byte
+
+// ParseID parses an object ID from a client (e.g. in a request path or header). Object
+// IDs are always ULIDs: a client that supplies its own 16 byte ID, such as a UUID,
+// sends it as a ULID string. ErrInvalidObjectID, a 400 status error, is returned if
+// the ID cannot be parsed or is zero.
+func ParseID(value string) (id ulid.ULID, err error) {
+	if id, err = ulid.Parse(value); err != nil || id.IsZero() {
+		return ulid.Zero, errors.ErrInvalidObjectID
+	}
+	return id, nil
+}
 
 // Create an object for storage by writing the metadata and the data into a new byte
 // slice ready for storage on disk.

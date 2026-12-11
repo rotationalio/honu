@@ -41,6 +41,14 @@ var (
 	ErrInvalidETag     = Status(http.StatusBadRequest, "If-Match must be a single strong ETag of an object version such as \"8.12\"")
 	ErrInvalidVersion  = Status(http.StatusBadRequest, "version must be formatted as PID.VID such as 8.12")
 	ErrInvalidObjectID = Status(http.StatusBadRequest, "object ID must be a ULID")
+	ErrInvalidDestroy  = Status(http.StatusBadRequest, "Honu-Destroy must be true or false")
+	ErrInvalidSchema   = Status(http.StatusBadRequest, "schema version must be formatted as name@major.minor.patch such as vasp@1.2.0")
+	ErrInvalidOwner    = Status(http.StatusBadRequest, "Honu-Owner must be a ULID")
+	ErrInvalidGroup    = Status(http.StatusBadRequest, "Honu-Group must be a ULID")
+
+	ErrMissingContentType = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
+	ErrInvalidContentType = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
+	ErrDocumentTooLarge   = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
 )
 
 // Routing errors for requests that do not match a route.

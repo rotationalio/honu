@@ -2,44 +2,38 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
 
-func TestFormatETag(t *testing.T) {
-	tests := []struct {
-		version  lamport.Scalar
-		expected string
-	}{
-		{lamport.Scalar{PID: 8, VID: 12}, `"8.12"`},
-		{lamport.Scalar{}, `"0.0"`},
-		{lamport.Scalar{PID: 4294967295, VID: 18446744073709551615}, `"4294967295.18446744073709551615"`},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.expected, func(t *testing.T) {
-			etag := formatETag(tc.version)
-			require.Equal(t, tc.expected, etag, "expected the ETag to be the quoted version")
-
-			// The ETag is accepted back as an If-Match precondition.
+// The ETag of a version is accepted back as an If-Match precondition for the version.
+func TestIfMatchETag(t *testing.T) {
+	for _, version := range []lamport.Scalar{{PID: 8, VID: 12}, {}, {PID: 4294967295, VID: 18446744073709551615}} {
+		t.Run(version.String(), func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPut, "/", nil)
-			r.Header.Set(headerIfMatch, etag)
-			version, err := parseIfMatch(r)
+			r.Header.Set(headerIfMatch, version.ETag())
+
+			parsed, err := parseIfMatch(r)
 			require.NoError(t, err, "expected the ETag to be a valid If-Match value")
-			require.Equal(t, &tc.version, version, "expected the ETag to round trip through If-Match")
+			require.Equal(t, &version, parsed, "expected the ETag to round trip through If-Match")
 		})
 	}
 }
@@ -83,31 +77,6 @@ func TestParseIfMatch(t *testing.T) {
 			require.Equal(t, tc.expected, version, "expected the version in If-Match, or nil if any version matches")
 		})
 	}
-}
-
-func TestParseVersionAndObjectID(t *testing.T) {
-	t.Run("Version", func(t *testing.T) {
-		version, err := parseVersion("8.12")
-		require.NoError(t, err, "expected a PID.VID version to parse")
-		require.Equal(t, lamport.Scalar{PID: 8, VID: 12}, version, "expected the parsed version")
-
-		for _, value := range []string{"", "8", "8.", ".12", "a.b", "8.12.1", "4294967296.1", "1.18446744073709551616"} {
-			_, err := parseVersion(value)
-			require.ErrorIs(t, err, errors.ErrInvalidVersion, "expected %q not to parse as a version", value)
-		}
-	})
-
-	t.Run("ObjectID", func(t *testing.T) {
-		expected := ulid.MakeSecure()
-		id, err := parseObjectID(expected.String())
-		require.NoError(t, err, "expected a ULID to parse as an object ID")
-		require.Equal(t, expected, id, "expected the parsed object ID")
-
-		for _, value := range []string{"", "ducks", "01M9K085GVYA344QNPMG43KKN", ulid.Zero.String()} {
-			_, err := parseObjectID(value)
-			require.ErrorIs(t, err, errors.ErrInvalidObjectID, "expected %q not to parse as an object ID", value)
-		}
-	})
 }
 
 func TestWriteObject(t *testing.T) {
@@ -223,4 +192,490 @@ func TestWriteObject(t *testing.T) {
 		require.Empty(t, w.Body.Bytes(), "expected no body for an object that cannot be decoded")
 		require.Empty(t, w.Header().Get(headerETag), "expected no headers to be set, so that an error can still be rendered")
 	})
+}
+
+//===========================================================================
+// Object Route Tests
+//===========================================================================
+
+func TestObjectRoutes(t *testing.T) {
+	srv, _ := newServer(t, func(conf *config.Config) { conf.MaxDocumentSize = 1 << 10 })
+	serve(t, srv)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, srv.db.New(ducks), "could not create the ducks collection")
+
+	objects := "/v1/collections/ducks/objects"
+	green := []byte(`{"color":"green"}`)
+	jsonDoc := http.Header{"Content-Type": {"application/json"}}
+
+	// Creates an object with the document and headers and returns its metadata.
+	create := func(t *testing.T, data []byte, header http.Header) *metadata.Metadata {
+		t.Helper()
+		rep := doRequest(t, srv, http.MethodPost, objects, data, header)
+		requireStatus(t, rep, http.StatusCreated)
+		return decodeMetadata(t, rep)
+	}
+
+	// Returns the path of the object, or of a route below it.
+	path := func(id ulid.ULID, parts ...string) string {
+		return strings.Join(append([]string{objects, id.String()}, parts...), "/")
+	}
+
+	t.Run("Create", func(t *testing.T) {
+		owner, group := ulid.MakeSecure(), ulid.MakeSecure()
+		supplied := ulid.MakeSecure()
+
+		tests := []struct {
+			name   string
+			data   []byte
+			header http.Header
+			check  func(t *testing.T, meta *metadata.Metadata)
+		}{
+			{name: "Document", data: green, header: jsonDoc, check: func(t *testing.T, meta *metadata.Metadata) {
+				require.False(t, meta.ObjectID.IsZero(), "expected the store to assign an object ID")
+				require.Equal(t, "application/json", meta.MIME, "expected the Content-Type to be stored as the MIME type")
+			}},
+			{name: "Metadata", data: green, header: http.Header{
+				"Content-Type":   {"application/json; charset=UTF-8"},
+				api.HeaderSchema: {"trisa.gds.VASP@1.2.0"},
+				api.HeaderOwner:  {owner.String()},
+				api.HeaderGroup:  {group.String()},
+			}, check: func(t *testing.T, meta *metadata.Metadata) {
+				require.Equal(t, "application/json; charset=UTF-8", meta.MIME, "expected the canonical media type with its parameters")
+				require.Equal(t, &metadata.SchemaVersion{Name: "trisa.gds.VASP", Major: 1, Minor: 2}, meta.Schema, "expected the schema header to be stored")
+				require.Equal(t, owner, meta.Owner, "expected the owner header to be stored")
+				require.Equal(t, group, meta.Group, "expected the group header to be stored")
+			}},
+			{name: "SuppliedID", data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {supplied.String()}}, check: func(t *testing.T, meta *metadata.Metadata) {
+				require.Equal(t, supplied, meta.ObjectID, "expected the supplied object ID to be kept")
+			}},
+			{name: "EmptyDocument", data: []byte{}, header: http.Header{"Content-Type": {"application/octet-stream"}}, check: func(t *testing.T, meta *metadata.Metadata) {
+				require.Equal(t, "application/octet-stream", meta.MIME, "expected an empty document to be stored")
+			}},
+			{name: "MaxSize", data: bytes.Repeat([]byte{'a'}, 1<<10), header: http.Header{"Content-Type": {"text/plain"}}, check: func(t *testing.T, meta *metadata.Metadata) {
+				require.Equal(t, "text/plain", meta.MIME, "expected a document of exactly the maximum size to be stored")
+			}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				rep := doRequest(t, srv, http.MethodPost, objects, tc.data, tc.header)
+				requireStatus(t, rep, http.StatusCreated)
+
+				meta := decodeMetadata(t, rep)
+				require.Equal(t, lamport.Scalar{PID: 8, VID: 1}, meta.Version.Scalar, "expected the first version")
+				require.Equal(t, ducks.ID, meta.CollectionID, "expected the object to be in the ducks collection")
+				require.Equal(t, path(meta.ObjectID), rep.Header.Get("Location"), "expected the Location of the created object")
+				require.Equal(t, `"8.1"`, rep.Header.Get(headerETag), "expected the ETag of the first version")
+				require.Equal(t, meta.ObjectID.String(), rep.Header.Get(api.HeaderObjectID), "expected the object ID header")
+				tc.check(t, meta)
+
+				// The document is stored as it was sent.
+				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+				requireStatus(t, get, http.StatusOK)
+				require.Equal(t, string(tc.data), string(readBody(t, get)), "expected the document to be stored as it was sent")
+			})
+		}
+
+		t.Run("Lani", func(t *testing.T) {
+			rep := doRequest(t, srv, http.MethodPost, objects, green, http.Header{"Content-Type": {"application/json"}, "Accept": {"application/honu+lani"}})
+			requireStatus(t, rep, http.StatusCreated)
+			require.Equal(t, "application/honu+lani", rep.Header.Get("Content-Type"), "expected the metadata as lani")
+
+			meta := &metadata.Metadata{}
+			require.NoError(t, lani.Unmarshal(readBody(t, rep), meta), "could not decode the lani metadata")
+			require.Equal(t, lamport.Scalar{PID: 8, VID: 1}, meta.Version.Scalar, "expected the metadata of the created version")
+		})
+
+		// Creating an object with the ID of a deleted or destroyed object recreates it as
+		// the next version after its tombstone.
+		t.Run("Recreate", func(t *testing.T) {
+			for _, destroy := range []string{"false", "true"} {
+				meta := create(t, green, jsonDoc)
+				rep := doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, http.Header{api.HeaderDestroy: {destroy}})
+				requireStatus(t, rep, http.StatusNoContent)
+
+				header := http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {meta.ObjectID.String()}}
+				recreated := create(t, []byte(`{"color":"teal"}`), header)
+				require.Equal(t, meta.ObjectID, recreated.ObjectID, "expected the object to be recreated with its ID")
+				require.Equal(t, lamport.Scalar{PID: 8, VID: 3}, recreated.Version.Scalar, "expected the version after the tombstone (destroy=%s)", destroy)
+			}
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			live := create(t, green, jsonDoc)
+			tests := []struct {
+				name   string
+				path   string
+				data   []byte
+				header http.Header
+				err    error
+			}{
+				{name: "MissingContentType", path: objects, data: green, header: http.Header{}, err: errors.ErrMissingContentType},
+				{name: "InvalidContentType", path: objects, data: green, header: http.Header{"Content-Type": {"application/"}}, err: errors.ErrInvalidContentType},
+				{name: "InvalidObjectID", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {"duck"}}, err: errors.ErrInvalidObjectID},
+				{name: "InvalidSchema", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderSchema: {"vasp@1.2"}}, err: errors.ErrInvalidSchema},
+				{name: "InvalidOwner", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderOwner: {"owner"}}, err: errors.ErrInvalidOwner},
+				{name: "InvalidGroup", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderGroup: {"group"}}, err: errors.ErrInvalidGroup},
+				{name: "TooLarge", path: objects, data: bytes.Repeat([]byte{'a'}, 1<<10+1), header: http.Header{"Content-Type": {"text/plain"}}, err: errors.ErrDocumentTooLarge},
+				{name: "NoCollection", path: "/v1/collections/geese/objects", data: green, header: jsonDoc, err: errors.ErrNoCollection},
+				{name: "AlreadyExists", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {live.ObjectID.String()}}, err: errors.ErrAlreadyExists},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					rep := doRequest(t, srv, http.MethodPost, tc.path, tc.data, tc.header)
+					requireError(t, rep, tc.err)
+				})
+			}
+
+			// A body without a Content-Length (the client cannot know the length of the
+			// reader, so it sends the body chunked) is limited as it is read.
+			t.Run("TooLargeChunked", func(t *testing.T) {
+				body := io.MultiReader(bytes.NewReader(bytes.Repeat([]byte{'a'}, 1<<10)), strings.NewReader("a"))
+				req, err := http.NewRequest(http.MethodPost, srv.URL()+objects, body)
+				require.NoError(t, err, "could not create the request")
+				req.Header.Set("Content-Type", "text/plain")
+
+				rep, err := http.DefaultClient.Do(req)
+				require.NoError(t, err, "could not send the request")
+				defer rep.Body.Close()
+				requireError(t, rep, errors.ErrDocumentTooLarge)
+			})
+		})
+	})
+
+	t.Run("Retrieve", func(t *testing.T) {
+		live := create(t, green, jsonDoc)
+		empty := create(t, []byte{}, http.Header{"Content-Type": {"application/octet-stream"}})
+
+		deleted := create(t, green, jsonDoc)
+		requireStatus(t, doRequest(t, srv, http.MethodDelete, path(deleted.ObjectID), nil, nil), http.StatusNoContent)
+
+		destroyed := create(t, green, jsonDoc)
+		requireStatus(t, doRequest(t, srv, http.MethodDelete, path(destroyed.ObjectID), nil, http.Header{api.HeaderDestroy: {"true"}}), http.StatusNoContent)
+
+		// An object round trips as raw bytes and as a lani frame, with and without a
+		// document, and HEAD has the same headers as GET without the body.
+		t.Run("RoundTrip", func(t *testing.T) {
+			tests := []struct {
+				name string
+				meta *metadata.Metadata
+				data []byte
+			}{
+				{name: "Document", meta: live, data: green},
+				{name: "EmptyDocument", meta: empty, data: []byte{}},
+			}
+
+			for _, tc := range tests {
+				for _, accept := range []string{"", "application/honu+lani"} {
+					t.Run(tc.name+"/"+cmpOr(accept, "raw"), func(t *testing.T) {
+						header := http.Header{}
+						if accept != "" {
+							header.Set("Accept", accept)
+						}
+
+						get := doRequest(t, srv, http.MethodGet, path(tc.meta.ObjectID), nil, header)
+						requireStatus(t, get, http.StatusOK)
+						body := readBody(t, get)
+						require.Equal(t, `"8.1"`, get.Header.Get(headerETag), "expected the ETag of the latest version")
+						require.Equal(t, strconv.Itoa(len(body)), get.Header.Get("Content-Length"), "expected the length of the body")
+
+						if accept == "" {
+							require.Equal(t, tc.meta.MIME, get.Header.Get("Content-Type"), "expected the content type of the document")
+							require.Equal(t, string(tc.data), string(body), "expected the document as it was stored")
+						} else {
+							require.Equal(t, "application/honu+lani", get.Header.Get("Content-Type"), "expected the lani content type")
+							payload, _, err := lani.ReadFrame(bytes.NewReader(body))
+							require.NoError(t, err, "could not read the lani frame")
+
+							meta, err := object.Object(payload).Metadata()
+							require.NoError(t, err, "could not decode the metadata in the frame")
+							require.Equal(t, tc.meta.ObjectID, meta.ObjectID, "expected the metadata of the object in the frame")
+
+							data, err := object.Object(payload).Data()
+							require.NoError(t, err, "could not decode the document in the frame")
+							require.Equal(t, string(tc.data), string(data), "expected the document in the frame")
+						}
+
+						head := doRequest(t, srv, http.MethodHead, path(tc.meta.ObjectID), nil, header)
+						requireStatus(t, head, http.StatusOK)
+						require.Empty(t, readBody(t, head), "expected HEAD to return no body")
+						requireSameHeaders(t, get, head)
+					})
+				}
+			}
+		})
+
+		// HEAD and GET tell a live, a deleted, a destroyed, and a never stored object
+		// apart, and the reply for a deleted object carries the tombstone's headers.
+		t.Run("Status", func(t *testing.T) {
+			tests := []struct {
+				name string
+				id   ulid.ULID
+				code int
+				etag string
+			}{
+				{name: "Live", id: live.ObjectID, code: http.StatusOK, etag: `"8.1"`},
+				{name: "Deleted", id: deleted.ObjectID, code: http.StatusGone, etag: `"8.2"`},
+				{name: "Destroyed", id: destroyed.ObjectID, code: http.StatusGone, etag: `"8.2"`},
+				{name: "NeverStored", id: ulid.MakeSecure(), code: http.StatusNotFound, etag: ""},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					get := doRequest(t, srv, http.MethodGet, path(tc.id), nil, nil)
+					head := doRequest(t, srv, http.MethodHead, path(tc.id), nil, nil)
+					require.Equal(t, tc.code, get.StatusCode, "expected the status of GET")
+					require.Equal(t, tc.code, head.StatusCode, "expected HEAD to have the status of GET")
+					require.Equal(t, tc.etag, get.Header.Get(headerETag), "expected the ETag of the latest version, including a tombstone")
+					require.Empty(t, readBody(t, head), "expected HEAD to return no body")
+					requireSameHeaders(t, get, head)
+				})
+			}
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			requireError(t, doRequest(t, srv, http.MethodGet, objects+"/duck", nil, nil), errors.ErrInvalidObjectID)
+			requireError(t, doRequest(t, srv, http.MethodGet, "/v1/collections/geese/objects/"+live.ObjectID.String(), nil, nil), errors.ErrNoCollection)
+		})
+	})
+
+	t.Run("Metadata", func(t *testing.T) {
+		live := create(t, green, http.Header{"Content-Type": {"application/json"}, api.HeaderSchema: {"vasp@1.0.0"}})
+		deleted := create(t, green, jsonDoc)
+		requireStatus(t, doRequest(t, srv, http.MethodDelete, path(deleted.ObjectID), nil, nil), http.StatusNoContent)
+
+		t.Run("JSON", func(t *testing.T) {
+			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "metadata"), nil, nil)
+			requireStatus(t, rep, http.StatusOK)
+			require.Equal(t, mime.JSON.ContentType(), rep.Header.Get("Content-Type"), "expected the metadata as JSON by default")
+			require.Equal(t, `"8.1"`, rep.Header.Get(headerETag), "expected the object headers with the metadata")
+			require.Equal(t, "vasp@1.0.0", rep.Header.Get(api.HeaderSchema), "expected the schema header")
+			requireSameMetadata(t, live, decodeMetadata(t, rep))
+		})
+
+		t.Run("Lani", func(t *testing.T) {
+			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "metadata"), nil, http.Header{"Accept": {"application/honu+lani"}})
+			requireStatus(t, rep, http.StatusOK)
+			require.Equal(t, "application/honu+lani", rep.Header.Get("Content-Type"), "expected the metadata as lani")
+
+			meta := &metadata.Metadata{}
+			require.NoError(t, lani.Unmarshal(readBody(t, rep), meta), "could not decode the lani metadata")
+			requireSameMetadata(t, live, meta)
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			rep := doRequest(t, srv, http.MethodGet, path(deleted.ObjectID, "metadata"), nil, nil)
+			requireError(t, rep, errors.ErrDeleted)
+			require.Equal(t, `"8.2"`, rep.Header.Get(headerETag), "expected the headers of the tombstone")
+
+			requireError(t, doRequest(t, srv, http.MethodGet, path(ulid.MakeSecure(), "metadata"), nil, nil), errors.ErrNotFound)
+		})
+	})
+
+	t.Run("Update", func(t *testing.T) {
+		owner, group := ulid.MakeSecure(), ulid.MakeSecure()
+
+		t.Run("Updated", func(t *testing.T) {
+			tests := []struct {
+				name    string
+				ifMatch string
+			}{
+				{name: "Unconditional", ifMatch: ""},
+				{name: "IfMatch", ifMatch: `"8.1"`},
+				{name: "IfMatchAny", ifMatch: "*"},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					meta := create(t, green, http.Header{"Content-Type": {"application/json"}, api.HeaderOwner: {owner.String()}, api.HeaderSchema: {"vasp@1.0.0"}})
+
+					header := http.Header{"Content-Type": {"text/plain"}, api.HeaderSchema: {"vasp@2.0.0"}, api.HeaderGroup: {group.String()}}
+					if tc.ifMatch != "" {
+						header.Set(headerIfMatch, tc.ifMatch)
+					}
+
+					rep := doRequest(t, srv, http.MethodPut, path(meta.ObjectID), []byte("teal"), header)
+					requireStatus(t, rep, http.StatusOK)
+
+					updated := decodeMetadata(t, rep)
+					require.Equal(t, lamport.Scalar{PID: 8, VID: 2}, updated.Version.Scalar, "expected the next version")
+					require.Equal(t, `"8.2"`, rep.Header.Get(headerETag), "expected the ETag of the new version")
+					require.Equal(t, "text/plain", updated.MIME, "expected the Content-Type to replace the MIME type")
+					require.Equal(t, &metadata.SchemaVersion{Name: "vasp", Major: 2}, updated.Schema, "expected the schema header to replace the schema")
+					require.Equal(t, group, updated.Group, "expected the group header to set the group")
+					require.Equal(t, owner, updated.Owner, "expected the owner to be kept when its header is not sent")
+					require.True(t, updated.Created.Equal(meta.Created), "expected the creation time to be kept")
+
+					get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+					requireStatus(t, get, http.StatusOK)
+					require.Equal(t, "teal", string(readBody(t, get)), "expected the new document")
+				})
+			}
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			live := create(t, green, jsonDoc)
+			deleted := create(t, green, jsonDoc)
+			requireStatus(t, doRequest(t, srv, http.MethodDelete, path(deleted.ObjectID), nil, nil), http.StatusNoContent)
+
+			tests := []struct {
+				name   string
+				path   string
+				header http.Header
+				err    error
+			}{
+				{name: "StaleVersion", path: path(live.ObjectID), header: http.Header{"Content-Type": {"text/plain"}, headerIfMatch: {`"8.0"`}}, err: errors.ErrVersionConflict},
+				{name: "OtherPID", path: path(live.ObjectID), header: http.Header{"Content-Type": {"text/plain"}, headerIfMatch: {`"9.1"`}}, err: errors.ErrVersionConflict},
+				{name: "WeakETag", path: path(live.ObjectID), header: http.Header{"Content-Type": {"text/plain"}, headerIfMatch: {`W/"8.1"`}}, err: errors.ErrInvalidETag},
+				{name: "MissingContentType", path: path(live.ObjectID), header: http.Header{}, err: errors.ErrMissingContentType},
+				{name: "Deleted", path: path(deleted.ObjectID), header: http.Header{"Content-Type": {"text/plain"}}, err: errors.ErrDeleted},
+				{name: "NeverStored", path: path(ulid.MakeSecure()), header: http.Header{"Content-Type": {"text/plain"}}, err: errors.ErrNotFound},
+				{name: "InvalidObjectID", path: objects + "/duck", header: http.Header{"Content-Type": {"text/plain"}}, err: errors.ErrInvalidObjectID},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					requireError(t, doRequest(t, srv, http.MethodPut, tc.path, []byte("teal"), tc.header), tc.err)
+				})
+			}
+
+			// The failed updates did not write a version.
+			get := doRequest(t, srv, http.MethodGet, path(live.ObjectID), nil, nil)
+			requireStatus(t, get, http.StatusOK)
+			require.Equal(t, `"8.1"`, get.Header.Get(headerETag), "expected the failed updates not to write a version")
+		})
+	})
+
+	t.Run("Delete", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			destroy []string // the Honu-Destroy header; nil for no header
+			repeat  error    // the error of the same request a second time
+		}{
+			{name: "Delete", destroy: nil, repeat: errors.ErrNotFound},
+			{name: "DeleteFalse", destroy: []string{"false"}, repeat: errors.ErrNotFound},
+			{name: "Destroy", destroy: []string{"true"}, repeat: errors.ErrNotFound},
+			{name: "DestroyUpperCase", destroy: []string{"TRUE"}, repeat: errors.ErrNotFound},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				meta := create(t, green, jsonDoc)
+				header := http.Header{api.HeaderDestroy: tc.destroy}
+
+				rep := doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, header)
+				requireStatus(t, rep, http.StatusNoContent)
+				require.Empty(t, readBody(t, rep), "expected no body")
+
+				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
+				requireError(t, get, errors.ErrDeleted)
+
+				requireError(t, doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, header), tc.repeat)
+			})
+		}
+
+		t.Run("DestroyDeleted", func(t *testing.T) {
+			meta := create(t, green, jsonDoc)
+			requireStatus(t, doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, nil), http.StatusNoContent)
+			requireStatus(t, doRequest(t, srv, http.MethodDelete, path(meta.ObjectID), nil, http.Header{api.HeaderDestroy: {"true"}}), http.StatusNoContent)
+		})
+
+		t.Run("Failed", func(t *testing.T) {
+			live := create(t, green, jsonDoc)
+			requireError(t, doRequest(t, srv, http.MethodDelete, path(live.ObjectID), nil, http.Header{api.HeaderDestroy: {"yes"}}), errors.ErrInvalidDestroy)
+			requireError(t, doRequest(t, srv, http.MethodDelete, path(ulid.MakeSecure()), nil, nil), errors.ErrNotFound)
+			requireError(t, doRequest(t, srv, http.MethodDelete, path(ulid.MakeSecure()), nil, http.Header{api.HeaderDestroy: {"true"}}), errors.ErrNotFound)
+			requireError(t, doRequest(t, srv, http.MethodDelete, objects+"/duck", nil, nil), errors.ErrInvalidObjectID)
+
+			// The rejected destroy did not delete the object.
+			requireStatus(t, doRequest(t, srv, http.MethodGet, path(live.ObjectID), nil, nil), http.StatusOK)
+		})
+	})
+}
+
+// Sends a request to the server with the body and headers. The body of the response
+// is closed when the test ends.
+func doRequest(t *testing.T, srv *Server, method, path string, body []byte, header http.Header) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL()+path, bytes.NewReader(body))
+	require.NoError(t, err, "could not create the request")
+
+	for key, values := range header {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
+	}
+
+	rep, err := http.DefaultClient.Do(req)
+	require.NoError(t, err, "could not send the request")
+	t.Cleanup(func() { rep.Body.Close() })
+	return rep
+}
+
+// Returns the body of the response.
+func readBody(t *testing.T, rep *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(rep.Body)
+	require.NoError(t, err, "could not read the response body")
+	return body
+}
+
+// Decodes the JSON metadata in the body of the response.
+func decodeMetadata(t *testing.T, rep *http.Response) *metadata.Metadata {
+	t.Helper()
+	meta := &metadata.Metadata{}
+	require.NoError(t, json.Unmarshal(readBody(t, rep), meta), "could not decode the metadata")
+	return meta
+}
+
+// Requires the status code, and shows the error in the reply if it is an error.
+func requireStatus(t *testing.T, rep *http.Response, code int) {
+	t.Helper()
+	if rep.StatusCode != code && rep.StatusCode >= 400 {
+		reply := &api.Reply{}
+		json.Unmarshal(readBody(t, rep), reply)
+		require.Equal(t, code, rep.StatusCode, "unexpected status code with error %q", reply.Error)
+	}
+	require.Equal(t, code, rep.StatusCode, "unexpected status code")
+}
+
+// Requires that the response is the JSON reply of the status error.
+func requireError(t *testing.T, rep *http.Response, err error) {
+	t.Helper()
+	expected := &api.StatusError{}
+	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
+	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
+
+	reply := &api.Reply{}
+	require.NoError(t, json.Unmarshal(readBody(t, rep), reply), "could not decode the error reply")
+	require.Equal(t, expected.Reply.Error, reply.Error, "expected the error message of %v", err)
+}
+
+// Requires that a HEAD response has the headers of the GET response, except for those
+// that are set per response.
+func requireSameHeaders(t *testing.T, get, head *http.Response) {
+	t.Helper()
+	for _, key := range []string{headerETag, headerLastModified, "Content-Type", "Content-Length", api.HeaderObjectID, api.HeaderCreated, api.HeaderSchema, api.HeaderOwner, api.HeaderGroup} {
+		require.Equal(t, get.Header.Values(key), head.Header.Values(key), "expected HEAD to have the %s header of GET", key)
+	}
+}
+
+// Requires that the metadata describes the same object version.
+func requireSameMetadata(t *testing.T, expected, actual *metadata.Metadata) {
+	t.Helper()
+	require.Equal(t, expected.ObjectID, actual.ObjectID, "expected the metadata of the object")
+	require.Equal(t, expected.Version.Scalar, actual.Version.Scalar, "expected the metadata of the version")
+	require.Equal(t, expected.MIME, actual.MIME, "expected the MIME type of the version")
+	require.Equal(t, expected.Schema, actual.Schema, "expected the schema of the version")
+}
+
+// Returns s, or the fallback if s is empty.
+func cmpOr(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
 }
