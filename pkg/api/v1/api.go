@@ -31,6 +31,15 @@ type StatusReply struct {
 	Version string `json:"version,omitempty" msg:"version,omitempty"`
 }
 
+// Honu headers carry object metadata in requests and responses. An object's version
+// is its ETag (e.g. "8.12"), so it has no Honu header.
+const (
+	HeaderObjectID = "Honu-Object-ID" // the object ID (a ULID), also used on Create to supply the ID
+	HeaderCreated  = "Honu-Created"   // when the object was created, in RFC 3339 format
+	HeaderDestroy  = "Honu-Destroy"   // true on DELETE to destroy the object's history
+	HeaderCount    = "Honu-Count"     // the number of live objects in a collection
+)
+
 // Frame kinds mark each frame of a lani stream (such as a list of objects or the
 // versions of an object): each lani frame is preceded by its one byte kind, so that
 // stored objects can be written as they are. Every stream, in lani or in

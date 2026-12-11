@@ -55,6 +55,40 @@ func TestScalar(t *testing.T) {
 		}
 	})
 
+	// Regression test: UnmarshalText parsed the VID as a 32 bit integer and panicked
+	// when a PID or VID matched the format but did not fit, so a version in a request
+	// could crash the handler. VIDs are 64 bit integers.
+	t.Run("Limits", func(t *testing.T) {
+		tests := []struct {
+			text     string
+			expected *Scalar
+		}{
+			{"4294967295.1", &Scalar{PID: 4294967295, VID: 1}},
+			{"1.4294967296", &Scalar{PID: 1, VID: 4294967296}},
+			{"1.18446744073709551615", &Scalar{PID: 1, VID: 18446744073709551615}},
+			{"4294967296.1", nil},
+			{"1.18446744073709551616", nil},
+			{"99999999999999999999.1", nil},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.text, func(t *testing.T) {
+				vers := &Scalar{PID: 7, VID: 7}
+				var err error
+				require.NotPanics(t, func() { err = vers.UnmarshalText([]byte(tc.text)) }, "expected parsing a version not to panic")
+
+				if tc.expected == nil {
+					require.ErrorIs(t, err, ErrInvalidFormat, "expected a PID or VID that does not fit to be invalid")
+					require.Equal(t, &Scalar{PID: 7, VID: 7}, vers, "expected an invalid version not to modify the scalar")
+					return
+				}
+
+				require.NoError(t, err, "expected the largest PID and VID to parse")
+				require.Equal(t, tc.expected, vers, "expected the version to be parsed")
+			})
+		}
+	})
+
 	t.Run("BadText", func(t *testing.T) {
 		testCases := []string{
 			"123",

@@ -154,6 +154,11 @@ func (s *Scalar) MarshalText() (_ []byte, err error) {
 	return []byte(s.String()), nil
 }
 
+// UnmarshalText parses a version in the form PID.VID using decimal notation, where the
+// PID is an unsigned 32 bit integer and the VID an unsigned 64 bit integer. The text
+// can come from a client (such as an ETag or a version in a request path), so a PID
+// or VID that does not fit returns ErrInvalidFormat; the scalar is only modified if
+// the text is valid.
 func (s *Scalar) UnmarshalText(text []byte) (err error) {
 	if !scre.Match(text) {
 		return ErrInvalidFormat
@@ -161,16 +166,16 @@ func (s *Scalar) UnmarshalText(text []byte) (err error) {
 
 	parts := bytes.Split(text, []byte{'.'})
 
-	var pid uint64
+	var pid, vid uint64
 	if pid, err = strconv.ParseUint(string(parts[0]), 10, 32); err != nil {
-		panic("pid is not parseable even though regular expression matched.")
-	}
-	s.PID = uint32(pid)
-
-	if s.VID, err = strconv.ParseUint(string(parts[1]), 10, 32); err != nil {
-		panic("pid is not parseable even though regular expression matched.")
+		return ErrInvalidFormat
 	}
 
+	if vid, err = strconv.ParseUint(string(parts[1]), 10, 64); err != nil {
+		return ErrInvalidFormat
+	}
+
+	s.PID, s.VID = uint32(pid), vid
 	return nil
 }
 

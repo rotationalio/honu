@@ -36,6 +36,13 @@ var (
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
 )
 
+// Object request errors for headers and path values that cannot be parsed.
+var (
+	ErrInvalidETag     = Status(http.StatusBadRequest, "If-Match must be a single strong ETag of an object version such as \"8.12\"")
+	ErrInvalidVersion  = Status(http.StatusBadRequest, "version must be formatted as PID.VID such as 8.12")
+	ErrInvalidObjectID = Status(http.StatusBadRequest, "object ID must be a ULID")
+)
+
 // Routing errors for requests that do not match a route.
 var (
 	ErrRouteNotFound    = Status(http.StatusNotFound, "resource not found")
