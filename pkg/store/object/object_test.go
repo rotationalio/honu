@@ -85,6 +85,42 @@ func TestTombstone(t *testing.T) {
 	}
 }
 
+func TestDestroyed(t *testing.T) {
+	tests := []struct {
+		name      string
+		tombstone bool
+		destroyed bool
+		nilVers   bool
+		expected  bool
+	}{
+		{name: "Live", expected: false},
+		{name: "Tombstone", tombstone: true, expected: false},
+		{name: "DestroyMarker", tombstone: true, destroyed: true, expected: true},
+		{name: "DestroyedWithoutTombstone", destroyed: true, expected: false},
+		{name: "NoVersion", nilVers: true, expected: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, _ := loadObjectFixture(t)
+			if tc.nilVers {
+				meta.Version = nil
+			} else {
+				meta.Version.Tombstone = tc.tombstone
+				meta.Version.Destroyed = tc.destroyed
+			}
+
+			obj, err := object.Marshal(meta, nil)
+			require.NoError(t, err, "could not marshal object")
+			require.Equal(t, tc.expected, obj.Destroyed(), "expected only a tombstone flagged as destroyed to be a destroy marker")
+
+			ometa, err := obj.Metadata()
+			require.NoError(t, err, "could not decode metadata")
+			require.Equal(t, tc.expected, ometa.IsDestroyed(), "expected the decoded metadata to agree with the destroyed check")
+		})
+	}
+}
+
 func TestNil(t *testing.T) {
 	obj := object.Object(nil)
 	require.Equal(t, uint8(0), obj.StorageVersion())
@@ -96,6 +132,7 @@ func TestNil(t *testing.T) {
 	require.ErrorIs(t, err, object.ErrBadVersion)
 
 	require.False(t, obj.Tombstone())
+	require.False(t, obj.Destroyed(), "expected a nil object not to be a destroy marker")
 }
 
 func TestMalformed(t *testing.T) {
@@ -124,6 +161,7 @@ func TestMalformed(t *testing.T) {
 
 			require.NotPanics(t, func() {
 				require.False(t, tc.obj.Tombstone(), "expected a malformed object not to be a tombstone")
+				require.False(t, tc.obj.Destroyed(), "expected a malformed object not to be a destroy marker")
 			}, "expected the tombstone check on a malformed object not to panic")
 		})
 	}

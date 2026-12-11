@@ -111,6 +111,17 @@ func (o Object) Tombstone() bool {
 	return vers.Tombstone
 }
 
+// If true the object is a destroy marker: a tombstone written when the version history
+// of the object was destroyed. Like Tombstone, only the version metadata is decoded,
+// and an object that cannot be decoded or that has no version is not a destroy marker.
+func (o Object) Destroyed() bool {
+	vers, err := o.version()
+	if err != nil || vers == nil {
+		return false
+	}
+	return vers.Tombstone && vers.Destroyed
+}
+
 // Decodes only the version from the object metadata, without decoding the rest of the
 // metadata. Returns nil if the metadata has no version.
 func (o Object) version() (_ *metadata.Version, err error) {

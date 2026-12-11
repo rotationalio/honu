@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/honu/pkg/store/options"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -1572,6 +1574,112 @@ func TestCollectionRetrieve(t *testing.T) {
 				})
 			})
 		}
+	})
+}
+
+func TestCollectionList(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	var (
+		updated   = writeHistory(t, db, ducks.ID, "green", "teal", "wood")
+		deleted   = writeHistory(t, db, ducks.ID, "green", deleteVersion)
+		destroyed = writeHistory(t, db, ducks.ID, "green")
+		recreated = writeHistory(t, db, ducks.ID, "green", deleteVersion, "teal")
+		single    = writeHistory(t, db, ducks.ID, "mallard")
+	)
+
+	err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(destroyed) })
+	require.NoError(t, err, "could not destroy an object for the fixture")
+
+	// A nested bucket (like an index) whose key is an object ID is not an object.
+	err = db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(ducks.ID[:]).CreateBucket(updated[:])
+		return err
+	})
+	require.NoError(t, err, "could not create a nested bucket in the collection")
+
+	// The version ID of the latest version of each object.
+	latest := map[ulid.ULID]uint64{updated: 3, deleted: 2, destroyed: 2, recreated: 3, single: 1}
+
+	// Object IDs are random, so the expected listings are sorted by ID. The listings
+	// that start at an ID keep only the IDs at or after it.
+	sorted := func(ids ...ulid.ULID) []ulid.ULID {
+		slices.SortFunc(ids, func(a, b ulid.ULID) int { return bytes.Compare(a[:], b[:]) })
+		return ids
+	}
+	atOrAfter := func(start ulid.ULID, ids []ulid.ULID) (out []ulid.ULID) {
+		for _, id := range ids {
+			if bytes.Compare(id[:], start[:]) >= 0 {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+
+	var (
+		liveIDs      = sorted(updated, recreated, single)
+		tombstoneIDs = sorted(updated, deleted, recreated, single)
+		allIDs       = sorted(updated, deleted, destroyed, recreated, single)
+	)
+
+	tests := []struct {
+		name     string
+		opts     *options.ListOptions
+		expected []ulid.ULID
+	}{
+		{name: "NilOptions", opts: nil, expected: liveIDs},
+		{name: "LiveOnly", opts: &options.ListOptions{}, expected: liveIDs},
+		{name: "IncludeTombstones", opts: &options.ListOptions{IncludeTombstones: true}, expected: tombstoneIDs},
+		{name: "IncludeDestroyed", opts: &options.ListOptions{IncludeDestroyed: true}, expected: allIDs},
+		{name: "Start", opts: &options.ListOptions{Start: deleted}, expected: atOrAfter(deleted, liveIDs)},
+		{name: "StartIncluded", opts: &options.ListOptions{Start: deleted, IncludeTombstones: true}, expected: atOrAfter(deleted, tombstoneIDs)},
+		{name: "StartDestroyed", opts: &options.ListOptions{Start: destroyed, IncludeDestroyed: true}, expected: atOrAfter(destroyed, allIDs)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			listed := readCollection(t, db, ducks.ID, func(c *store.Collection) (listed []ulid.ULID) {
+				iter := c.List(tc.opts)
+				defer iter.Release()
+
+				for iter.Next() {
+					key := iter.Key()
+					id := key.ObjectID()
+					require.Equal(t, latest[id], key.Version().VID, "expected the latest version of each listed object")
+
+					meta, err := iter.Object().Metadata()
+					require.NoError(t, err, "could not decode the metadata of a listed object")
+					require.Equal(t, id, meta.ObjectID, "expected the listed object to be stored under its key")
+					listed = append(listed, id)
+				}
+				require.NoError(t, iter.Error(), "expected no error listing the collection")
+				return listed
+			})
+			require.Equal(t, tc.expected, listed, "expected one entry per listed object in object ID order")
+		})
+	}
+
+	// A listing that begins with Prev moves backward from the start ID.
+	t.Run("Reverse", func(t *testing.T) {
+		var expected []ulid.ULID
+		for i := len(liveIDs) - 1; i >= 0; i-- {
+			if bytes.Compare(liveIDs[i][:], recreated[:]) <= 0 {
+				expected = append(expected, liveIDs[i])
+			}
+		}
+
+		listed := readCollection(t, db, ducks.ID, func(c *store.Collection) (listed []ulid.ULID) {
+			iter := c.List(&options.ListOptions{Start: recreated})
+			defer iter.Release()
+			for iter.Prev() {
+				listed = append(listed, iter.Key().ObjectID())
+			}
+			return listed
+		})
+		require.Equal(t, expected, listed, "expected the live objects at or before the start ID in reverse order")
 	})
 }
 

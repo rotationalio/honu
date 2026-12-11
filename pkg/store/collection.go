@@ -14,6 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/honu/pkg/store/options"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -33,12 +34,17 @@ type Collection struct {
 // Object Management
 //===========================================================================
 
-// List all of the objects in the collection, returning an iterator that will allow the
-// caller to either simply iterate over the keys or to actually retrieve the objects in
-// a memory-efficient manner.
-func (c *Collection) List() iterator.Iterator {
-	// Iterator.New expects an uninitialized cursor, so we don't call First() here.
-	return iterator.New(c.bkt.Cursor())
+// List the latest version of each object in the collection in object ID order. By
+// default only live objects are listed; deleted and destroyed objects are skipped
+// unless the options include them. Nested buckets such as indexes are skipped. A nil
+// opts lists every live object from the start of the collection.
+//
+// There is no limit or page token: the caller streams the objects from the iterator,
+// which can move forward or backward. The values of skipped versions are not decoded,
+// and the iterator must be released before the transaction ends.
+func (c *Collection) List(opts *options.ListOptions) iterator.Iterator {
+	// Iterator.Latest expects an unpositioned cursor, so First() is not called here.
+	return iterator.Latest(c.bkt.Cursor(), opts)
 }
 
 // List all of the objects in the collection that match the specified query. An iterator

@@ -11,6 +11,7 @@
     "ulid",
     "ULID",
     "ulids",
+    "unpositioned",
     "uvarint"
   ],
   "ignoreWords": [
