@@ -571,3 +571,93 @@ func storedVersions(t *testing.T, db *store.Store, collectionID ulid.ULID) (vers
 	require.NoError(t, err, "could not read the collection versions")
 	return versions
 }
+
+// A collection opened in a read-only transaction must reject every write, both when
+// the store is writable and when the store itself is read-only (which only allows
+// read-only transactions). A write transaction on the same store must not be rejected,
+// so the read-only flag belongs to the transaction and not to the collection.
+func TestReadOnlyCollectionWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "honu-test.db")
+	conf := config.Config{
+		PID:    uint32(testPID),
+		Region: testRegion,
+		Store:  config.StoreConfig{DataPath: path},
+	}
+
+	// Create a collection to write to, then close the store so that it can be opened
+	// again in read-only mode.
+	db, err := store.Open(&conf)
+	require.NoError(t, err, "could not open the writable store")
+	require.NoError(t, db.New(&metadata.Collection{Name: "ducks"}), "could not create the ducks collection")
+
+	// Writes are attempted on objects that do not exist, so that only the read-only
+	// check can produce ErrReadOnlyTx.
+	writes := []struct {
+		name  string
+		write func(c *store.Collection) error
+	}{
+		{
+			name:  "create",
+			write: func(c *store.Collection) error { return c.Create(&metadata.Metadata{}, []byte("quack")) },
+		},
+		{
+			name: "update",
+			write: func(c *store.Collection) error {
+				return c.Update(&metadata.Metadata{ObjectID: ulid.MakeSecure()}, []byte("quack"), nil)
+			},
+		},
+		{
+			name:  "delete",
+			write: func(c *store.Collection) error { return c.Delete(ulid.MakeSecure()) },
+		},
+	}
+
+	// Runs every write against a collection opened in a read-only transaction.
+	rejectsWrites := func(t *testing.T, db *store.Store) {
+		tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+		require.NoError(t, err, "could not begin a read-only transaction")
+		defer tx.Rollback()
+
+		c, err := tx.Collection("ducks")
+		require.NoError(t, err, "could not open the ducks collection in a read-only transaction")
+
+		for _, tc := range writes {
+			t.Run(tc.name, func(t *testing.T) {
+				err := tc.write(c)
+				require.ErrorIs(t, err, errors.ErrReadOnlyTx, "expected %s to be rejected in a read-only transaction", tc.name)
+			})
+		}
+	}
+
+	t.Run("ReadOnlyTx", func(t *testing.T) {
+		rejectsWrites(t, db)
+	})
+
+	t.Run("WritableTx", func(t *testing.T) {
+		tx, err := db.Begin(nil)
+		require.NoError(t, err, "could not begin a write transaction")
+		defer tx.Rollback()
+
+		c, err := tx.Collection("ducks")
+		require.NoError(t, err, "could not open the ducks collection in a write transaction")
+
+		err = c.Create(&metadata.Metadata{}, []byte("quack"))
+		require.NotErrorIs(t, err, errors.ErrReadOnlyTx, "expected create not to be rejected in a write transaction")
+	})
+
+	require.NoError(t, db.Close(), "could not close the writable store")
+
+	t.Run("ReadOnlyStore", func(t *testing.T) {
+		roconf := conf
+		roconf.Store.ReadOnly = true
+
+		rodb, err := store.Open(&roconf)
+		require.NoError(t, err, "could not open the store in read-only mode")
+		defer rodb.Close()
+
+		_, err = rodb.Begin(nil)
+		require.ErrorIs(t, err, errors.ErrReadOnlyDB, "expected a read-only store to refuse a write transaction")
+
+		rejectsWrites(t, rodb)
+	})
+}

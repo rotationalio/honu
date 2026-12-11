@@ -124,7 +124,9 @@ func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
 	}
 
 	tx = &Tx{
-		opts: opts,
+		opts:   opts,
+		pid:    s.pid,
+		region: s.region,
 	}
 
 	if tx.tx, err = s.db.Begin(!opts.ReadOnly); err != nil {

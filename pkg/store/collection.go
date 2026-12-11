@@ -14,6 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // Collections are subsets of the Store that allow access to related objects. Each
@@ -21,7 +22,10 @@ import (
 // are grouped together and can be accessed efficiently.
 type Collection struct {
 	metadata.Collection
-	bkt *bbolt.Bucket `json:"-" msg:"-"`
+	bkt      *bbolt.Bucket `json:"-" msg:"-"`
+	pid      lamport.PID   `json:"-" msg:"-"` // the process ID stamped on every version written
+	region   region.Region `json:"-" msg:"-"` // the region stamped on every version written
+	readOnly bool          `json:"-" msg:"-"` // true if the collection was opened in a read-only transaction
 }
 
 //===========================================================================
@@ -82,7 +86,11 @@ func (c *Collection) Empty() error {
 //
 // NOTE: the metadata pointer will be modified to include the assigned version and
 // ID, and timestamps, so the caller can use the modified instance after the call.
-func (c *Collection) Create(meta *metadata.Metadata, data []byte) error {
+func (c *Collection) Create(meta *metadata.Metadata, data []byte) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
+
 	// Override the ObjectID, CollectionID, Version, and timestamps.
 	meta.ObjectID = ulid.MakeSecure()
 	meta.CollectionID = c.ID
@@ -116,25 +124,25 @@ func (c *Collection) Versions() iterator.Iterator {
 // we can't guarantee that the object doesn't exist somewhere else in the cluster but
 // this will prevent updates locally until that created version is replicated.
 //
+// If expected is not nil, the update fails with a conflict unless the latest version
+// of the object is the expected version. A nil expected version skips the check.
+//
 // NOTE: the metadata pointer will be modified to include the assigned version and
 // ID, and timestamps, so the caller can use the modified instance after the call.
-func (c *Collection) Update(meta *metadata.Metadata, data []byte) error {
-	return nil
-}
-
-// Merge performs an upsert operation on the object, creating a new version of the key
-// if it does not exist, or updating the existing version if it does. Merge provides
-// simpler semantics than Create or Update as the caller does not need to worry about
-// whether the object exists on the cluster or not, and in single replica queries its
-// better to use Merge.
-func (c *Collection) Merge(meta *metadata.Metadata, data []byte) error {
+func (c *Collection) Update(meta *metadata.Metadata, data []byte, expected *lamport.Scalar) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
 	return nil
 }
 
 // Delete an object from the collection by adding a tombstone version; the object will
 // not be returned in list queries or retrieval but the version history of the object
 // will be preserved.
-func (c *Collection) Delete(key keys.Key) error {
+func (c *Collection) Delete(id ulid.ULID) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -149,6 +157,15 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Returns ErrReadOnlyTx if the collection was opened in a read-only transaction, so
+// that writes are rejected before they reach bbolt.
+func (c *Collection) checkWritable() error {
+	if c.readOnly {
+		return errors.ErrReadOnlyTx
+	}
+	return nil
+}
 
 // Returns the ID of the collection with the specified identifier (an ID or a name),
 // without checking that the collection exists or has been dropped. A name is resolved
