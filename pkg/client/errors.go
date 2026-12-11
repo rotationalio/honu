@@ -12,4 +12,8 @@ var (
 	ErrMutualTLSCertificate  = errors.New("tlsmode=mutual requires a client certificate (see WithClientCertificate or WithCertificateChain)")
 	ErrInvalidTimeout        = errors.New("timeout must be a duration that is not negative, such as 30s")
 	ErrClientTransport       = errors.New("transport and timeout options cannot be combined with WithClient")
+	ErrTruncatedStream       = errors.New("the stream ended before its status frame")
+	ErrUnknownFrame          = errors.New("the stream has a frame of an unknown kind")
+	ErrTrailingFrames        = errors.New("the stream has data after its status frame")
+	ErrStreamClosed          = errors.New("the stream is closed")
 )
