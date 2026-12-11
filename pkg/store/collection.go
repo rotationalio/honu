@@ -190,14 +190,26 @@ func (c *Collection) Update(meta *metadata.Metadata, data []byte, expected *lamp
 	return c.put(meta, data)
 }
 
-// Delete an object from the collection by adding a tombstone version; the object will
-// not be returned in list queries or retrieval but the version history of the object
-// will be preserved.
+// Delete an object from the collection by writing a tombstone version with no data
+// whose parent is the latest version of the object. The object will not be returned
+// in list queries or retrieval but the version history of the object is preserved,
+// and the object can be created again (see Create). ErrNotFound is returned if the
+// object has no stored version or if it has already been deleted.
+//
+// The tombstone keeps the object ID, collection ID, owner, group, and creation time of
+// the latest version; all other metadata is removed (see metadata.Metadata.Tombstone).
 func (c *Collection) Delete(id ulid.ULID) (err error) {
 	if err = c.checkWritable(); err != nil {
 		return err
 	}
-	return nil
+
+	var meta *metadata.Metadata
+	if meta, err = c.latest(id); err != nil {
+		return err
+	}
+
+	meta.Tombstone(c.pid, c.region)
+	return c.put(meta, nil)
 }
 
 // Destroy the object and all of its versions from the collection. This method adds a

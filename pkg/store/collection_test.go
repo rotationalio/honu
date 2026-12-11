@@ -1019,6 +1019,123 @@ func TestCollectionUpdate(t *testing.T) {
 	})
 }
 
+func TestCollectionDelete(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	green := []byte(`{"color":"green"}`)
+
+	t.Run("Deleted", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			tombstones []bool
+		}{
+			{name: "Created", tombstones: []bool{false}},
+			{name: "Updated", tombstones: []bool{false, false, false}},
+			{name: "Recreated", tombstones: []bool{false, true, false}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				putObjectVersions(t, db, ducks.ID, id, green, tc.tombstones...)
+				prior := storedObjectVersions(t, db, ducks.ID, id)
+				previous := prior[len(prior)-1].meta.Version.Scalar
+
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Delete(id) })
+				require.NoError(t, err, "could not delete the object")
+
+				versions := storedObjectVersions(t, db, ducks.ID, id)
+				require.Len(t, versions, len(prior)+1, "expected the delete to add one version")
+
+				// Every earlier version is kept as it was.
+				for i, p := range prior {
+					require.Equal(t, p.meta.Version.Scalar, versions[i].meta.Version.Scalar, "expected earlier version %d to be kept", i)
+					require.Equal(t, p.data, versions[i].data, "expected the data of earlier version %d to be kept", i)
+				}
+
+				tombstone := versions[len(versions)-1]
+				require.True(t, tombstone.tombstone, "expected the latest version to be a tombstone")
+				require.Empty(t, tombstone.data, "expected the tombstone to have no data")
+				require.Equal(t, testPID.Next(&previous), tombstone.meta.Version.Scalar, "expected the tombstone to be the next version stamped with the store's PID")
+				require.Equal(t, &previous, tombstone.meta.Version.Parent, "expected the parent of the tombstone to be the previous latest version")
+				require.Equal(t, testRegion, tombstone.meta.Version.Region, "expected the tombstone to be stamped with the store's region")
+				require.Equal(t, ducks.ID, tombstone.meta.CollectionID, "expected the tombstone to keep the collection ID")
+				require.True(t, tombstone.meta.Created.Equal(prior[len(prior)-1].meta.Created), "expected the tombstone to keep the creation time")
+				require.True(t, tombstone.meta.Modified.Equal(tombstone.meta.Version.Created), "expected the modification time to be the time of the tombstone")
+
+				has := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Has(id) })
+				exists := readCollection(t, db, ducks.ID, func(c *store.Collection) bool { return c.Exists(id) })
+				require.True(t, has, "expected a deleted object to still have stored versions")
+				require.False(t, exists, "expected a deleted object not to exist")
+			})
+		}
+	})
+
+	t.Run("Failed", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			tombstones []bool
+		}{
+			{name: "Missing", tombstones: nil},
+			{name: "Deleted", tombstones: []bool{false, true}},
+			{name: "DeletedAfterRecreate", tombstones: []bool{false, true, false, true}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				id := ulid.MakeSecure()
+				if len(tc.tombstones) > 0 {
+					putObjectVersions(t, db, ducks.ID, id, green, tc.tombstones...)
+				}
+
+				err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Delete(id) })
+				require.ErrorIs(t, err, errors.ErrNotFound, "expected deleting a missing or deleted object to fail")
+				require.Len(t, storedObjectVersions(t, db, ducks.ID, id), len(tc.tombstones), "expected a failed delete not to store a version")
+			})
+		}
+	})
+
+	// The life of an object using only the write methods: create, update, delete,
+	// recreate, and delete again, with the writes that must fail along the way.
+	t.Run("Lifecycle", func(t *testing.T) {
+		meta := &metadata.Metadata{}
+		write := func(w func(c *store.Collection) error) error {
+			return writeObject(t, db, ducks.ID, w)
+		}
+
+		require.NoError(t, write(func(c *store.Collection) error { return c.Create(meta, green) }), "could not create the object")
+		id := meta.ObjectID
+
+		require.NoError(t, write(func(c *store.Collection) error {
+			return c.Update(meta, []byte(`{"color":"teal"}`), &meta.Version.Scalar)
+		}), "could not update the object")
+		require.NoError(t, write(func(c *store.Collection) error { return c.Delete(id) }), "could not delete the object")
+
+		require.ErrorIs(t, write(func(c *store.Collection) error { return c.Delete(id) }), errors.ErrNotFound, "expected a second delete to fail")
+		require.ErrorIs(t, write(func(c *store.Collection) error { return c.Update(&metadata.Metadata{ObjectID: id}, green, nil) }), errors.ErrNotFound, "expected an update of a deleted object to fail")
+
+		recreated := &metadata.Metadata{ObjectID: id}
+		require.NoError(t, write(func(c *store.Collection) error { return c.Create(recreated, green) }), "could not recreate the deleted object")
+		require.Equal(t, uint64(4), recreated.Version.Scalar.VID, "expected the recreation to follow the create, update, and delete")
+
+		require.NoError(t, write(func(c *store.Collection) error { return c.Delete(id) }), "could not delete the recreated object")
+
+		versions := storedObjectVersions(t, db, ducks.ID, id)
+		tombstones := make([]bool, 0, len(versions))
+		for _, v := range versions {
+			tombstones = append(tombstones, v.tombstone)
+		}
+		require.Equal(t, []bool{false, false, true, false, true}, tombstones, "expected every version of the object to be kept in order")
+
+		for i := 1; i < len(versions); i++ {
+			require.Equal(t, &versions[i-1].meta.Version.Scalar, versions[i].meta.Version.Parent, "expected version %d to have the previous version as its parent", i)
+		}
+	})
+}
+
 // A stored version of an object, as read directly from the collection bucket.
 type storedObject struct {
 	meta      *metadata.Metadata
