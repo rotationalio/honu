@@ -13,6 +13,10 @@ import (
 // because of this prefix and the split_words struct tag in the conf below.
 const Prefix = "honu"
 
+// DefaultMaxDocumentSize is the largest object document, in bytes, that the server
+// accepts in a request body if MaxDocumentSize is not set: 16 MiB.
+const DefaultMaxDocumentSize int64 = 16 << 20
+
 // Config contains all of the configuration parameters for an honudb instance and is
 // loaded from the environment or a configuration file with reasonable defaults for
 // values that are omitted. The Config should be validated in preparation for running
@@ -28,8 +32,22 @@ type Config struct {
 	ReadTimeout  time.Duration `split_words:"true" default:"20s" desc:"amount of time allowed to read request headers before server decides the request is too slow"`
 	WriteTimeout time.Duration `split_words:"true" default:"20s" desc:"maximum amount of time before timing out a write to a response"`
 	IdleTimeout  time.Duration `split_words:"true" default:"10m" desc:"maximum amount of time to wait for the next request while keep alives are enabled"`
-	Store        StoreConfig
-	TLS          TLSConfig `validate:"ignore"` // validated by Config.Validate, see below
+
+	// The size limit applies to object documents; management payloads such as
+	// collection metadata are limited separately by mime.MaxPayloadSize.
+	MaxDocumentSize int64 `split_words:"true" default:"16777216" desc:"maximum size in bytes of an object document in a request body (0 uses the 16 MiB default)"`
+	Store           StoreConfig
+	TLS             TLSConfig `validate:"ignore"` // validated by Config.Validate, see below
+}
+
+// DocumentSizeLimit returns the largest object document, in bytes, that the server
+// accepts in a request body: MaxDocumentSize, or DefaultMaxDocumentSize if it is not
+// set (for example, in a Config that is constructed directly).
+func (c Config) DocumentSizeLimit() int64 {
+	if c.MaxDocumentSize == 0 {
+		return DefaultMaxDocumentSize
+	}
+	return c.MaxDocumentSize
 }
 
 func New() (conf *Config, err error) {
@@ -59,6 +77,10 @@ func (c Config) Validate() (err error) {
 
 	if c.Region == region.UNKNOWN {
 		err = confire.Join(err, confire.Invalid("", "region", "must be a known region other than UNKNOWN"))
+	}
+
+	if c.MaxDocumentSize < 0 {
+		err = confire.Join(err, confire.Invalid("", "maxDocumentSize", "must not be negative"))
 	}
 
 	if terr := c.TLS.Validate(); terr != nil {

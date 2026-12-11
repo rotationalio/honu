@@ -16,7 +16,6 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1/credentials"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/x/backoff"
-	"go.rtnl.ai/x/query"
 )
 
 const (
@@ -163,24 +162,6 @@ func (s *APIv1) WaitForReady(ctx context.Context) (err error) {
 //===========================================================================
 // REST Resource Methods
 //===========================================================================
-
-func (s *APIv1) List(ctx context.Context, endpoint string, in *PageQuery, out interface{}) (err error) {
-	var params url.Values
-	if params, err = query.Values(in); err != nil {
-		return fmt.Errorf("could not encode page query: %w", err)
-	}
-
-	var req *http.Request
-	if req, err = s.NewRequest(ctx, http.MethodGet, endpoint, nil, &params); err != nil {
-		return err
-	}
-
-	if _, err = s.Do(req, &out, true); err != nil {
-		return err
-	}
-
-	return nil
-}
 
 func (s *APIv1) Create(ctx context.Context, endpoint string, in, out interface{}) (err error) {
 	var req *http.Request

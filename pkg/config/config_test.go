@@ -25,6 +25,7 @@ var testEnv = contest.Env{
 	"HONU_READ_TIMEOUT":       "2m",
 	"HONU_WRITE_TIMEOUT":      "4m",
 	"HONU_IDLE_TIMEOUT":       "60m",
+	"HONU_MAX_DOCUMENT_SIZE":  "1048576",
 	"HONU_STORE_READONLY":     "true",
 	"HONU_STORE_DATA_PATH":    "/tmp/honu",
 	"HONU_TLS_CHAIN_PATH":     "/etc/honu/chain.pem",
@@ -38,13 +39,14 @@ var validConfig = &config.Config{
 		ConsoleLog: true,
 		GoogleLog:  true,
 	},
-	PID:          24,
-	Region:       region.GCP_US_EAST_1B,
-	Maintenance:  true,
-	BindAddr:     "127.0.0.1:443",
-	ReadTimeout:  2 * time.Minute,
-	WriteTimeout: 4 * time.Minute,
-	IdleTimeout:  60 * time.Minute,
+	PID:             24,
+	Region:          region.GCP_US_EAST_1B,
+	Maintenance:     true,
+	BindAddr:        "127.0.0.1:443",
+	ReadTimeout:     2 * time.Minute,
+	WriteTimeout:    4 * time.Minute,
+	IdleTimeout:     60 * time.Minute,
+	MaxDocumentSize: 1 << 20,
 	Store: config.StoreConfig{
 		ReadOnly: true,
 		DataPath: "/tmp/honu",
@@ -82,13 +84,14 @@ func TestDefaults(t *testing.T) {
 			ConsoleLog: false,
 			GoogleLog:  false,
 		},
-		PID:          24,
-		Region:       region.GCP_US_EAST_1B,
-		Maintenance:  false,
-		BindAddr:     ":3264",
-		ReadTimeout:  20 * time.Second,
-		WriteTimeout: 20 * time.Second,
-		IdleTimeout:  10 * time.Minute,
+		PID:             24,
+		Region:          region.GCP_US_EAST_1B,
+		Maintenance:     false,
+		BindAddr:        ":3264",
+		ReadTimeout:     20 * time.Second,
+		WriteTimeout:    20 * time.Second,
+		IdleTimeout:     10 * time.Minute,
+		MaxDocumentSize: config.DefaultMaxDocumentSize,
 		Store: config.StoreConfig{
 			ReadOnly: false,
 			DataPath: "/tmp/honu",
@@ -138,6 +141,7 @@ func TestInvalid(t *testing.T) {
 		{"HONU_TLS_VERIFY_CLIENTS", "notabool"},
 		{"HONU_PID", "-1"},
 		{"HONU_READ_TIMEOUT", "20"},
+		{"HONU_MAX_DOCUMENT_SIZE", "16MiB"},
 		{"HONU_REGION", "mars"},
 		{"HONU_REGION", "9999999"},
 	}
@@ -163,21 +167,42 @@ func TestInvalid(t *testing.T) {
 	})
 }
 
+func TestDocumentSizeLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		maxSize  int64
+		expected int64
+	}{
+		{"Unset", 0, config.DefaultMaxDocumentSize},
+		{"Set", 1 << 10, 1 << 10},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := config.Config{MaxDocumentSize: tc.maxSize}
+			require.Equal(t, tc.expected, conf.DocumentSizeLimit(), "expected an unset document size to use the default limit")
+		})
+	}
+}
+
 func TestValidate(t *testing.T) {
 	// Validate is tested on configs constructed directly, since the store validates
 	// configs that were not loaded from the environment. Validate loads the certificate
 	// chain, so the configs use a chain file created for the test.
 	chainPath := certstest.NewCA(t, 0).Issue(t).WriteFile(t)
 	testCases := []struct {
-		name   string
-		pid    uint32
-		region region.Region
-		fields []string
+		name    string
+		pid     uint32
+		region  region.Region
+		maxSize int64
+		fields  []string
 	}{
-		{"Valid", 24, region.GCP_US_EAST_1B, nil},
-		{"ZeroPID", 0, region.GCP_US_EAST_1B, []string{"pid"}},
-		{"UnknownRegion", 24, region.UNKNOWN, []string{"region"}},
-		{"Both", 0, region.UNKNOWN, []string{"pid", "region"}},
+		{"Valid", 24, region.GCP_US_EAST_1B, 1 << 20, nil},
+		{"DefaultDocumentSize", 24, region.GCP_US_EAST_1B, 0, nil},
+		{"ZeroPID", 0, region.GCP_US_EAST_1B, 1 << 20, []string{"pid"}},
+		{"UnknownRegion", 24, region.UNKNOWN, 1 << 20, []string{"region"}},
+		{"NegativeDocumentSize", 24, region.GCP_US_EAST_1B, -1, []string{"maxDocumentSize"}},
+		{"All", 0, region.UNKNOWN, -1, []string{"pid", "region", "maxDocumentSize"}},
 	}
 
 	for _, tc := range testCases {
@@ -186,14 +211,15 @@ func TestValidate(t *testing.T) {
 			conf.TLS.ChainPath = chainPath
 			conf.PID = tc.pid
 			conf.Region = tc.region
+			conf.MaxDocumentSize = tc.maxSize
 
 			err := conf.Validate()
 			if len(tc.fields) == 0 {
-				require.NoError(t, err, "expected a config with a nonzero PID and a known region to be valid")
+				require.NoError(t, err, "expected a config with a nonzero PID, a known region, and a document size that is not negative to be valid")
 				return
 			}
 
-			require.ElementsMatch(t, tc.fields, invalidFields(t, err), "expected every identity problem to be reported against its field")
+			require.ElementsMatch(t, tc.fields, invalidFields(t, err), "expected every problem to be reported against its field")
 		})
 	}
 

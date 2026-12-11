@@ -136,6 +136,36 @@ func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
 	return tx, nil
 }
 
+// View runs fn in a read-only transaction, which is rolled back when fn returns, even
+// if fn panics. The error returned by fn is returned. The transaction, and anything
+// read from it (such as an iterator), must not be used after fn returns.
+func (s *Store) View(fn func(*Tx) error) (err error) {
+	var tx *Tx
+	if tx, err = s.Begin(&TxOptions{ReadOnly: true}); err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	return fn(tx)
+}
+
+// Update runs fn in a write transaction, which is committed if fn returns nil and
+// rolled back if fn returns an error or panics. The error returned by fn, or the error
+// of the commit, is returned. Only one write transaction runs at a time, so fn should
+// return quickly; the transaction must not be used after fn returns.
+func (s *Store) Update(fn func(*Tx) error) (err error) {
+	var tx *Tx
+	if tx, err = s.Begin(nil); err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 //===========================================================================
 // Collection Management
 //===========================================================================
