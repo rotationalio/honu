@@ -8,7 +8,9 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 type Tx struct {
@@ -17,6 +19,11 @@ type Tx struct {
 	closed      bool
 	rollbackErr error
 	commitErr   error
+
+	// The replica identity of the store, which collections opened by the transaction
+	// stamp on every version that they write.
+	pid    lamport.PID
+	region region.Region
 
 	// Collections metadata bucket.
 	// cSpell: ignore cmbkt
@@ -110,7 +117,12 @@ func (t *Tx) Collection(identifier any) (c *Collection, err error) {
 		return nil, errors.ErrNoCollection
 	}
 
-	c = &Collection{Collection: *meta}
+	c = &Collection{
+		Collection: *meta,
+		pid:        t.pid,
+		region:     t.region,
+		readOnly:   t.opts.ReadOnly,
+	}
 	if c.bkt = t.tx.Bucket(collectionID[:]); c.bkt == nil {
 		logger.Error("collection bucket does not exist", slog.String("collectionID", collectionID.String()))
 		return nil, errors.ErrRepairCollection

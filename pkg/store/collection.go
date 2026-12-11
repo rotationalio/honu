@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
+	"go.rtnl.ai/x/region"
 )
 
 // Collections are subsets of the Store that allow access to related objects. Each
@@ -21,7 +23,10 @@ import (
 // are grouped together and can be accessed efficiently.
 type Collection struct {
 	metadata.Collection
-	bkt *bbolt.Bucket `json:"-" msg:"-"`
+	bkt      *bbolt.Bucket `json:"-" msg:"-"`
+	pid      lamport.PID   `json:"-" msg:"-"` // the process ID stamped on every version written
+	region   region.Region `json:"-" msg:"-"` // the region stamped on every version written
+	readOnly bool          `json:"-" msg:"-"` // true if the collection was opened in a read-only transaction
 }
 
 //===========================================================================
@@ -29,7 +34,7 @@ type Collection struct {
 //===========================================================================
 
 // List all of the objects in the collection, returning an iterator that will allow the
-// caller to either simply iterate over the keys or to actually retreive the objects in
+// caller to either simply iterate over the keys or to actually retrieve the objects in
 // a memory-efficient manner.
 func (c *Collection) List() iterator.Iterator {
 	// Iterator.New expects an uninitialized cursor, so we don't call First() here.
@@ -47,23 +52,15 @@ func (c *Collection) Query() iterator.Iterator {
 // tombstones) stored in the collection. See Exists() for checking if the latest version
 // of the object is not a tombstone.
 func (c *Collection) Has(id ulid.ULID) bool {
-	cursor := c.bkt.Cursor()
-	key, _ := cursor.Seek(id[:])
-	return key != nil && bytes.HasPrefix(key, id[:])
+	key, _ := latestVersion(c.bkt, id)
+	return key != nil
 }
 
 // Exists returns true if the object with the specified ID exists in the collection
 // and the latest version is not a tombstone.
 func (c *Collection) Exists(id ulid.ULID) bool {
-	cursor := c.bkt.Cursor()
-	key, data := cursor.Seek(id[:])
-
-	if key == nil || !bytes.HasPrefix(key, id[:]) {
-		return false
-	}
-
-	obj := object.Object(data)
-	return !obj.Tombstone()
+	key, data := latestVersion(c.bkt, id)
+	return key != nil && !object.Object(data).Tombstone()
 }
 
 // Empty the collection by adding a tombstone version to all of the objects in the
@@ -74,26 +71,61 @@ func (c *Collection) Empty() error {
 	return errors.ErrNotImplemented
 }
 
-// Create a new object in the collection with the given key and value. The key must be
-// unique within the collection, and if it already exists, it will return an error.
-// Note that because of the replicated nature of Honu, we can't guarantee that the
-// object was uniquely created, however it will guarantee that the object version
+// Create a new object in the collection. The store assigns a ULID as the object ID
+// unless the caller sets a 16 byte ObjectID, which lets callers keep their own IDs
+// (e.g. UUIDs). ErrAlreadyExists is returned if the latest version of the object is
+// live. Note that because of the replicated nature of Honu, we can't guarantee that
+// the object was uniquely created, however it will guarantee that the object version
 // history starts from the current object and branches can be detected later.
+//
+// A new object is written as version 1. If the object was deleted, it is recreated by
+// writing the next version after its tombstone, with the tombstone as its parent, so
+// that the creation replicates as a newer version than the deletion (a version 1 would
+// lose to the tombstone under last-writer-wins). The version history is kept and the
+// creation time is the time of the recreation.
+//
+// The store sets the collection ID, version, creation, and modification time; values
+// set in the metadata are overridden without error.
 //
 // NOTE: the metadata pointer will be modified to include the assigned version and
 // ID, and timestamps, so the caller can use the modified instance after the call.
-func (c *Collection) Create(meta *metadata.Metadata, data []byte) error {
-	// Override the ObjectID, CollectionID, Version, and timestamps.
-	meta.ObjectID = ulid.MakeSecure()
+func (c *Collection) Create(meta *metadata.Metadata, data []byte) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
+
+	if meta.ObjectID.IsZero() {
+		meta.ObjectID = ulid.MakeSecure()
+	}
+
+	var prev *metadata.Metadata
+	if prev, err = c.latestStored(meta.ObjectID); err != nil {
+		return err
+	}
+
+	var parent *lamport.Scalar
+	if prev != nil {
+		if !prev.IsTombstone() {
+			return errors.ErrAlreadyExists
+		}
+
+		tombstone := prev.Version.Scalar
+		parent = &tombstone
+	}
+
+	// Set the fields that are managed by the store.
 	meta.CollectionID = c.ID
 	meta.Version = &metadata.Version{
-		Scalar:  lamport.Scalar{PID: 0, VID: 1},
-		Created: time.Now(),
+		Scalar:    c.pid.Next(parent),
+		Region:    c.region,
+		Parent:    parent,
+		Tombstone: false,
+		Created:   time.Now(),
 	}
 	meta.Created = meta.Version.Created
 	meta.Modified = meta.Version.Created
 
-	return nil
+	return c.put(meta, data)
 }
 
 // Retrieve the latest version of the object with the given key from the collection. If
@@ -111,31 +143,157 @@ func (c *Collection) Versions() iterator.Iterator {
 	return iterator.Empty(errors.ErrNotImplemented)
 }
 
-// Create a new version record of the object for the given key. If the object does not
-// already exist, it will return an error. Because of the replicated nature of Honu,
-// we can't guarantee that the object doesn't exist somewhere else in the cluster but
-// this will prevent updates locally until that created version is replicated.
+// Update an object by writing a new version whose parent is the latest version of the
+// object; every earlier version is kept. ErrNotFound is returned if the object has no
+// stored version or if its latest version is a tombstone (it was deleted). Because of
+// the replicated nature of Honu, we can't guarantee that the object doesn't exist
+// somewhere else in the cluster but this will prevent updates locally until that
+// created version is replicated.
+//
+// If expected is not nil, ErrVersionConflict is returned unless the latest version of
+// the object is the expected version, so that a caller can make sure it is updating
+// the version that it read. A nil expected version skips the check.
+//
+// The object is identified by meta.ObjectID. The store sets the collection ID, version,
+// creation, and modification time; the creation time is kept from the latest version
+// and other values set in the metadata are overridden without error.
 //
 // NOTE: the metadata pointer will be modified to include the assigned version and
-// ID, and timestamps, so the caller can use the modified instance after the call.
-func (c *Collection) Update(meta *metadata.Metadata, data []byte) error {
-	return nil
+// timestamps, so the caller can use the modified instance after the call.
+func (c *Collection) Update(meta *metadata.Metadata, data []byte, expected *lamport.Scalar) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
+
+	var prev *metadata.Metadata
+	if prev, err = c.latest(meta.ObjectID); err != nil {
+		return err
+	}
+
+	if expected != nil && !expected.Equals(&prev.Version.Scalar) {
+		return errors.ErrVersionConflict
+	}
+
+	// Set the fields that are managed by the store.
+	parent := prev.Version.Scalar
+	meta.CollectionID = c.ID
+	meta.Version = &metadata.Version{
+		Scalar:    c.pid.Next(&parent),
+		Region:    c.region,
+		Parent:    &parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	meta.Created = prev.Created
+	meta.Modified = meta.Version.Created
+
+	return c.put(meta, data)
 }
 
-// Merge performs an upsert operation on the object, creating a new version of the key
-// if it does not exist, or updating the existing version if it does. Merge provides
-// simpler semantics than Create or Update as the caller does not need to worry about
-// whether the object exists on the cluster or not, and in single replica queries its
-// better to use Merge.
-func (c *Collection) Merge(meta *metadata.Metadata, data []byte) error {
-	return nil
+// Delete an object from the collection by writing a tombstone version with no data
+// whose parent is the latest version of the object. The object will not be returned
+// in list queries or retrieval but the version history of the object is preserved,
+// and the object can be created again (see Create). ErrNotFound is returned if the
+// object has no stored version or if it has already been deleted.
+//
+// The tombstone keeps the object ID, collection ID, owner, group, and creation time of
+// the latest version; all other metadata is removed (see metadata.Metadata.Tombstone).
+func (c *Collection) Delete(id ulid.ULID) (err error) {
+	if err = c.checkWritable(); err != nil {
+		return err
+	}
+
+	var meta *metadata.Metadata
+	if meta, err = c.latest(id); err != nil {
+		return err
+	}
+
+	meta.Tombstone(c.pid, c.region)
+	return c.put(meta, nil)
 }
 
-// Delete an object from the collection by adding a tombstone version; the object will
-// not be returned in list queries or retrieval but the version history of the object
-// will be preserved.
-func (c *Collection) Delete(key keys.Key) error {
-	return nil
+// Restore an earlier version of an object by writing a new version that copies the
+// data and metadata of the specified version. The new version's parent is the latest
+// version of the object (not the restored version), so the version history remains a
+// single chain. Restoring a version of a deleted object brings the object back with
+// the data of that version.
+//
+// If the specified version is already the latest version, nothing is written and the
+// latest version is returned without error. ErrNotFound is returned if the object has
+// no stored version, ErrVersionNotFound if the version is not in the history of the
+// object, and ErrRestoreTombstone if the version is a tombstone (use Delete instead).
+//
+// The store sets the collection ID, version, and modification time. The creation time
+// is kept from the latest version, or is the time of the restore if the object was
+// deleted (the same as recreating it with Create).
+//
+// The metadata of the latest version of the object is returned, so that the caller
+// can see the version that was written.
+func (c *Collection) Restore(id ulid.ULID, version lamport.Scalar) (meta *metadata.Metadata, err error) {
+	if err = c.checkWritable(); err != nil {
+		return nil, err
+	}
+
+	var latest *metadata.Metadata
+	if latest, err = c.latestStored(id); err != nil {
+		return nil, err
+	}
+
+	if latest == nil {
+		return nil, errors.ErrNotFound
+	}
+
+	if latest.Version.Scalar.Equals(&version) {
+		if latest.IsTombstone() {
+			return nil, errors.ErrRestoreTombstone
+		}
+		return latest, nil
+	}
+
+	value := c.bkt.Get(keys.New(id, &version))
+	if value == nil {
+		return nil, errors.ErrVersionNotFound
+	}
+
+	obj := object.Object(value)
+	if meta, err = obj.Metadata(); err != nil {
+		return nil, fmt.Errorf("could not decode version %s of object %s: %w", version.String(), id, err)
+	}
+
+	if meta.IsTombstone() {
+		return nil, errors.ErrRestoreTombstone
+	}
+
+	// Copy the data so that it does not point into the bbolt memory map, which can be
+	// remapped when the transaction writes to the database.
+	var data []byte
+	if data, err = obj.Data(); err != nil {
+		return nil, fmt.Errorf("could not decode version %s of object %s: %w", version.String(), id, err)
+	}
+	data = bytes.Clone(data)
+
+	// Set the fields that are managed by the store.
+	parent := latest.Version.Scalar
+	meta.CollectionID = c.ID
+	meta.Version = &metadata.Version{
+		Scalar:    c.pid.Next(&parent),
+		Region:    c.region,
+		Parent:    &parent,
+		Tombstone: false,
+		Created:   time.Now(),
+	}
+	meta.Modified = meta.Version.Created
+
+	if latest.IsTombstone() {
+		meta.Created = meta.Version.Created
+	} else {
+		meta.Created = latest.Created
+	}
+
+	if err = c.put(meta, data); err != nil {
+		return nil, err
+	}
+	return meta, nil
 }
 
 // Destroy the object and all of its versions from the collection. This method adds a
@@ -149,6 +307,57 @@ func (c *Collection) Destroy(key keys.Key) error {
 //===========================================================================
 // Collection Helper Methods
 //===========================================================================
+
+// Returns the metadata of the latest version of the object. ErrNotFound is returned if
+// the object has no stored version or if its latest version is a tombstone.
+func (c *Collection) latest(id ulid.ULID) (meta *metadata.Metadata, err error) {
+	if meta, err = c.latestStored(id); err != nil {
+		return nil, err
+	}
+
+	if meta == nil || meta.IsTombstone() {
+		return nil, errors.ErrNotFound
+	}
+	return meta, nil
+}
+
+// Returns the metadata of the latest stored version of the object, which may be a
+// tombstone, or nil if the object has no stored version.
+func (c *Collection) latestStored(id ulid.ULID) (meta *metadata.Metadata, err error) {
+	key, data := latestVersion(c.bkt, id)
+	if key == nil {
+		return nil, nil
+	}
+
+	if meta, err = object.Object(data).Metadata(); err != nil {
+		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	}
+	return meta, nil
+}
+
+// Marshals the object and stores it under the key of its object ID and version. The
+// key is built from the metadata rather than with meta.Key(), which caches the key and
+// would return a stale key if the caller reused the metadata.
+func (c *Collection) put(meta *metadata.Metadata, data []byte) (err error) {
+	var obj object.Object
+	if obj, err = object.Marshal(meta, data); err != nil {
+		return fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
+	}
+
+	if err = c.bkt.Put(keys.New(meta.ObjectID, &meta.Version.Scalar), obj); err != nil {
+		return fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
+	}
+	return nil
+}
+
+// Returns ErrReadOnlyTx if the collection was opened in a read-only transaction, so
+// that writes are rejected before they reach bbolt.
+func (c *Collection) checkWritable() error {
+	if c.readOnly {
+		return errors.ErrReadOnlyTx
+	}
+	return nil
+}
 
 // Returns the ID of the collection with the specified identifier (an ID or a name),
 // without checking that the collection exists or has been dropped. A name is resolved

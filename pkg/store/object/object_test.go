@@ -36,17 +36,53 @@ func TestObject(t *testing.T) {
 	require.False(t, obj.Tombstone(), "object should not be a tombstone")
 }
 
+// Regression test: Tombstone used to treat any object with empty data as deleted, so
+// an empty document could not be stored. The tombstone flag in the version metadata
+// now decides whether an object is a tombstone, regardless of its data.
 func TestTombstone(t *testing.T) {
-	meta, _ := loadObjectFixture(t)
+	tests := []struct {
+		name      string
+		tombstone bool
+		nilVers   bool
+		data      []byte
+		expected  bool
+	}{
+		{name: "Document", data: []byte(`{"color":"green"}`), expected: false},
+		{name: "EmptyDocument", data: []byte{}, expected: false},
+		{name: "NilDocument", data: nil, expected: false},
+		{name: "Tombstone", tombstone: true, data: nil, expected: true},
+		{name: "TombstoneWithData", tombstone: true, data: []byte(`{"color":"green"}`), expected: true},
+		{name: "NoVersion", nilVers: true, data: nil, expected: false},
+	}
 
-	obj, err := object.Marshal(meta, nil)
-	require.NoError(t, err, "could not marshal object")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, _ := loadObjectFixture(t)
+			if tc.nilVers {
+				meta.Version = nil
+			} else {
+				meta.Version.Tombstone = tc.tombstone
+			}
 
-	require.True(t, obj.Tombstone(), "object should be a tombstone")
+			obj, err := object.Marshal(meta, tc.data)
+			require.NoError(t, err, "could not marshal object")
+			require.Equal(t, tc.expected, obj.Tombstone(), "expected the tombstone flag in the version metadata to decide if the object is a tombstone")
 
-	odata, err := obj.Data()
-	require.NoError(t, err, "could not decode data")
-	require.Nil(t, odata, "data not correctly serialized")
+			// The data and metadata must still decode, so that the tombstone check does
+			// not depend on reading the data length.
+			odata, err := obj.Data()
+			require.NoError(t, err, "could not decode data")
+			if len(tc.data) == 0 {
+				require.Empty(t, odata, "expected empty data to decode as empty")
+			} else {
+				require.Equal(t, tc.data, odata, "expected the data to round trip")
+			}
+
+			ometa, err := obj.Metadata()
+			require.NoError(t, err, "could not decode metadata")
+			require.Equal(t, tc.expected, ometa.IsTombstone(), "expected the decoded metadata to agree with the tombstone check")
+		})
+	}
 }
 
 func TestNil(t *testing.T) {
@@ -63,15 +99,41 @@ func TestNil(t *testing.T) {
 }
 
 func TestMalformed(t *testing.T) {
-	obj := object.Object([]byte{0x01})
+	meta, data := loadObjectFixture(t)
+	obj, err := object.Marshal(meta, data)
+	require.NoError(t, err, "could not marshal object")
 
-	_, err := obj.Metadata()
-	require.ErrorIs(t, err, object.ErrMalformed)
+	// A data length that runs past the end of the object must not cause a panic.
+	overrun := object.Object([]byte{object.StorageVersion, 0x7f, 0x01, 0x02})
 
-	_, err = obj.Data()
-	require.ErrorIs(t, err, object.ErrMalformed)
+	tests := []struct {
+		name string
+		obj  object.Object
+	}{
+		{name: "VersionOnly", obj: object.Object([]byte{object.StorageVersion})},
+		{name: "DataOverrun", obj: overrun},
+		{name: "TruncatedMetadata", obj: obj[:len(obj)-len(obj)/2]},
+	}
 
-	require.False(t, obj.Tombstone())
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				_, err := tc.obj.Metadata()
+				require.Error(t, err, "expected malformed metadata not to decode")
+			}, "expected decoding malformed metadata not to panic")
+
+			require.NotPanics(t, func() {
+				require.False(t, tc.obj.Tombstone(), "expected a malformed object not to be a tombstone")
+			}, "expected the tombstone check on a malformed object not to panic")
+		})
+	}
+
+	t.Run("DataLength", func(t *testing.T) {
+		for _, o := range []object.Object{object.Object([]byte{object.StorageVersion}), overrun} {
+			_, err := o.Data()
+			require.ErrorIs(t, err, object.ErrMalformed, "expected an object without a valid data length to be malformed")
+		}
+	})
 }
 
 func loadObjectFixture(t *testing.T) (*metadata.Metadata, []byte) {

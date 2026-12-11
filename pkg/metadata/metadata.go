@@ -7,6 +7,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -41,6 +42,36 @@ type Metadata struct {
 
 func (m *Metadata) IsTombstone() bool {
 	return m.Version != nil && m.Version.Tombstone
+}
+
+// Modifies the current metadata in place to be a tombstone version that follows the
+// current version, removing all non-essential fields. The object ID, collection ID,
+// owner, group, and creation time are preserved; the modification time is the time
+// of the tombstone version.
+func (m *Metadata) Tombstone(pid lamport.PID, region region.Region) {
+	parent := m.Version.Scalar
+	tombstone := &Version{
+		Scalar:    pid.Next(&parent),
+		Region:    region,
+		Parent:    &parent,
+		Tombstone: true,
+		Created:   time.Now(),
+	}
+
+	m.Version = tombstone
+	m.Schema = nil
+	m.MIME = ""
+	m.Permissions = 0
+	m.ACL = nil
+	m.WriteRegions = nil
+	m.Publisher = nil
+	m.Encryption = nil
+	m.Compression = nil
+	m.Flags = 0
+	m.Modified = tombstone.Created
+
+	// The cached key was computed from the previous version.
+	m.key = nil
 }
 
 //===========================================================================

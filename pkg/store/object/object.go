@@ -99,17 +99,59 @@ func (o Object) Data() ([]byte, error) {
 	}
 }
 
-// If true the object is a tombstone meaning that it only contains metadata and has no
-// associated data. Tombstones are used to indicate that a key has been deleted.
+// If true the object is a tombstone meaning that the object was deleted at this
+// version. The tombstone flag is read from the version metadata rather than inferred
+// from the data, so an object that stores an empty document is not a tombstone. An
+// object that cannot be decoded or that has no version is not a tombstone.
 func (o Object) Tombstone() bool {
-	if o.StorageVersion() != StorageVersion {
+	vers, err := o.version()
+	if err != nil || vers == nil {
 		return false
 	}
+	return vers.Tombstone
+}
 
-	// TODO: rather than checking the data length, check a specific flag in the metadata.
-	// otherwise any empty objects users store will be considered tombstones.
-	d, _ := o.dataLength()
-	return d == 0
+// Decodes only the version from the object metadata, without decoding the rest of the
+// metadata. Returns nil if the metadata has no version.
+func (o Object) version() (_ *metadata.Version, err error) {
+	if o.StorageVersion() != StorageVersion {
+		return nil, ErrBadVersion
+	}
+
+	d, b := o.dataLength()
+	if d < 0 {
+		return nil, ErrMalformed
+	}
+
+	// The metadata is encoded as a struct (a not nil bool followed by its fields) and
+	// its first fields are the object ID and collection ID, followed by the version.
+	decoder := lani.NewDecoder(o[1+d+b:])
+
+	var notNil bool
+	if notNil, err = decoder.DecodeBool(); err != nil {
+		return nil, err
+	}
+
+	if !notNil {
+		return nil, nil
+	}
+
+	for range 2 {
+		if _, err = decoder.DecodeULID(); err != nil {
+			return nil, err
+		}
+	}
+
+	vers := &metadata.Version{}
+	var isNil bool
+	if isNil, err = decoder.DecodeStruct(vers); err != nil {
+		return nil, err
+	}
+
+	if isNil {
+		return nil, nil
+	}
+	return vers, nil
 }
 
 func (o Object) dataLength() (int, int) {
@@ -117,10 +159,7 @@ func (o Object) dataLength() (int, int) {
 		return -1, -1
 	}
 
-	j := 1 + binary.MaxVarintLen64
-	if j > len(o)-1 {
-		j = len(o) - 1
-	}
+	j := min(1+binary.MaxVarintLen64, len(o)-1)
 
 	if j < 1 {
 		return -1, -1
@@ -128,6 +167,12 @@ func (o Object) dataLength() (int, int) {
 
 	rl, k := binary.Uvarint(o[1:j])
 	if k <= 0 {
+		return -1, -1
+	}
+
+	// The data must fit within the object, otherwise slicing the data or the metadata
+	// that follows it would panic.
+	if rl > uint64(len(o)-1-k) {
 		return -1, -1
 	}
 

@@ -124,7 +124,9 @@ func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
 	}
 
 	tx = &Tx{
-		opts: opts,
+		opts:   opts,
+		pid:    s.pid,
+		region: s.region,
 	}
 
 	if tx.tx, err = s.db.Begin(!opts.ReadOnly); err != nil {
@@ -188,8 +190,8 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 			continue
 		}
 
-		// Skip system collections; the object ID follows the key version byte.
-		if bytes.HasPrefix(key[1:], SystemPrefix[:]) {
+		// Skip system collections; the object ID is the first part of the key.
+		if bytes.HasPrefix(key, SystemPrefix[:]) {
 			continue
 		}
 
@@ -665,15 +667,33 @@ func (s *Store) check() (err error) {
 	return err
 }
 
-// Returns the key and data of the latest version of the collection with the specified
-// ID in the collections bucket, or nil if no version of the collection is stored. Keys
-// are sorted by collection ID then by version (VID then PID, the same ordering as
-// lamport.Compare), so the latest version is the last key with the collection prefix.
-func latestVersion(collections *bbolt.Bucket, collectionID ulid.ULID) (key, data []byte) {
-	prefix := keys.New(collectionID, nil).ObjectPrefix()
-	cursor := collections.Cursor()
-	for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cursor.Next() {
-		key, data = k, v
+// Returns the key and data of the latest version of the object with the specified ID
+// in the bucket, or nil if no version of the object is stored. This works for objects
+// in a collection bucket and for collection metadata in the collections bucket.
+//
+// Keys are sorted by object ID then by version (VID then PID, the same ordering as
+// lamport.Compare), so the latest version is the last key with the object ID prefix.
+// Rather than scanning every version, the cursor seeks to the first key after the
+// object's versions and steps back. Nested buckets (such as indexes) have nil values
+// and are skipped, as is any key that is not a versioned object key.
+func latestVersion(bkt *bbolt.Bucket, oid ulid.ULID) (key, data []byte) {
+	cursor := bkt.Cursor()
+
+	var k, v []byte
+	if limit := keys.New(oid, nil).ObjectLimit(); limit == nil {
+		// The object ID is all 0xff bytes, so its versions are the last keys.
+		k, v = cursor.Last()
+	} else if k, _ = cursor.Seek(limit); k == nil {
+		// No key sorts after the object's versions.
+		k, v = cursor.Last()
+	} else {
+		k, v = cursor.Prev()
 	}
-	return key, data
+
+	for ; k != nil && bytes.HasPrefix(k, oid[:]); k, v = cursor.Prev() {
+		if v != nil && keys.Key(k).Check() == nil {
+			return k, v
+		}
+	}
+	return nil, nil
 }
