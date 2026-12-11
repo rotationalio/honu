@@ -8,24 +8,27 @@ import (
 	"go.rtnl.ai/confire"
 	"go.rtnl.ai/confire/contest"
 	"go.rtnl.ai/confire/env"
+	"go.rtnl.ai/honu/pkg/certs/certstest"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/x/region"
 )
 
 var testEnv = contest.Env{
-	"HONU_PID":             "24",
-	"HONU_REGION":          "gcp-us-east-1b",
-	"HONU_MAINTENANCE":     "true",
-	"HONU_LOG_LEVEL":       "debug",
-	"HONU_CONSOLE_LOG":     "true",
-	"HONU_GOOGLE_LOG":      "true",
-	"HONU_BIND_ADDR":       "127.0.0.1:443",
-	"HONU_READ_TIMEOUT":    "2m",
-	"HONU_WRITE_TIMEOUT":   "4m",
-	"HONU_IDLE_TIMEOUT":    "60m",
-	"HONU_STORE_READONLY":  "true",
-	"HONU_STORE_DATA_PATH": "/tmp/honu",
+	"HONU_PID":                "24",
+	"HONU_REGION":             "gcp-us-east-1b",
+	"HONU_MAINTENANCE":        "true",
+	"HONU_LOG_LEVEL":          "debug",
+	"HONU_CONSOLE_LOG":        "true",
+	"HONU_GOOGLE_LOG":         "true",
+	"HONU_BIND_ADDR":          "127.0.0.1:443",
+	"HONU_READ_TIMEOUT":       "2m",
+	"HONU_WRITE_TIMEOUT":      "4m",
+	"HONU_IDLE_TIMEOUT":       "60m",
+	"HONU_STORE_READONLY":     "true",
+	"HONU_STORE_DATA_PATH":    "/tmp/honu",
+	"HONU_TLS_CHAIN_PATH":     "/etc/honu/chain.pem",
+	"HONU_TLS_VERIFY_CLIENTS": "true",
 }
 
 // This config should always pass validation and should match the testEnv.
@@ -46,17 +49,23 @@ var validConfig = &config.Config{
 		ReadOnly: true,
 		DataPath: "/tmp/honu",
 	},
+	TLS: config.TLSConfig{
+		ChainPath:     "/etc/honu/chain.pem",
+		VerifyClients: true,
+	},
 }
 
 func TestConfig(t *testing.T) {
 	// Set required environment variables and cleanup after the test is complete.
-	t.Cleanup(testEnv.Set())
+	chainPath := setTestEnv(t)
 
 	conf, err := config.New()
 	require.NoError(t, err, "could not process configuration from the environment")
 
 	// Ensure configuration is correctly set from the environment
-	require.Equal(t, validConfig, conf, "valid config should be equal to the expected valid config")
+	expected := *validConfig
+	expected.TLS.ChainPath = chainPath
+	require.Equal(t, &expected, conf, "valid config should be equal to the expected valid config")
 }
 
 func TestDefaults(t *testing.T) {
@@ -86,6 +95,7 @@ func TestDefaults(t *testing.T) {
 		},
 	}
 	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
+	require.False(t, conf.TLS.Enabled(), "expected TLS to be disabled by default")
 	require.Equal(t, logger.LevelInfo, conf.GetLogLevel(), "expected the default log level to be info")
 }
 
@@ -103,7 +113,7 @@ func TestRequired(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(testEnv.Set())
+			setTestEnv(t)
 			t.Cleanup(testEnv.Clear(tc.unset...))
 
 			conf, err := config.New()
@@ -125,6 +135,7 @@ func TestInvalid(t *testing.T) {
 		{"HONU_LOG_LEVEL", ""},
 		{"HONU_CONSOLE_LOG", "notabool"},
 		{"HONU_GOOGLE_LOG", "notabool"},
+		{"HONU_TLS_VERIFY_CLIENTS", "notabool"},
 		{"HONU_PID", "-1"},
 		{"HONU_READ_TIMEOUT", "20"},
 		{"HONU_REGION", "mars"},
@@ -133,7 +144,7 @@ func TestInvalid(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
-			t.Cleanup(testEnv.Set())
+			setTestEnv(t)
 			t.Cleanup(contest.Env{tc.key: tc.value}.Set())
 
 			conf, err := config.New()
@@ -144,7 +155,7 @@ func TestInvalid(t *testing.T) {
 	}
 
 	t.Run("UnknownLevel", func(t *testing.T) {
-		t.Cleanup(testEnv.Set())
+		setTestEnv(t)
 		t.Cleanup(contest.Env{"HONU_LOG_LEVEL": "loud"}.Set())
 
 		_, err := config.New()
@@ -154,7 +165,9 @@ func TestInvalid(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	// Validate is tested on configs constructed directly, since the store validates
-	// configs that were not loaded from the environment.
+	// configs that were not loaded from the environment. Validate loads the certificate
+	// chain, so the configs use a chain file created for the test.
+	chainPath := certstest.NewCA(t, 0).Issue(t).WriteFile(t)
 	testCases := []struct {
 		name   string
 		pid    uint32
@@ -170,6 +183,7 @@ func TestValidate(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			conf := *validConfig
+			conf.TLS.ChainPath = chainPath
 			conf.PID = tc.pid
 			conf.Region = tc.region
 
@@ -198,7 +212,7 @@ func TestValidate(t *testing.T) {
 
 		for _, tc := range envCases {
 			t.Run(tc.key+"="+tc.value, func(t *testing.T) {
-				t.Cleanup(testEnv.Set())
+				setTestEnv(t)
 				t.Cleanup(contest.Env{tc.key: tc.value}.Set())
 
 				conf, err := config.New()
@@ -207,6 +221,17 @@ func TestValidate(t *testing.T) {
 			})
 		}
 	})
+}
+
+// Sets the test environment and cleans it up after the test. HONU_TLS_CHAIN_PATH is set
+// to a certificate chain file created for the test, because the chain is loaded when
+// the configuration is validated. Returns the path of the chain file.
+func setTestEnv(t *testing.T) string {
+	t.Helper()
+	path := certstest.NewCA(t, 0).Issue(t).WriteFile(t)
+	t.Cleanup(testEnv.Set())
+	t.Cleanup(contest.Env{"HONU_TLS_CHAIN_PATH": path}.Set())
+	return path
 }
 
 // Returns the fields named by a confire validation error, which is a single

@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -131,6 +132,25 @@ func (c *Chain) PEM(t testing.TB) []byte {
 func (c *Chain) WriteFile(t testing.TB) string {
 	t.Helper()
 	return WriteFile(t, c.PEM(t))
+}
+
+// TLSCertificate returns the leaf and intermediates with the key, to present in a TLS
+// handshake. Unlike certs.Chain, it does not check the chain, so tests can present
+// certificates that a replica would refuse to load.
+func (c *Chain) TLSCertificate() tls.Certificate {
+	cert := tls.Certificate{Certificate: [][]byte{c.Leaf.Raw}, PrivateKey: c.Key, Leaf: c.Leaf}
+	for _, inter := range c.Intermediates {
+		cert.Certificate = append(cert.Certificate, inter.Raw)
+	}
+	return cert
+}
+
+// RootPool returns a pool with the root certificate of the chain, to trust the CA
+// that issued it.
+func (c *Chain) RootPool() *x509.CertPool {
+	pool := x509.NewCertPool()
+	pool.AddCert(c.Root)
+	return pool
 }
 
 // CertBlock returns the PEM block of a certificate.

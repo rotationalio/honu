@@ -29,11 +29,7 @@ type Config struct {
 	WriteTimeout time.Duration `split_words:"true" default:"20s" desc:"maximum amount of time before timing out a write to a response"`
 	IdleTimeout  time.Duration `split_words:"true" default:"10m" desc:"maximum amount of time to wait for the next request while keep alives are enabled"`
 	Store        StoreConfig
-}
-
-type StoreConfig struct {
-	ReadOnly bool   `default:"false" split_words:"false" desc:"open the underlying data store in read-only mode"`
-	DataPath string `required:"true" split_words:"true" desc:"path to the database file, which is created if missing; its directory must already exist"`
+	TLS          TLSConfig `validate:"ignore"` // validated by Config.Validate, see below
 }
 
 func New() (conf *Config, err error) {
@@ -50,6 +46,12 @@ func New() (conf *Config, err error) {
 // The PID and region identify the versions that this replica writes, so they are
 // checked here as well as by the required tags: a Config that is constructed directly
 // rather than loaded from the environment is only checked by Validate.
+//
+// TLSConfig.Validate is called here rather than by confire on the nested field,
+// because confire v1.2.0 calls Validate on a nested struct twice (once for the struct
+// and once for the field), which reports each error twice and loads the certificate
+// chain twice. The TLS field is tagged validate:"ignore" so that confire skips it.
+// TODO(sc-42057): remove the tag and this call once confire is fixed.
 func (c Config) Validate() (err error) {
 	if c.PID == 0 {
 		err = confire.Join(err, confire.Invalid("", "pid", "must not be 0, which is reserved for system versions"))
@@ -57,6 +59,10 @@ func (c Config) Validate() (err error) {
 
 	if c.Region == region.UNKNOWN {
 		err = confire.Join(err, confire.Invalid("", "region", "must be a known region other than UNKNOWN"))
+	}
+
+	if terr := c.TLS.Validate(); terr != nil {
+		err = confire.Join(err, terr)
 	}
 
 	return err

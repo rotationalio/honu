@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,6 +47,13 @@ func New(conf *config.Config) (s *Server, err error) {
 		stop: make(chan struct{}),
 	}
 
+	// Load the TLS certificates before opening the store, so that a server with an
+	// invalid certificate chain does not hold the lock on the database file.
+	var tlsConfig *tls.Config
+	if tlsConfig, err = newTLSConfig(conf.TLS); err != nil {
+		return nil, err
+	}
+
 	// Initialize the underlying store
 	if s.db, err = store.Open(conf); err != nil {
 		return nil, err
@@ -62,6 +70,8 @@ func New(conf *config.Config) (s *Server, err error) {
 	s.srv = &http.Server{
 		Addr:              s.conf.BindAddr,
 		Handler:           s.rootHandler(),
+		TLSConfig:         tlsConfig,
+		Protocols:         newProtocols(),
 		ErrorLog:          nil,
 		ReadHeaderTimeout: s.conf.ReadTimeout,
 		WriteTimeout:      s.conf.WriteTimeout,
@@ -130,7 +140,11 @@ func (s *Server) Serve() (err error) {
 		}
 	}()
 
-	logger.Info("honu database server started", slog.String("url", s.URL()))
+	logger.Info("honu database server started",
+		slog.String("url", s.URL()),
+		slog.Bool("tls", s.conf.TLS.Enabled()),
+		slog.Bool("verify_clients", s.conf.TLS.VerifyClients),
+	)
 	return <-s.errc
 }
 

@@ -110,6 +110,23 @@ func TestShutdownSignal(t *testing.T) {
 // running. Options modify the configuration before the server is created.
 func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Config) {
 	t.Helper()
+	conf := testConfig(t, opts...)
+
+	srv, err := New(&conf)
+	require.NoError(t, err, "could not create the server")
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+		defer cancel()
+		srv.Shutdown(ctx)
+	})
+	return srv, conf
+}
+
+// Returns the configuration of a test server, which listens on a random local port and
+// stores its data in a temporary directory, modified by the options.
+func testConfig(t *testing.T, opts ...func(*config.Config)) config.Config {
+	t.Helper()
 	conf := config.Config{
 		Config: logger.Config{
 			LogLevel: logger.LevelDecoder(logger.LevelError),
@@ -128,28 +145,26 @@ func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Conf
 	for _, opt := range opts {
 		opt(&conf)
 	}
-
-	srv, err := New(&conf)
-	require.NoError(t, err, "could not create the server")
-
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
-		defer cancel()
-		srv.Shutdown(ctx)
-	})
-	return srv, conf
+	return conf
 }
 
 // Runs Serve in a goroutine and waits until the server reports that it is ready.
 // Returns a channel that receives the result of Serve.
 func serve(t *testing.T, srv *Server) <-chan error {
 	t.Helper()
+	return serveWith(t, srv, http.DefaultClient)
+}
+
+// Like serve, but checks that the server is ready with the client, which a server
+// that uses TLS requires.
+func serveWith(t *testing.T, srv *Server, client *http.Client) <-chan error {
+	t.Helper()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve() }()
 
 	require.Eventually(t, func() bool { return srv.URL() != "" }, waitTimeout, 10*time.Millisecond, "expected the server to start serving")
 
-	rep, err := http.Get(srv.URL() + "/readyz")
+	rep, err := client.Get(srv.URL() + "/readyz")
 	require.NoError(t, err, "could not check that the server is ready")
 	rep.Body.Close()
 	require.Equal(t, http.StatusOK, rep.StatusCode, "expected the server to be ready")
