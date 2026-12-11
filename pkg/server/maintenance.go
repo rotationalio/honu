@@ -6,6 +6,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/render"
 )
@@ -24,6 +25,10 @@ func (s *Server) Maintenance() middleware.Middleware {
 					next.ServeHTTP(w, r)
 					return
 				}
+
+				// Instead of logging at the error level (503) just warn that clients
+				// aren't able to access the database because of maintenance mode.
+				logger.SetAccessLevel(r.Context(), logger.LevelWarn)
 
 				render.Negotiate(r).Render(http.StatusServiceUnavailable, w, &api.StatusReply{
 					Status:  serverStatusMaintenance,
