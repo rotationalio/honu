@@ -45,10 +45,12 @@ var (
 	ErrInvalidSchema   = Status(http.StatusBadRequest, "schema version must be formatted as name@major.minor.patch such as vasp@1.2.0")
 	ErrInvalidOwner    = Status(http.StatusBadRequest, "Honu-Owner must be a ULID")
 	ErrInvalidGroup    = Status(http.StatusBadRequest, "Honu-Group must be a ULID")
+	ErrInvalidListFlag = Status(http.StatusBadRequest, "tombstones and destroyed must be true or false")
 
-	ErrMissingContentType = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
-	ErrInvalidContentType = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
-	ErrDocumentTooLarge   = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
+	ErrMissingContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
+	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
+	ErrDocumentTooLarge    = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
+	ErrStreamNotAcceptable = Status(http.StatusNotAcceptable, "streams are sent as application/honu+lani or newline-delimited application/json")
 )
 
 // Routing errors for requests that do not match a route.
