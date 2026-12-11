@@ -1,21 +1,19 @@
-package server_test
+package server
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
-	honuerrors "go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
-	"go.rtnl.ai/honu/pkg/server"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/ulid"
 )
@@ -122,7 +120,7 @@ func TestCollections(t *testing.T) {
 				require.Empty(t, body, "expected the delete response to have no body")
 
 				rep = c.do(t, http.MethodGet, "/v1/collections/ducks", nil)
-				c.requireError(t, rep, honuerrors.ErrNoCollection)
+				c.requireError(t, rep, errors.ErrNoCollection)
 
 				rep = c.do(t, http.MethodGet, "/v1/collections", nil)
 				c.requireStatus(t, rep, http.StatusOK)
@@ -143,19 +141,19 @@ func TestCollections(t *testing.T) {
 					body   *metadata.Collection
 					err    error
 				}{
-					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, honuerrors.ErrCollectionExists},
-					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, honuerrors.ErrCreateID},
-					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, honuerrors.ErrNameChar},
-					{"retrieve unknown name", http.MethodGet, "/v1/collections/swans", nil, honuerrors.ErrNoCollection},
-					{"retrieve unknown ID", http.MethodGet, "/v1/collections/" + ulid.MakeSecure().String(), nil, honuerrors.ErrNoCollection},
-					{"rename by name", http.MethodPut, "/v1/collections/geese", &metadata.Collection{Name: "swans"}, honuerrors.ErrNameImmutable},
-					{"rename by ID", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{Name: "swans"}, honuerrors.ErrNameImmutable},
-					{"update ID mismatch", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{ID: store.CollectionID("ducks")}, honuerrors.ErrIDMismatch},
-					{"update unknown", http.MethodPut, "/v1/collections/swans", &metadata.Collection{}, honuerrors.ErrNoCollection},
-					{"drop unknown", http.MethodDelete, "/v1/collections/swans?operation=drop", nil, honuerrors.ErrNoCollection},
-					{"truncate", http.MethodDelete, "/v1/collections/geese?operation=truncate", nil, honuerrors.ErrNotImplemented},
-					{"delete without operation", http.MethodDelete, "/v1/collections/geese", nil, honuerrors.Status(http.StatusBadRequest, "missing operation parameter")},
-					{"delete invalid operation", http.MethodDelete, "/v1/collections/geese?operation=shred", nil, honuerrors.Status(http.StatusBadRequest, "invalid operation parameter")},
+					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, errors.ErrCollectionExists},
+					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, errors.ErrCreateID},
+					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, errors.ErrNameChar},
+					{"retrieve unknown name", http.MethodGet, "/v1/collections/swans", nil, errors.ErrNoCollection},
+					{"retrieve unknown ID", http.MethodGet, "/v1/collections/" + ulid.MakeSecure().String(), nil, errors.ErrNoCollection},
+					{"rename by name", http.MethodPut, "/v1/collections/geese", &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
+					{"rename by ID", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
+					{"update ID mismatch", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{ID: store.CollectionID("ducks")}, errors.ErrIDMismatch},
+					{"update unknown", http.MethodPut, "/v1/collections/swans", &metadata.Collection{}, errors.ErrNoCollection},
+					{"drop unknown", http.MethodDelete, "/v1/collections/swans?operation=drop", nil, errors.ErrNoCollection},
+					{"truncate", http.MethodDelete, "/v1/collections/geese?operation=truncate", nil, errors.ErrNotImplemented},
+					{"delete without operation", http.MethodDelete, "/v1/collections/geese", nil, errors.Status(http.StatusBadRequest, "missing operation parameter")},
+					{"delete invalid operation", http.MethodDelete, "/v1/collections/geese?operation=shred", nil, errors.Status(http.StatusBadRequest, "invalid operation parameter")},
 				}
 
 				for _, tc := range tests {
@@ -250,7 +248,7 @@ var codecs = []codec{
 
 // Sends requests to the collection routes in the content type of its codec.
 type collectionsClient struct {
-	srv   *server.Server
+	srv   *Server
 	codec codec
 }
 

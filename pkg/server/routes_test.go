@@ -1,16 +1,20 @@
-package server_test
+package server
 
 import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/server/middleware"
+	"go.rtnl.ai/honu/pkg/server/response"
 )
 
 // A request that matches no route receives a 404, and a request for a known path with
@@ -89,4 +93,75 @@ func TestTrailingSlash(t *testing.T) {
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusMovedPermanently, rep.StatusCode, "expected a permanent redirect for a GET request")
 	require.Equal(t, "/v1/collections?q=ducks", rep.Header.Get("Location"), "expected the redirect to keep the query")
+}
+
+// What a middleware observed about a request after the handler returned.
+type observed struct {
+	found    bool
+	status   int
+	written  int64
+	duration time.Duration
+	pattern  string
+}
+
+// Returns a middleware that records what it can read about each request after calling
+// the next handler, as the access log and metrics middleware will.
+func observe(obs *observed) middleware.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r)
+
+			rec := response.Find(w)
+			*obs = observed{found: rec != nil, pattern: r.Pattern}
+			if rec != nil {
+				obs.status = rec.Status()
+				obs.written = rec.Written()
+				obs.duration = rec.Duration()
+			}
+		})
+	}
+}
+
+// A middleware at the root can read the status code, bytes written, duration, and
+// route pattern of every request, whether or not it matches a route.
+func TestMiddlewareObservesRequest(t *testing.T) {
+	s, _ := newServer(t)
+	s.SetStatus(true, true)
+
+	// The test middleware is outside of the root handler, and the root handler reuses
+	// the recorder installed here, so the middleware sees what the root records.
+	obs := &observed{}
+	h := response.Record(observe(obs)(s.rootHandler()))
+
+	tests := []struct {
+		name    string
+		method  string
+		path    string
+		status  int
+		pattern string
+	}{
+		{"Status", http.MethodGet, "/v1/status", http.StatusOK, "GET /v1/status"},
+		{"Probe", http.MethodGet, "/readyz", http.StatusOK, "GET /readyz"},
+		{"StatusError", http.MethodGet, "/v1/collections/ducks", http.StatusNotFound, "GET /v1/collections/{collectionID}"},
+		{"NotFound", http.MethodGet, "/v1/geese", http.StatusNotFound, ""},
+		{"NotAllowed", http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, ""},
+		{"Redirect", http.MethodGet, "/v1/status/", http.StatusMovedPermanently, ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set("Accept", "application/json")
+			h.ServeHTTP(w, r)
+
+			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
+			require.True(t, obs.found, "the middleware should find the recorder installed at the root")
+			require.Equal(t, w.Code, obs.status, "the middleware should read the status code of the response")
+			require.Equal(t, int64(w.Body.Len()), obs.written, "the middleware should read the number of bytes written")
+			require.Positive(t, obs.written, "every response in the test has a body to count")
+			require.Positive(t, obs.duration, "the middleware should read the duration of the request")
+			require.Equal(t, tc.pattern, obs.pattern, "the middleware should read the route pattern, empty if no route matched")
+		})
+	}
 }

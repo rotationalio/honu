@@ -1,4 +1,4 @@
-package middleware_test
+package middleware
 
 import (
 	"net/http"
@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	. "go.rtnl.ai/honu/pkg/server/middleware"
 )
 
 func TestRedirectTrailingSlash(t *testing.T) {

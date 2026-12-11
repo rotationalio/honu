@@ -1,9 +1,8 @@
-package handler_test
+package handler
 
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,10 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
-	honuerrors "go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/mime"
-	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/server/response"
 )
@@ -31,7 +29,7 @@ const (
 func TestFunc(t *testing.T) {
 	tests := []struct {
 		name    string
-		handler handler.Func
+		handler Func
 		accept  string
 		status  int
 		message string // the error message in the reply, empty if no error is rendered
@@ -51,20 +49,20 @@ func TestFunc(t *testing.T) {
 		{
 			name: "status error json",
 			handler: func(w http.ResponseWriter, r *http.Request) error {
-				return honuerrors.ErrNoCollection
+				return errors.ErrNoCollection
 			},
 			accept:  acceptJSON,
 			status:  http.StatusNotFound,
-			message: honuerrors.ErrNoCollection.Reply.Error,
+			message: errors.ErrNoCollection.Reply.Error,
 		},
 		{
 			name: "status error lani",
 			handler: func(w http.ResponseWriter, r *http.Request) error {
-				return honuerrors.ErrNoCollection
+				return errors.ErrNoCollection
 			},
 			accept:  acceptLani,
 			status:  http.StatusNotFound,
-			message: honuerrors.ErrNoCollection.Reply.Error,
+			message: errors.ErrNoCollection.Reply.Error,
 		},
 		{
 			name: "plain error json",
@@ -73,7 +71,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptJSON,
 			status:  http.StatusInternalServerError,
-			message: honuerrors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Reply.Error,
 			logged:  []string{"internal server error", errSecret.Error()},
 		},
 		{
@@ -83,7 +81,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptLani,
 			status:  http.StatusInternalServerError,
-			message: honuerrors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Reply.Error,
 			logged:  []string{"internal server error", errSecret.Error()},
 		},
 		{
@@ -104,7 +102,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptJSON,
 			status:  http.StatusInternalServerError,
-			message: honuerrors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Reply.Error,
 			logged:  []string{"recovered from panic in handler", "secret panic detail", "goroutine"},
 		},
 		{
@@ -114,7 +112,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptLani,
 			status:  http.StatusInternalServerError,
-			message: honuerrors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Reply.Error,
 			logged:  []string{"recovered from panic in handler", "secret panic detail", "goroutine"},
 		},
 		{
@@ -167,10 +165,10 @@ func TestFuncKeepsServingAfterPanic(t *testing.T) {
 	captureLogs(t)
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /panic", handler.Func(func(w http.ResponseWriter, r *http.Request) error {
+	mux.Handle("GET /panic", Func(func(w http.ResponseWriter, r *http.Request) error {
 		panic("handler failed")
 	}))
-	mux.Handle("GET /ok", handler.Func(func(w http.ResponseWriter, r *http.Request) error {
+	mux.Handle("GET /ok", Func(func(w http.ResponseWriter, r *http.Request) error {
 		render.Text(http.StatusOK, w, "ok")
 		return nil
 	}))
@@ -192,7 +190,7 @@ func TestFuncKeepsServingAfterPanic(t *testing.T) {
 func TestFuncAbortHandler(t *testing.T) {
 	captureLogs(t)
 
-	h := handler.Func(func(w http.ResponseWriter, r *http.Request) error {
+	h := Func(func(w http.ResponseWriter, r *http.Request) error {
 		panic(http.ErrAbortHandler)
 	})
 
@@ -214,7 +212,7 @@ func TestFuncUsesRootRecorder(t *testing.T) {
 	// The handler writes through a wrapper around the root recorder, as it would with
 	// middleware between the two. The adapter must see that the response has started.
 	root := response.New(httptest.NewRecorder())
-	h := handler.Func(func(w http.ResponseWriter, r *http.Request) error {
+	h := Func(func(w http.ResponseWriter, r *http.Request) error {
 		render.Text(http.StatusAccepted, w, "partial")
 		return errSecret
 	})

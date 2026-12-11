@@ -1,4 +1,4 @@
-package response_test
+package response
 
 import (
 	"net/http"
@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	. "go.rtnl.ai/honu/pkg/server/response"
 )
 
 func TestRecorder(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/server/response"
 )
 
 // Sets up the server's middleware and routes.
@@ -45,9 +46,16 @@ func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middle
 
 // Returns the root handler of the server, which applies the top-level middleware to
 // every request, whether or not it matches a route, and then dispatches it.
+//
+// response.Record is the outermost middleware, so that every middleware after it can
+// read the status code, bytes written, and duration of the request from the
+// response.Recorder after calling next, and the route pattern from r.Pattern, which
+// the router sets on the request when it matches a route. The access log (sc-42032)
+// and metrics (sc-42049) middleware belong directly after it.
 func (s *Server) rootHandler() http.Handler {
 	return middleware.Chain(
 		http.HandlerFunc(s.dispatch),
+		response.Record,
 		s.Maintenance(),
 		middleware.RedirectTrailingSlash,
 	)

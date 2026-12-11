@@ -1,9 +1,8 @@
-package render_test
+package render
 
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
-	honuerrors "go.rtnl.ai/honu/pkg/errors"
-	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/errors"
 )
 
 // An internal error whose message must never be sent to the client.
@@ -34,8 +32,8 @@ func TestErrorPlain(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
-			r.Header.Set(render.Accept, tc.accept)
-			render.Error(w, r, errSecret)
+			r.Header.Set(Accept, tc.accept)
+			Error(w, r, errSecret)
 
 			rep := w.Result()
 			body, err := io.ReadAll(rep.Body)
@@ -44,14 +42,14 @@ func TestErrorPlain(t *testing.T) {
 			require.NotContains(t, string(body), "secret", "internal error details must never be sent to the client")
 
 			if tc.decode == nil {
-				require.Contains(t, string(body), honuerrors.ErrInternal.Reply.Error, "the text reply should be the generic message")
+				require.Contains(t, string(body), errors.ErrInternal.Reply.Error, "the text reply should be the generic message")
 				return
 			}
 
 			reply := &api.Reply{}
 			require.NoError(t, tc.decode(bytes.NewReader(body), reply), "could not decode the error reply")
 			require.False(t, reply.Success, "an error reply should not be successful")
-			require.Equal(t, honuerrors.ErrInternal.Reply.Error, reply.Error, "the reply should be the generic internal error")
+			require.Equal(t, errors.ErrInternal.Reply.Error, reply.Error, "the reply should be the generic internal error")
 		})
 	}
 }

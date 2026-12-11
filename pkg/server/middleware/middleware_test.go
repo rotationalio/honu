@@ -1,4 +1,4 @@
-package middleware_test
+package middleware
 
 import (
 	"fmt"
@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	. "go.rtnl.ai/honu/pkg/server/middleware"
 )
 
 func MakeTestMiddleware(name string, abort bool, calls *Calls) Middleware {
