@@ -2,6 +2,8 @@ package server
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,13 +11,19 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/certs/certstest"
+	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/store"
+	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -427,3 +435,248 @@ func (s *stream) add(t *testing.T, obj object.Object) {
 	s.objects = append(s.objects, meta)
 	s.data = append(s.data, data)
 }
+
+// The test lists are larger than the flow control windows of the HTTP/2 client and the
+// socket buffers, so that the server cannot write the whole list before the client
+// reads it, and its read transaction stays open until the client reads the end of the
+// stream, abandons it, or stalls for longer than the write timeout.
+const (
+	bigStreamObjects = 16
+	bigStreamDocSize = 1 << 20
+	bigStreamTimeout = 500 * time.Millisecond
+)
+
+// Lists of objects are streamed over HTTP/2, with and without TLS: frames arrive while
+// the server is still writing the list, and the read transaction of the list is
+// released when the stream ends, when the client abandons it, and when the client
+// stops reading it for longer than the write timeout.
+func TestStreamHTTP2(t *testing.T) {
+	chain := certstest.NewCA(t, 0).Issue(t)
+	writeTimeout := func(conf *config.Config) { conf.WriteTimeout = bigStreamTimeout }
+
+	cleartext, _ := newServer(t, writeTimeout)
+	secure, _ := newServer(t, writeTimeout, withTLS(chain.WriteFile(t), false))
+	clientTLS := &tls.Config{RootCAs: chain.RootPool()}
+
+	serve(t, cleartext)
+	serveWith(t, secure, newClient(t, clientTLS, 2))
+
+	transports := []struct {
+		name   string
+		server *Server
+		tls    *tls.Config
+	}{
+		{"HTTP/2", cleartext, nil},
+		{"HTTP/2+TLS", secure, clientTLS},
+	}
+
+	for _, tc := range transports {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := tc.server
+			ids := createBigObjects(t, srv)
+			client := newClient(t, tc.tls, 2)
+
+			// Returns the number of open read transactions in the database of the server.
+			openTx := func() int { return srv.db.DB().Stats().OpenTxN }
+
+			// Starts a lani stream of the list and reads its first frame.
+			start := func(t *testing.T) (*http.Response, *bufio.Reader) {
+				t.Helper()
+				req, err := http.NewRequest(http.MethodGet, srv.URL()+"/v1/collections/herons/objects", nil)
+				require.NoError(t, err, "could not create the request")
+				req.Header.Set("Accept", "application/honu+lani")
+
+				rep, err := client.Do(req)
+				require.NoError(t, err, "expected the stream to start")
+				t.Cleanup(func() { rep.Body.Close() })
+				require.Equal(t, 2, rep.ProtoMajor, "expected the stream to use HTTP/2")
+				requireStatus(t, rep, http.StatusOK)
+
+				r := bufio.NewReader(rep.Body)
+				kind, err := r.ReadByte()
+				require.NoError(t, err, "could not read the kind of the first frame")
+				require.Equal(t, api.FrameObject, kind, "expected an object frame first")
+
+				payload, _, err := lani.ReadFrame(r)
+				require.NoError(t, err, "could not read the first frame")
+				meta, err := object.Object(payload).Metadata()
+				require.NoError(t, err, "could not decode the first object")
+				require.Equal(t, ids[0], meta.ObjectID, "expected the first object of the list")
+				return rep, r
+			}
+
+			t.Run("Complete", func(t *testing.T) {
+				rep, r := start(t)
+
+				// The server cannot have written the whole list, so it is still in its
+				// read transaction while the client reads the first frame.
+				require.Equal(t, 1, openTx(), "expected the read transaction of the stream to be open while it is written")
+
+				// The client reads slowly, so that the stream runs for longer than the write
+				// timeout, which cuts it off unless the deadline is extended for each frame.
+				began := time.Now()
+				body := &slowReader{r: r, delay: bigStreamTimeout / 4, every: bigStreamDocSize}
+				stream := readStream(t, &http.Response{Header: rep.Header, Body: io.NopCloser(body)})
+				require.Greater(t, time.Since(began), bigStreamTimeout, "expected the stream to run for longer than the write timeout")
+				require.Equal(t, ids[1:], stream.ids(), "expected the rest of the list after the first frame")
+				require.Equal(t, &api.StreamStatus{Code: http.StatusOK, Count: bigStreamObjects}, stream.status, "expected a complete stream")
+				require.Eventually(t, func() bool { return openTx() == 0 }, waitTimeout, 10*time.Millisecond, "expected the read transaction to be released when the stream ends")
+			})
+
+			t.Run("Abandoned", func(t *testing.T) {
+				rep, _ := start(t)
+				require.Equal(t, 1, openTx(), "expected the read transaction of the stream to be open while it is written")
+
+				// Closing the body before the end of the stream resets the HTTP/2 stream.
+				rep.Body.Close()
+				require.Eventually(t, func() bool { return openTx() == 0 }, waitTimeout, 10*time.Millisecond, "expected the read transaction to be released when the client abandons the stream")
+			})
+
+			t.Run("Stalled", func(t *testing.T) {
+				start(t)
+				require.Equal(t, 1, openTx(), "expected the read transaction of the stream to be open while it is written")
+
+				// The client keeps the stream open without reading it, so the server's
+				// write blocks until the write deadline cuts it off.
+				began := time.Now()
+				require.Eventually(t, func() bool { return openTx() == 0 }, waitTimeout+bigStreamTimeout, 10*time.Millisecond, "expected the read transaction to be released when the client stalls")
+				require.GreaterOrEqual(t, time.Since(began), bigStreamTimeout/2, "expected the stream to be cut off by the write deadline rather than end on its own")
+			})
+		})
+	}
+}
+
+// Creates the big objects of the test streams in a new herons collection directly in
+// the store, and returns their IDs in list order.
+func createBigObjects(t *testing.T, srv *Server) []ulid.ULID {
+	t.Helper()
+	herons := &metadata.Collection{Name: "herons"}
+	require.NoError(t, srv.db.New(herons), "could not create the herons collection")
+
+	ids := make([]ulid.ULID, bigStreamObjects)
+	doc := bytes.Repeat([]byte{'h'}, bigStreamDocSize)
+
+	err := srv.db.Update(func(tx *store.Tx) error {
+		c, err := tx.Collection(herons.ID)
+		if err != nil {
+			return err
+		}
+
+		for i := range ids {
+			meta := &metadata.Metadata{MIME: "text/plain"}
+			if err = c.Create(meta, doc); err != nil {
+				return err
+			}
+			ids[i] = meta.ObjectID
+		}
+		return nil
+	})
+	require.NoError(t, err, "could not create the big objects")
+
+	slices.SortFunc(ids, func(a, b ulid.ULID) int { return a.Compare(b) })
+	return ids
+}
+
+// A stream that fails part of the way ends with the status of the error, after the
+// objects that were sent; the message of an internal error is not sent.
+func TestStreamFailure(t *testing.T) {
+	srv, _ := newServer(t)
+
+	meta := &metadata.Metadata{ObjectID: ulid.MakeSecure(), MIME: "text/plain", Version: &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 1}}}
+	valid, err := object.Marshal(meta, []byte("heron"))
+	require.NoError(t, err, "could not marshal the test object")
+
+	tests := []struct {
+		name     string
+		accept   string
+		objects  []object.Object
+		err      error
+		expected *api.StreamStatus
+	}{
+		{name: "StatusErrorLani", accept: "application/honu+lani", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Reply.Error, Count: 1}},
+		{name: "StatusErrorJSON", accept: "application/json", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Reply.Error, Count: 1}},
+		{name: "InternalError", accept: "application/json", objects: []object.Object{valid, valid}, err: errStreamSecret, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Reply.Error, Count: 2}},
+		{name: "UndecodableJSON", accept: "application/json", objects: []object.Object{valid, {0xff}}, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Reply.Error, Count: 1}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/collections/herons/objects", nil)
+			req.Header.Set("Accept", tc.accept)
+			rec := httptest.NewRecorder()
+
+			stream, err := srv.newStream(rec, req)
+			require.NoError(t, err, "expected the stream format to be negotiated")
+
+			err = stream.objects(req, &fakeIterator{objects: tc.objects, err: tc.err})
+			require.Error(t, err, "expected the error to be returned so that the handler logs it")
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err, "expected the error of the iterator")
+			}
+
+			rep := rec.Result()
+			require.Equal(t, http.StatusOK, rep.StatusCode, "expected the stream to have started before it failed")
+			got := readStream(t, rep)
+			require.Equal(t, tc.expected, got.status, "expected the status of the error in the status frame")
+			require.Len(t, got.objects, int(tc.expected.Count), "expected the objects sent before the error")
+		})
+	}
+}
+
+// A reader that sleeps for delay after every so many bytes that it reads.
+type slowReader struct {
+	r     io.Reader
+	delay time.Duration
+	every int
+	read  int
+}
+
+func (s *slowReader) Read(p []byte) (n int, err error) {
+	if s.read >= s.every {
+		time.Sleep(s.delay)
+		s.read = 0
+	}
+
+	n, err = s.r.Read(p)
+	s.read += n
+	return n, err
+}
+
+// An internal error whose message must never be sent in a stream.
+var errStreamSecret = errors.New("bbolt: secret stream detail")
+
+// An iterator over a list of objects that ends with an error, if one is set.
+type fakeIterator struct {
+	objects []object.Object
+	err     error
+	index   int
+}
+
+func (i *fakeIterator) Next() bool {
+	if i.index >= len(i.objects) {
+		return false
+	}
+	i.index++
+	return true
+}
+
+func (i *fakeIterator) Object() object.Object {
+	if i.index == 0 || i.index > len(i.objects) {
+		return nil
+	}
+	return i.objects[i.index-1]
+}
+
+func (i *fakeIterator) Error() error {
+	if i.index >= len(i.objects) {
+		return i.err
+	}
+	return nil
+}
+
+func (*fakeIterator) Key() keys.Key    { return nil }
+func (*fakeIterator) Seek([]byte) bool { return false }
+func (*fakeIterator) Prev() bool       { return false }
+func (*fakeIterator) First() bool      { return false }
+func (*fakeIterator) Last() bool       { return false }
+func (*fakeIterator) Release()         {}
