@@ -51,23 +51,15 @@ func (c *Collection) Query() iterator.Iterator {
 // tombstones) stored in the collection. See Exists() for checking if the latest version
 // of the object is not a tombstone.
 func (c *Collection) Has(id ulid.ULID) bool {
-	cursor := c.bkt.Cursor()
-	key, _ := cursor.Seek(id[:])
-	return key != nil && bytes.HasPrefix(key, id[:])
+	key, _ := latestVersion(c.bkt, id)
+	return key != nil
 }
 
 // Exists returns true if the object with the specified ID exists in the collection
 // and the latest version is not a tombstone.
 func (c *Collection) Exists(id ulid.ULID) bool {
-	cursor := c.bkt.Cursor()
-	key, data := cursor.Seek(id[:])
-
-	if key == nil || !bytes.HasPrefix(key, id[:]) {
-		return false
-	}
-
-	obj := object.Object(data)
-	return !obj.Tombstone()
+	key, data := latestVersion(c.bkt, id)
+	return key != nil && !object.Object(data).Tombstone()
 }
 
 // Empty the collection by adding a tombstone version to all of the objects in the

@@ -661,3 +661,119 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 		rejectsWrites(t, rodb)
 	})
 }
+
+// Regression test: Collection.Has and Exists seeked to the raw object ID while keys
+// started with the key version byte, so they never found a stored object, and Exists
+// read the oldest version of the object instead of the latest. The versions here are
+// written directly to the collection bucket so that the test does not depend on the
+// write methods. Object IDs that end in 0xff and neighboring object IDs check that
+// the latest version lookup does not read the versions of another object.
+func TestCollectionHasExists(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// Returns an object ID that is the same for every object except its last two bytes.
+	oid := func(a, b byte) ulid.ULID {
+		return ulid.ULID{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, a, b}
+	}
+
+	var (
+		live         = oid(0x10, 0x10) // a single live version
+		deleted      = oid(0x10, 0x20) // a live version followed by a tombstone
+		updated      = oid(0x10, 0x30) // three live versions
+		recreated    = oid(0x10, 0x40) // a live version, a tombstone, then a live version
+		empty        = oid(0x10, 0x50) // a live version with an empty document
+		tail         = oid(0x20, 0xff) // a live version; the next object ID needs a carry
+		afterTail    = oid(0x21, 0x00) // a live version followed by a tombstone
+		missingTail  = oid(0x30, 0xff) // no versions; the next object ID has a version
+		afterMissing = oid(0x31, 0x00) // a live version
+		bucketOnly   = oid(0x40, 0x00) // no versions; a nested bucket has the object ID
+		maxID        = ulid.ULID{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	)
+
+	// The versions of each object in version order; true is a tombstone.
+	objects := map[ulid.ULID][]bool{
+		live:         {false},
+		deleted:      {false, true},
+		updated:      {false, false, false},
+		recreated:    {false, true, false},
+		empty:        {false},
+		tail:         {false},
+		afterTail:    {false, true},
+		afterMissing: {false},
+		maxID:        {false, true},
+	}
+
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(ducks.ID[:])
+		for id, versions := range objects {
+			var parent *lamport.Scalar
+			for _, tombstone := range versions {
+				scalar := testPID.Next(parent)
+				meta := &metadata.Metadata{
+					ObjectID:     id,
+					CollectionID: ducks.ID,
+					Version: &metadata.Version{
+						Scalar:    scalar,
+						Region:    testRegion,
+						Parent:    parent,
+						Tombstone: tombstone,
+						Created:   time.Now(),
+					},
+				}
+
+				var data []byte
+				if !tombstone && id != empty {
+					data = []byte(`{"color":"green"}`)
+				}
+
+				obj, err := object.Marshal(meta, data)
+				require.NoError(t, err, "could not marshal an object version")
+				require.NoError(t, bucket.Put(keys.New(id, &scalar), obj), "could not store an object version")
+				parent = &scalar
+			}
+		}
+
+		// A nested bucket (like an index) whose key is an object ID is not an object.
+		_, err := bucket.CreateBucket(bucketOnly[:])
+		return err
+	})
+	require.NoError(t, err, "could not write the object versions")
+
+	tests := []struct {
+		name   string
+		id     ulid.ULID
+		has    bool
+		exists bool
+	}{
+		{name: "Live", id: live, has: true, exists: true},
+		{name: "Deleted", id: deleted, has: true, exists: false},
+		{name: "Updated", id: updated, has: true, exists: true},
+		{name: "Recreated", id: recreated, has: true, exists: true},
+		{name: "EmptyDocument", id: empty, has: true, exists: true},
+		{name: "Missing", id: ulid.MakeSecure(), has: false, exists: false},
+		{name: "BeforeLive", id: oid(0x10, 0x0f), has: false, exists: false},
+		{name: "AfterLive", id: oid(0x10, 0x11), has: false, exists: false},
+		{name: "Tail", id: tail, has: true, exists: true},
+		{name: "AfterTail", id: afterTail, has: true, exists: false},
+		{name: "MissingTail", id: missingTail, has: false, exists: false},
+		{name: "BucketOnly", id: bucketOnly, has: false, exists: false},
+		{name: "MaxID", id: maxID, has: true, exists: false},
+	}
+
+	tx, err := db.Begin(&store.TxOptions{ReadOnly: true})
+	require.NoError(t, err, "could not begin a read-only transaction")
+	defer tx.Rollback()
+
+	c, err := tx.Collection(ducks.ID)
+	require.NoError(t, err, "could not open the ducks collection")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.has, c.Has(tc.id), "expected Has to report whether any version of the object is stored")
+			require.Equal(t, tc.exists, c.Exists(tc.id), "expected Exists to report whether the latest version of the object is not a tombstone")
+		})
+	}
+}
