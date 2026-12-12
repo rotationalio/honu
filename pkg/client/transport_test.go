@@ -16,6 +16,7 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/certs/certstest"
 	"go.rtnl.ai/honu/pkg/client"
+	"go.rtnl.ai/x/dsn"
 )
 
 // Each TLS mode connects to a cleartext server, a TLS server whose certificate is
@@ -185,16 +186,23 @@ func TestNewErrors(t *testing.T) {
 	chain := certstest.NewCA(t, 0).Issue(t)
 
 	tests := []struct {
-		name string
-		uri  string
-		opts []client.ClientOption
-		err  error
+		name  string
+		uri   string
+		opts  []client.ClientOption
+		err   error
+		cause error // the error of the dsn package, if the DSN could not be parsed
 	}{
 		{name: "HTTPScheme", uri: "http://localhost:3264", err: client.ErrInvalidDSN},
+		{name: "OtherProvider", uri: "postgres://localhost:5432/ducks", err: client.ErrInvalidDSN},
 		{name: "NoScheme", uri: "localhost:3264", err: client.ErrInvalidDSN},
+		{name: "Empty", uri: "", err: client.ErrInvalidDSN},
 		{name: "NoHost", uri: "honu://:3264", err: client.ErrInvalidDSN},
+		{name: "NoHostOrPath", uri: "honu://", err: client.ErrInvalidDSN},
+		{name: "PathWithoutHost", uri: "honu:///ducks", err: client.ErrInvalidDSN},
 		{name: "Malformed", uri: "honu://local host:3264", err: client.ErrInvalidDSN},
-		{name: "InvalidPort", uri: "honu://localhost:99999", err: client.ErrInvalidDSN},
+		{name: "MalformedWithPassword", uri: "honu://admin:secret@local host:3264", err: client.ErrInvalidDSN},
+		{name: "InvalidPort", uri: "honu://localhost:99999", err: client.ErrInvalidDSN, cause: dsn.ErrCannotParsePort},
+		{name: "InvalidPortWithPassword", uri: "honu://admin:secret@localhost:99999", err: client.ErrInvalidDSN, cause: dsn.ErrCannotParsePort},
 		{name: "Driver", uri: "honu+grpc://localhost:3264", err: client.ErrUnknownDriver},
 		{name: "InvalidTLSMode", uri: "honu://localhost:3264?tlsmode=always", err: client.ErrInvalidTLSMode},
 		{name: "TLSDisabled", uri: "honu://localhost:3264?tlsmode=disable", opts: []client.ClientOption{client.WithRootCAs(chain.RootPool())}, err: client.ErrTLSDisabled},
@@ -212,6 +220,10 @@ func TestNewErrors(t *testing.T) {
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err, "expected the error of the invalid configuration")
 			}
+			if tc.cause != nil {
+				require.ErrorIs(t, err, tc.cause, "expected the error of the dsn package to be wrapped")
+			}
+			require.NotContains(t, err.Error(), "secret", "expected the error not to include the password of the dsn")
 		})
 	}
 }
@@ -225,7 +237,7 @@ func otherHostname(cert *x509.Certificate) {
 // Returns the DSN of a test server with the TLS mode.
 func dsnFor(srv *httptest.Server, mode client.TLSMode) string {
 	u, _ := url.Parse(srv.URL)
-	return "honu://" + u.Host + "/?tlsmode=" + string(mode)
+	return "honu://" + u.Host + "?tlsmode=" + string(mode)
 }
 
 // Starts a test server that, like the Honu server, accepts HTTP/1.1 and HTTP/2, in

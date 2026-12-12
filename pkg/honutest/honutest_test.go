@@ -58,7 +58,7 @@ func TestNew(t *testing.T) {
 			require.Equal(t, tc.scheme, u.Scheme, "expected the scheme of the server's url")
 			require.Equal(t, "127.0.0.1", u.Hostname(), "expected the server to listen on the loopback address")
 			require.NotEqual(t, "0", u.Port(), "expected the server to listen on a random port")
-			require.Equal(t, "honu://"+u.Host+"/?tlsmode="+string(tc.mode), srv.DSN, "expected the DSN of the server")
+			require.Equal(t, "honu://"+u.Host+"?tlsmode="+string(tc.mode), srv.DSN, "expected the DSN of the server")
 			require.Equal(t, tc.scheme == "https", srv.CA != nil && srv.Chain != nil, "expected a test CA only if the server serves TLS")
 
 			cli := srv.Client(t)
