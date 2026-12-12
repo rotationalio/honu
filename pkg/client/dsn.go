@@ -2,7 +2,6 @@ package client
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 //
 //	honu[+driver]://[username[:password]@]host[:port][/db][?option=value&...]
 //
+// The provider is case-insensitive, and honudb is an alias of honu (see dsn.DSN.IsProvider).
 // The port defaults to 3264, the default port of the Honu server. The username,
 // password, database, and driver are reserved for later use (authentication is added in
 // sc-42038); a DSN with a driver is rejected so that drivers can be added without
@@ -63,37 +63,9 @@ func ParseTLSMode(value string) (TLSMode, error) {
 	}
 }
 
-// ParseDSN parses a Honu DSN and checks that it can be used to connect to a replica.
-//
-// dsn.Parse requires a path, so a DSN without one, such as honu://localhost:3264, is
-// given the root path before it is parsed.
-//
-// TODO(sc-42078): remove ParseDSN once go.rtnl.ai/x/dsn parses a DSN without a path,
-// and have New call dsn.Parse and checkDSN directly.
-func ParseDSN(uri string) (_ *dsn.DSN, err error) {
-	var u *url.URL
-	if u, err = url.Parse(uri); err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidDSN, err)
-	}
-
-	if u.Path == "" {
-		u.Path = "/"
-	}
-
-	var d *dsn.DSN
-	if d, err = dsn.Parse(u.String()); err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidDSN, err)
-	}
-
-	if err = checkDSN(d); err != nil {
-		return nil, err
-	}
-	return d, nil
-}
-
 // Checks that the DSN can be used to connect to a replica.
 func checkDSN(d *dsn.DSN) (err error) {
-	if d == nil || d.Provider != dsn.Honu || d.Host == "" {
+	if d == nil || !d.IsProvider(dsn.Honu) || d.Host == "" {
 		return ErrInvalidDSN
 	}
 

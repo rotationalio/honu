@@ -24,6 +24,11 @@ func TestParseDSN(t *testing.T) {
 		{uri: "honu://localhost?TLSMODE=Require", endpoint: "https://localhost:3264", mode: TLSRequire},
 		{uri: "honu://admin:secret@10.0.0.1:3264?tlsmode=prefer", endpoint: "https://10.0.0.1:3264", mode: TLSPrefer},
 		{uri: "honu://[::1]:3264?tlsmode=disable", endpoint: "http://[::1]:3264", mode: TLSDisable},
+		{uri: "honu://localhost:3264?tlsmode=verify", endpoint: "https://localhost:3264", mode: TLSVerify},
+		{uri: "honu://localhost?tlsmode=disable&timeout=30s", endpoint: "http://localhost:3264", mode: TLSDisable},
+		{uri: "honudb://localhost:3264", endpoint: "https://localhost:3264", mode: TLSPrefer},
+		{uri: "HONU://localhost?tlsmode=disable", endpoint: "http://localhost:3264", mode: TLSDisable},
+		{uri: "HonuDB://localhost:443?tlsmode=verify", endpoint: "https://localhost:443", mode: TLSVerify},
 	}
 
 	for _, tc := range tests {

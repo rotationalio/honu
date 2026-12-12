@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -42,11 +43,12 @@ type Client interface {
 }
 
 // New creates a client of the Honu replica described by the DSN, such as
-// honu://localhost:3264?tlsmode=verify (see ParseDSN and TLSMode).
+// honu://localhost:3264?tlsmode=verify (see TLSMode). A DSN that cannot be parsed
+// returns ErrInvalidDSN.
 func New(uri string, opts ...ClientOption) (_ Client, err error) {
 	var d *dsn.DSN
-	if d, err = ParseDSN(uri); err != nil {
-		return nil, err
+	if d, err = dsn.Parse(uri); err != nil {
+		return nil, errors.Join(ErrInvalidDSN, err)
 	}
 	return NewDSN(d, opts...)
 }

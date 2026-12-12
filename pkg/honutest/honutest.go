@@ -173,7 +173,7 @@ func New(t testing.TB, opts ...Option) *Server {
 	if err != nil {
 		t.Fatalf("could not parse the url of the honu server: %s", err)
 	}
-	s.DSN = "honu://" + u.Host + "/?tlsmode=" + string(s.mode)
+	s.DSN = "honu://" + u.Host + "?tlsmode=" + string(s.mode)
 	return s
 }
 

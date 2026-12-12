@@ -11,7 +11,7 @@ require (
 	go.etcd.io/bbolt v1.5.1
 	go.rtnl.ai/confire v1.2.0
 	go.rtnl.ai/ulid v1.3.0
-	go.rtnl.ai/x v1.27.1
+	go.rtnl.ai/x v1.28.0
 )
 
 require (
