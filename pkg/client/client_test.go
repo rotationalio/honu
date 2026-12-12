@@ -1,4 +1,4 @@
-package api_test
+package client_test
 
 import (
 	"context"
@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/tracing"
 	"go.rtnl.ai/ulid"
 )
@@ -24,31 +26,31 @@ func TestStatus(t *testing.T) {
 	err := loadFixture("testdata/statusOK.json", fixture)
 	require.NoError(t, err, "could not load status ok fixture")
 
-	_, client := testServer(t, &testServerConfig{
+	_, cli := testServer(t, &testServerConfig{
 		expectedMethod: http.MethodGet,
 		expectedPath:   "/v1/status",
 		fixture:        fixture,
 		statusCode:     http.StatusOK,
 	})
 
-	rep, err := client.Status(ctx)
+	rep, err := cli.Status(ctx)
 	require.NoError(t, err, "could not execute status request")
 	require.Equal(t, fixture, rep, "expected reply to be equal to fixture")
 }
 
 func TestRequestIDHeader(t *testing.T) {
-	client, err := api.New("http://localhost:3264")
+	cli, err := client.New("honu://localhost:3264")
 	require.NoError(t, err, "could not create api client")
 
 	t.Run("FromContext", func(t *testing.T) {
 		ctx := tracing.WithRequestID(context.Background(), "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3")
-		req, err := client.(*api.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
+		req, err := cli.(*client.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
 		require.NoError(t, err, "could not create request")
 		require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", req.Header.Get(tracing.RequestIDHeader), "expected the request ID on the context to be sent so the server can log it")
 	})
 
 	t.Run("Generated", func(t *testing.T) {
-		req, err := client.(*api.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+		req, err := cli.(*client.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
 		require.NoError(t, err, "could not create request")
 
 		requestID := req.Header.Get(tracing.RequestIDHeader)
@@ -58,21 +60,31 @@ func TestRequestIDHeader(t *testing.T) {
 
 	t.Run("EmptyInContext", func(t *testing.T) {
 		ctx := tracing.WithRequestID(context.Background(), "")
-		req, err := client.(*api.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
+		req, err := cli.(*client.APIv1).NewRequest(ctx, http.MethodGet, "/v1/status", nil, nil)
 		require.NoError(t, err, "could not create request")
 		require.NotEmpty(t, req.Header.Get(tracing.RequestIDHeader), "expected an empty request ID on the context to be replaced with a generated one")
 	})
+}
+
+// The User-Agent identifies the client and the version of Honu it was built from.
+func TestUserAgent(t *testing.T) {
+	cli, err := client.New("honu://localhost:3264")
+	require.NoError(t, err, "could not create api client")
+
+	req, err := cli.(*client.APIv1).NewRequest(context.Background(), http.MethodGet, "/v1/status", nil, nil)
+	require.NoError(t, err, "could not create request")
+	require.Equal(t, "HonuDB API Client/"+pkg.Version(false), req.Header.Get("User-Agent"), "expected the user agent to carry the version of the client")
 }
 
 type testServerConfig struct {
 	expectedMethod string
 	expectedPath   string
 	statusCode     int
-	fixture        interface{}
+	fixture        any
 }
 
-func testServer(t *testing.T, conf *testServerConfig) (*httptest.Server, api.Client) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func testServer(t *testing.T, conf *testServerConfig) (*httptest.Server, client.Client) {
+	ts := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != conf.expectedMethod {
 			http.Error(w, fmt.Sprintf("expected method %s got %s", conf.expectedMethod, r.Method), http.StatusExpectationFailed)
 			return
@@ -92,15 +104,12 @@ func testServer(t *testing.T, conf *testServerConfig) (*httptest.Server, api.Cli
 		json.NewEncoder(w).Encode(conf.fixture)
 	}))
 
-	// Ensure the server is closed when the test is complete
-	t.Cleanup(ts.Close)
-
-	client, err := api.New(ts.URL)
+	cli, err := client.New(dsnFor(ts, client.TLSDisable))
 	require.NoError(t, err, "could not create api client")
-	return ts, client
+	return ts, cli
 }
 
-func loadFixture(path string, v interface{}) (err error) {
+func loadFixture(path string, v any) (err error) {
 	var f *os.File
 	if f, err = os.Open(path); err != nil {
 		return err
