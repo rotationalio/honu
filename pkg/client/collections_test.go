@@ -1,27 +1,20 @@
 package client_test
 
 import (
-	"context"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
-	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/honutest"
 	"go.rtnl.ai/honu/pkg/lani"
-	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
-	"go.rtnl.ai/honu/pkg/server"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/ulid"
-	"go.rtnl.ai/x/region"
 )
 
 // The collection methods create, list, retrieve, update, and drop collections on a
@@ -30,8 +23,7 @@ import (
 func TestCollections(t *testing.T) {
 	for _, format := range []mime.MIME{mime.HONU, mime.MSGPACK, mime.JSON} {
 		t.Run(format.String(), func(t *testing.T) {
-			cli, err := client.New(startHonu(t), client.WithFormat(format))
-			require.NoError(t, err, "could not create the client")
+			cli := honutest.New(t).Client(t, client.WithFormat(format))
 			ctx := t.Context()
 
 			list, err := cli.ListCollections(ctx)
@@ -118,41 +110,6 @@ func requireStatusError(t *testing.T, err error, expected *api.StatusError) {
 	require.True(t, errors.As(err, &serr), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, serr.Code, "expected the status code of %v", expected)
 	require.Equal(t, expected.Reply.Error, serr.Reply.Error, "expected the error message of %v", expected)
-}
-
-// Starts a Honu server on a random local port with its data in a temporary directory,
-// and returns its DSN. The server is shut down when the test ends.
-//
-// TODO: replace with pkg/honutest (step 6 of sc-42036).
-func startHonu(t *testing.T) string {
-	t.Helper()
-	conf := config.Config{
-		Config:       logger.Config{LogLevel: logger.LevelDecoder(logger.LevelError)},
-		PID:          8,
-		Region:       region.DEVELOPMENT,
-		BindAddr:     "127.0.0.1:0",
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 5 * time.Second,
-		IdleTimeout:  5 * time.Second,
-		Store:        config.StoreConfig{DataPath: filepath.Join(t.TempDir(), "honu.db")},
-	}
-
-	srv, err := server.New(&conf)
-	require.NoError(t, err, "could not create the honu server")
-
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve() }()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(ctx)
-		<-served
-	})
-
-	require.Eventually(t, func() bool { return srv.URL() != "" }, 5*time.Second, 10*time.Millisecond, "expected the server to start")
-	u, err := url.Parse(srv.URL())
-	require.NoError(t, err, "could not parse the server url")
-	return "honu://" + u.Host + "?tlsmode=disable"
 }
 
 // The list of collections is received as lani frames by default and as a JSON array

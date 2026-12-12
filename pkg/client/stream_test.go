@@ -15,6 +15,7 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/honutest"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -259,23 +260,21 @@ func TestStreamStopsEarly(t *testing.T) {
 
 // A list of objects is streamed from a Honu server, ending with its status frame.
 func TestStreamFromServer(t *testing.T) {
-	uri := startHonu(t)
-	cli, err := client.New(uri)
-	require.NoError(t, err, "could not create the client")
+	srv := honutest.New(t)
+	cli := srv.Client(t)
 
-	_, err = cli.CreateCollection(t.Context(), &metadata.Collection{Name: "ducks"})
+	_, err := cli.CreateCollection(t.Context(), &metadata.Collection{Name: "ducks"})
 	require.NoError(t, err, "could not create the collection")
 
 	// Objects are created with plain HTTP until the client has object methods. Each
 	// request has its own connection, so that no idle connection delays the shutdown of
 	// the server (see golang/go#22682).
 	poster := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	base := "http://" + strings.TrimSuffix(strings.TrimPrefix(uri, "honu://"), "?tlsmode=disable")
 	created := make(map[ulid.ULID]string)
 	for i := range 5 {
 		oid := ulid.MakeSecure()
 		doc := fmt.Sprintf(`{"duck":%d}`, i)
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/collections/ducks/objects", strings.NewReader(doc))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL()+"/v1/collections/ducks/objects", strings.NewReader(doc))
 		require.NoError(t, err, "could not create the request for an object")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(api.HeaderObjectID, oid.String())
