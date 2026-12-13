@@ -70,7 +70,9 @@ func (b *Bucket) Delete(key []byte, oid ulid.ULID) error {
 	return b.bkt.Delete(b.entry(key, oid))
 }
 
-// Exact returns the objects that have the key.
+// Exact returns the objects that have the key. Exact, Prefix, and Range return every
+// matching object ID in one slice, copied out of the bbolt memory map, rather than a
+// cursor over the index.
 func (b *Bucket) Exact(key []byte) ([]ulid.ULID, error) {
 	if b.unique {
 		value := b.bkt.Get(key)

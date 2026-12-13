@@ -19,8 +19,9 @@ import (
 // match yields every object in the index (see options.Match).
 //
 // The index and the objects are read in the transaction of the collection, so a query
-// never yields a deleted object or an entry that has no object. The matching object
-// IDs are read when Query is called; the objects are read as the iterator moves.
+// never yields a deleted object or an entry that has no object. Every matching object
+// ID is read into memory when Query is called (see Lookup for why), and the objects are
+// read from the collection bucket as the iterator moves.
 //
 // If the query cannot run, the iterator is empty and its Error is ErrNoIndex for an
 // unknown index, ErrInvalidMatch wrapping the validation error of the match if it sets
