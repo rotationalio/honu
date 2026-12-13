@@ -1,6 +1,0 @@
----
-header:
-  - name: GitHub
-    ref: https://go.rtnl.ai/honu
-    icon: gdoc_github
-    external: true

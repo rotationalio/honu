@@ -1,0 +1,106 @@
+/*
+ * HonuDB brand colors, sampled from static/logo.png, which shades from green at the
+ * top to blue and navy at the bottom.
+ *
+ * Hextra derives its whole primary palette (primary-50 to primary-900) from the
+ * --primary-* variables. Links and buttons use primary-600, which is 90% of the
+ * primary lightness, so the lightness below is chosen for the contrast of links on
+ * the page background (WCAG AA is 4.5:1 for body text):
+ *
+ * - Light mode: the logo blue (#2771a4), links #236795 on white, 6.1:1.
+ * - Dark mode: a lighter blue, links #3b94cf on #111, 5.7:1.
+ */
+:root {
+  --primary-hue: 204deg;
+  --primary-saturation: 62%;
+  --primary-lightness: 40%;
+
+  --honu-green: #1c8e72;
+  --honu-blue: #2771a4;
+  --honu-navy: #1a3e6e;
+  --honu-green-tint: rgb(28 142 114 / 0.15);
+  --honu-blue-tint: rgb(39 113 164 / 0.15);
+}
+
+.dark {
+  --primary-hue: 204deg;
+  --primary-saturation: 61%;
+  --primary-lightness: 58%;
+
+  --honu-green: hsl(165deg 67% 45%); /* #26c099 */
+  --honu-blue: hsl(204deg 61% 58%); /* #53a1d5 */
+  --honu-navy: hsl(214deg 61% 58%); /* #538bd5 */
+  --honu-green-tint: hsl(165deg 67% 45% / 0.15);
+  --honu-blue-tint: hsl(204deg 61% 58% / 0.15);
+}
+
+/*
+ * The lighter dark-mode blue is too light behind the white text of the hero button
+ * (3.3:1), so the button uses darker shades in dark mode, at the lightness of
+ * Hextra's primary-800 (#256a98, 5.8:1 with white text) and primary-900 on hover.
+ * Hextra compiles its palette into each class rather than exposing --color-primary-*
+ * variables, so the shades are computed from --primary-*. Hextra only uses these
+ * two classes on the hero button.
+ */
+.dark .hx\:dark\:bg-primary-600 {
+  background-color: hsl(var(--primary-hue) var(--primary-saturation) calc(var(--primary-lightness) * 0.64));
+}
+
+.dark .hx\:dark\:hover\:bg-primary-700:hover {
+  background-color: hsl(var(--primary-hue) var(--primary-saturation) calc(var(--primary-lightness) * 0.48));
+}
+
+/* Green accent: text highlights and selections. */
+mark {
+  background-color: var(--honu-green-tint);
+  color: inherit;
+  border-radius: 0.2em;
+  padding: 0 0.15em;
+}
+
+::selection {
+  background-color: var(--honu-green-tint);
+}
+
+/* The home page hero: a green to blue headline, as in the logo. */
+.honu-hero-headline h1 {
+  background-image: linear-gradient(90deg, var(--honu-green), var(--honu-blue) 60%, var(--honu-navy));
+}
+
+.dark .honu-hero-headline h1 {
+  background-image: linear-gradient(90deg, var(--honu-green), var(--honu-blue));
+}
+
+.honu-hero-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--honu-green);
+}
+
+/* Feature cards on the home page alternate green and blue glows. */
+.honu-feature-green {
+  background: radial-gradient(ellipse at 50% 100%, var(--honu-green-tint), transparent 70%);
+}
+
+.honu-feature-blue {
+  background: radial-gradient(ellipse at 50% 100%, var(--honu-blue-tint), transparent 70%);
+}
+
+/* The status badges below the hero, in one row. */
+.honu-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.honu-badges img {
+  margin: 0;
+}
+
+/* Show the full text of card subtitles rather than cutting them off at three lines. */
+.hextra-card-subtitle {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}

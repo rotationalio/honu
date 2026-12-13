@@ -8,10 +8,6 @@ This section is primarily for contributors and developers of the HonuDB replicat
 **Design Goal**<br />
 The goal of the database is to provide scalable data retrieval both in terms of number of nodes (e.g. scale to 100s of nodes) and amount of data (hundreds of terabytes). In addition to scale, this database provides data access controls, privacy and provenance, and other security related features. Finally, HonuDB provides artifacts and features to support the training and inference model lifecycle. In short, HonuDB is a distributed data governance database for machine learning and artificial intelligence workloads.
 
-**On This Page**
-
-{{< toc >}}
-
 ## System Diagram
 
 

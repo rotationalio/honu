@@ -41,6 +41,8 @@ replication  to quickly replicate collections across multiple nodes.
 - Lists in `cspell.json` should be ordered alphabetically.
 - Use the `readable-prose` skill for creating documentation.
 - User documentation should be added to the Hugo site in `docs/`
+- Read `docs/DESIGN.md` before changing the website's styles or colors, and update it
+  when they change.
 - Developer documentation with general instructions, information, and setup should be
   placed in `README.md`, deeper information such as architecture descriptions, 
   requirements and decisions, etc. should be added to the Hugo site in `docs/`

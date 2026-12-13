@@ -1,6 +1,7 @@
 ---
 title: News
-type: posts
+type: blog
 weight: 10
-geekdocHidden: true
+sidebar:
+  exclude: true
 ---
