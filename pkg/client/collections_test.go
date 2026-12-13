@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/honutest"
@@ -17,99 +16,131 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
-// The collection methods create, list, retrieve, update, and drop collections on a
-// Honu server, in lani (the default), in msgpack (which collections do not support, so
-// they fall back to JSON), and in JSON.
-func TestCollections(t *testing.T) {
-	for _, format := range []mime.MIME{mime.HONU, mime.MSGPACK, mime.JSON} {
-		t.Run(format.String(), func(t *testing.T) {
-			cli := honutest.New(t).Client(t, client.WithFormat(format))
-			ctx := t.Context()
-
-			list, err := cli.ListCollections(ctx)
-			require.NoError(t, err, "could not list the collections of an empty server")
-			require.Empty(t, list, "expected no collections on a new server")
-
-			// Create
-			ducks, err := cli.CreateCollection(ctx, &metadata.Collection{Name: "ducks"})
-			require.NoError(t, err, "could not create the ducks collection")
-			require.Equal(t, "ducks", ducks.Name, "expected the name of the created collection")
-			require.False(t, ducks.ID.IsZero(), "expected the server to assign the collection ID")
-			require.NotNil(t, ducks.Version, "expected the created collection to have a version")
-			require.Equal(t, uint32(8), ducks.Version.Scalar.PID, "expected the version to be stamped with the PID of the server")
-
-			cafe, err := cli.CreateCollection(ctx, &metadata.Collection{Name: "café"})
-			require.NoError(t, err, "could not create a collection whose name must be escaped in a path")
-
-			_, err = cli.CreateCollection(ctx, &metadata.Collection{Name: "ducks"})
-			requireStatusError(t, err, errors.ErrCollectionExists)
-
-			// List
-			list, err = cli.ListCollections(ctx)
-			require.NoError(t, err, "could not list the collections")
-			names := make([]string, 0, len(list))
-			for _, c := range list {
-				names = append(names, c.Name)
-			}
-			slices.Sort(names)
-			require.Equal(t, []string{"café", "ducks"}, names, "expected the created collections")
-
-			// Retrieve by name and by ID
-			for _, identifier := range []string{"ducks", ducks.ID.String()} {
-				retrieved, err := cli.RetrieveCollection(ctx, identifier)
-				require.NoError(t, err, "could not retrieve the collection by %q", identifier)
-				require.Equal(t, ducks.ID, retrieved.ID, "expected the collection retrieved by %q", identifier)
-				require.Equal(t, ducks.Version.Scalar, retrieved.Version.Scalar, "expected the version of the collection retrieved by %q", identifier)
-				require.True(t, ducks.Version.Created.Equal(retrieved.Version.Created), "expected the creation time of the version retrieved by %q", identifier)
-			}
-
-			retrieved, err := cli.RetrieveCollection(ctx, "café")
-			require.NoError(t, err, "could not retrieve the collection by an escaped name")
-			require.Equal(t, cafe.ID, retrieved.ID, "expected the collection with the escaped name")
-
-			_, err = cli.RetrieveCollection(ctx, "geese")
-			requireStatusError(t, err, errors.ErrNoCollection)
-
-			// Update by name and by ID
-			owner := ulid.MakeSecure()
-			updated, err := cli.UpdateCollection(ctx, &metadata.Collection{Name: "ducks", Owner: owner, Permissions: 6})
-			require.NoError(t, err, "could not update the collection by name")
-			require.Equal(t, owner, updated.Owner, "expected the owner to be updated")
-			require.Equal(t, uint8(6), updated.Permissions, "expected the permissions to be updated")
-			require.Equal(t, ducks.Version.Scalar.VID+1, updated.Version.Scalar.VID, "expected the update to write the next version")
-
-			updated, err = cli.UpdateCollection(ctx, &metadata.Collection{ID: ducks.ID, Owner: owner, Permissions: 4})
-			require.NoError(t, err, "could not update the collection by ID")
-			require.Equal(t, uint8(4), updated.Permissions, "expected the permissions to be updated by ID")
-			require.Equal(t, "ducks", updated.Name, "expected the name to be kept")
-
-			_, err = cli.UpdateCollection(ctx, &metadata.Collection{ID: ducks.ID, Name: "geese"})
-			requireStatusError(t, err, errors.ErrNameImmutable)
-
-			_, err = cli.UpdateCollection(ctx, &metadata.Collection{Name: "geese"})
-			requireStatusError(t, err, errors.ErrNoCollection)
-
-			// Delete
-			require.NoError(t, cli.DeleteCollection(ctx, "ducks"), "could not drop the collection")
-			_, err = cli.RetrieveCollection(ctx, "ducks")
-			requireStatusError(t, err, errors.ErrNoCollection)
-			requireStatusError(t, cli.DeleteCollection(ctx, "ducks"), errors.ErrNoCollection)
-
-			require.NoError(t, cli.DeleteCollection(ctx, cafe.ID.String()), "could not drop the collection by ID")
-			list, err = cli.ListCollections(ctx)
-			require.NoError(t, err, "could not list the collections")
-			require.Empty(t, list, "expected the dropped collections not to be listed")
-		})
-	}
+// Creates the collection with the client, failing the test if it cannot be created.
+func (s *clientSuite) createCollection(cli client.Client, name string) *metadata.Collection {
+	collection, err := cli.CreateCollection(s.T().Context(), &metadata.Collection{Name: name})
+	s.Require().NoError(err, "could not create the %q collection", name)
+	return collection
 }
 
-// Requires that the error is the reply of the status error.
-func requireStatusError(t *testing.T, err error, expected *api.StatusError) {
-	t.Helper()
-	serr := &api.StatusError{}
-	require.True(t, errors.As(err, &serr), "expected %v to be a status error", err)
-	require.Equal(t, expected.Code, serr.Code, "expected the status code of %v", expected)
-	require.Equal(t, expected.Reply.Error, serr.Reply.Error, "expected the error message of %v", expected)
+// A created collection has the ID and version that the server assigned, and its name,
+// which must be unique, may need to be escaped in a path.
+func (s *clientSuite) TestCreateCollection() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+
+		ducks := s.createCollection(cli, "ducks")
+		require.Equal("ducks", ducks.Name, "expected the name of the created collection")
+		require.False(ducks.ID.IsZero(), "expected the server to assign the collection ID")
+		require.NotNil(ducks.Version, "expected the created collection to have a version")
+		require.Equal(uint32(honutest.PID), ducks.Version.Scalar.PID, "expected the version to be stamped with the PID of the server")
+
+		cafe := s.createCollection(cli, "café")
+		require.Equal("café", cafe.Name, "expected a collection whose name must be escaped in a path")
+
+		_, err := cli.CreateCollection(s.T().Context(), &metadata.Collection{Name: "ducks"})
+		requireStatusError(s.T(), err, errors.ErrCollectionExists)
+	})
+}
+
+// Every collection on the server is listed.
+func (s *clientSuite) TestListCollections() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		list, err := cli.ListCollections(ctx)
+		require.NoError(err, "could not list the collections of an empty server")
+		require.Empty(list, "expected no collections on an empty server")
+
+		s.createCollection(cli, "ducks")
+		s.createCollection(cli, "café")
+
+		list, err = cli.ListCollections(ctx)
+		require.NoError(err, "could not list the collections")
+		names := make([]string, 0, len(list))
+		for _, c := range list {
+			names = append(names, c.Name)
+		}
+		slices.Sort(names)
+		require.Equal([]string{"café", "ducks"}, names, "expected the created collections")
+	})
+}
+
+// A collection is retrieved by its name, including a name that must be escaped, or by
+// its ID.
+func (s *clientSuite) TestRetrieveCollection() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		ducks := s.createCollection(cli, "ducks")
+		cafe := s.createCollection(cli, "café")
+
+		for _, identifier := range []string{"ducks", ducks.ID.String()} {
+			retrieved, err := cli.RetrieveCollection(ctx, identifier)
+			require.NoError(err, "could not retrieve the collection by %q", identifier)
+			require.Equal(ducks.ID, retrieved.ID, "expected the collection retrieved by %q", identifier)
+			require.Equal(ducks.Version.Scalar, retrieved.Version.Scalar, "expected the version of the collection retrieved by %q", identifier)
+			require.True(ducks.Version.Created.Equal(retrieved.Version.Created), "expected the creation time of the version retrieved by %q", identifier)
+		}
+
+		retrieved, err := cli.RetrieveCollection(ctx, "café")
+		require.NoError(err, "could not retrieve the collection by an escaped name")
+		require.Equal(cafe.ID, retrieved.ID, "expected the collection with the escaped name")
+
+		_, err = cli.RetrieveCollection(ctx, "geese")
+		requireStatusError(s.T(), err, errors.ErrNoCollection)
+	})
+}
+
+// A collection is updated by its name or by its ID, and its name cannot be changed.
+func (s *clientSuite) TestUpdateCollection() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		ducks := s.createCollection(cli, "ducks")
+		owner := ulid.MakeSecure()
+
+		updated, err := cli.UpdateCollection(ctx, &metadata.Collection{Name: "ducks", Owner: owner, Permissions: 6})
+		require.NoError(err, "could not update the collection by name")
+		require.Equal(owner, updated.Owner, "expected the owner to be updated")
+		require.Equal(uint8(6), updated.Permissions, "expected the permissions to be updated")
+		require.Equal(ducks.Version.Scalar.VID+1, updated.Version.Scalar.VID, "expected the update to write the next version")
+
+		updated, err = cli.UpdateCollection(ctx, &metadata.Collection{ID: ducks.ID, Owner: owner, Permissions: 4})
+		require.NoError(err, "could not update the collection by ID")
+		require.Equal(uint8(4), updated.Permissions, "expected the permissions to be updated by ID")
+		require.Equal("ducks", updated.Name, "expected the name to be kept")
+
+		_, err = cli.UpdateCollection(ctx, &metadata.Collection{ID: ducks.ID, Name: "geese"})
+		requireStatusError(s.T(), err, errors.ErrNameImmutable)
+
+		_, err = cli.UpdateCollection(ctx, &metadata.Collection{Name: "geese"})
+		requireStatusError(s.T(), err, errors.ErrNoCollection)
+	})
+}
+
+// A collection is dropped by its name or by its ID, and is then not found.
+func (s *clientSuite) TestDeleteCollection() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		s.createCollection(cli, "ducks")
+		cafe := s.createCollection(cli, "café")
+
+		require.NoError(cli.DeleteCollection(ctx, "ducks"), "could not drop the collection by name")
+		_, err := cli.RetrieveCollection(ctx, "ducks")
+		requireStatusError(s.T(), err, errors.ErrNoCollection)
+		requireStatusError(s.T(), cli.DeleteCollection(ctx, "ducks"), errors.ErrNoCollection)
+
+		require.NoError(cli.DeleteCollection(ctx, cafe.ID.String()), "could not drop the collection by ID")
+		list, err := cli.ListCollections(ctx)
+		require.NoError(err, "could not list the collections")
+		require.Empty(list, "expected the dropped collections not to be listed")
+	})
 }
 
 // The list of collections is received as lani frames by default and as a JSON array

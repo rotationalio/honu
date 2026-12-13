@@ -16,4 +16,5 @@ var (
 	ErrUnknownFrame          = errors.New("the stream has a frame of an unknown kind")
 	ErrTrailingFrames        = errors.New("the stream has data after its status frame")
 	ErrStreamClosed          = errors.New("the stream is closed")
+	ErrMissingObjectID       = errors.New("the metadata of the object must have the object ID to update it")
 )

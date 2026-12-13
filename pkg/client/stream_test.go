@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
-	"go.rtnl.ai/honu/pkg/honutest"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -259,52 +257,40 @@ func TestStreamStopsEarly(t *testing.T) {
 }
 
 // A list of objects is streamed from a Honu server, ending with its status frame.
-func TestStreamFromServer(t *testing.T) {
-	srv := honutest.New(t)
-	cli := srv.Client(t)
+func (s *clientSuite) TestStreamFromServer() {
+	require := s.Require()
+	ctx := s.T().Context()
+	cli := s.client().(*client.APIv1)
+	s.createCollection(cli, "ducks")
 
-	_, err := cli.CreateCollection(t.Context(), &metadata.Collection{Name: "ducks"})
-	require.NoError(t, err, "could not create the collection")
-
-	// Objects are created with plain HTTP until the client has object methods. Each
-	// request has its own connection, so that no idle connection delays the shutdown of
-	// the server (see golang/go#22682).
-	poster := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	created := make(map[ulid.ULID]string)
 	for i := range 5 {
-		oid := ulid.MakeSecure()
 		doc := fmt.Sprintf(`{"duck":%d}`, i)
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL()+"/v1/collections/ducks/objects", strings.NewReader(doc))
-		require.NoError(t, err, "could not create the request for an object")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(api.HeaderObjectID, oid.String())
-
-		rep, err := poster.Do(req)
-		require.NoError(t, err, "could not create an object")
-		rep.Body.Close()
-		require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the object to be created")
-		created[oid] = doc
+		meta := s.createObject(cli, "ducks", &client.Object{
+			Metadata: &metadata.Metadata{ObjectID: ulid.MakeSecure(), MIME: "application/json"},
+			Data:     []byte(doc),
+		})
+		created[meta.ObjectID] = doc
 	}
 
-	v1 := cli.(*client.APIv1)
-	req, err := v1.NewRequest(t.Context(), http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
-	require.NoError(t, err, "could not create the request")
-	stream, err := v1.Stream(req)
-	require.NoError(t, err, "could not start the stream")
+	req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
+	require.NoError(err, "could not create the request")
+	stream, err := cli.Stream(req)
+	require.NoError(err, "could not start the stream")
 
 	streamed := make(map[ulid.ULID]string)
 	for obj, err := range stream.Objects() {
-		require.NoError(t, err, "expected the stream to end without an error")
+		require.NoError(err, "expected the stream to end without an error")
 
 		meta, err := obj.Metadata()
-		require.NoError(t, err, "could not decode the metadata of a streamed object")
+		require.NoError(err, "could not decode the metadata of a streamed object")
 		data, err := obj.Data()
-		require.NoError(t, err, "could not decode the document of a streamed object")
+		require.NoError(err, "could not decode the document of a streamed object")
 		streamed[meta.ObjectID] = string(data)
 	}
 
-	require.Equal(t, created, streamed, "expected every created object in the stream")
-	require.Equal(t, &api.StreamStatus{Code: 200, Count: 5}, stream.Status(), "expected the status frame of a complete stream")
+	require.Equal(created, streamed, "expected every created object in the stream")
+	require.Equal(&api.StreamStatus{Code: 200, Count: 5}, stream.Status(), "expected the status frame of a complete stream")
 }
 
 // Opens a stream of the objects in a collection from the test server.

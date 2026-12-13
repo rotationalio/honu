@@ -8,6 +8,8 @@
     "honudb",
     "lani",
     "slugified",
+    "subtest",
+    "subtests",
     "ulid",
     "ULID",
     "ulids",
@@ -15,19 +17,20 @@
     "uvarint"
   ],
   "ignoreWords": [
-    "honuagent",
     "berrors",
-    "cerrs",
-    "sysid",
-    "colnameidx",
     "cbckt",
-    "ibckt",
-    "tdata",
-    "tkey",
-    "staticcheck",
+    "cerrs",
+    "colnameidx",
     "healthz",
+    "honuagent",
+    "honutest",
+    "ibckt",
     "livez",
-    "readyz"
+    "readyz",
+    "staticcheck",
+    "sysid",
+    "tdata",
+    "tkey"
   ],
   "ignorePaths": [
     "go.mod",
