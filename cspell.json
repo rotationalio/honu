@@ -28,7 +28,6 @@
     "WCAG"
   ],
   "ignoreWords": [
-    "AAEC",
     "berrors",
     "cbckt",
     "cerrs",
@@ -49,6 +48,7 @@
     "livez",
     "mimetypes",
     "msgp",
+    "oids",
     "protodelim",
     "pyhonu",
     "readyz",

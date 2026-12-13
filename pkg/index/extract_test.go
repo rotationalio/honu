@@ -128,6 +128,7 @@ func TestDocumentKeys(t *testing.T) {
 // bytes are strings, integers must be whole numbers in range, and floats accept any
 // number.
 func TestDocumentKeysJSONTypes(t *testing.T) {
+	// cSpell:ignore AAEC
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType

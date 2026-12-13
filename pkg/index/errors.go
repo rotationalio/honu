@@ -8,12 +8,15 @@ import (
 )
 
 var (
+	ErrCorruptEntry         = errors.New("index entry does not hold an object id")
 	ErrInvalidFloat         = errors.New("NaN cannot be indexed")
 	ErrMalformedDocument    = errors.New("document cannot be parsed for indexing")
 	ErrNoPrefix             = errors.New("prefix lookups are only supported on string and blob fields")
 	ErrTimeRange            = errors.New("time cannot be indexed outside of the range of int64 unix nanoseconds")
 	ErrUnindexableMIME      = errors.New("only json and msgpack documents can be indexed")
+	ErrUniqueViolation      = errors.New("another object already has the value of the unique index")
 	ErrUnsupportedFieldType = errors.New("field type cannot be indexed")
+	ErrUnsupportedIndexType = errors.New("index type is not supported")
 	ErrValueType            = errors.New("value does not match the type of the indexed field")
 )
 
