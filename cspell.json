@@ -28,6 +28,7 @@
     "WCAG"
   ],
   "ignoreWords": [
+    "AAEC",
     "berrors",
     "cbckt",
     "cerrs",
@@ -44,6 +45,7 @@
     "honutest",
     "ibckt",
     "imfing",
+    "Intf",
     "livez",
     "mimetypes",
     "msgp",

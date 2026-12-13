@@ -154,7 +154,7 @@ func TestValueTypeError(t *testing.T) {
 	require.ErrorAs(t, err, &target, "the error must expose the field type and the value")
 	require.Equal(t, metadata.IntField, target.FieldType, "the error must report the field type")
 	require.Equal(t, "42", target.Value, "the error must report the value")
-	require.EqualError(t, err, "value does not have the go type of the indexed field: string is not a INT value", "the message must name the go type and the field type")
+	require.EqualError(t, err, "value does not match the type of the indexed field: string is not a INT value", "the message must name the go type and the field type")
 }
 
 func TestEncodePrefix(t *testing.T) {

@@ -9,15 +9,19 @@ import (
 
 var (
 	ErrInvalidFloat         = errors.New("NaN cannot be indexed")
+	ErrMalformedDocument    = errors.New("document cannot be parsed for indexing")
 	ErrNoPrefix             = errors.New("prefix lookups are only supported on string and blob fields")
 	ErrTimeRange            = errors.New("time cannot be indexed outside of the range of int64 unix nanoseconds")
+	ErrUnindexableMIME      = errors.New("only json and msgpack documents can be indexed")
 	ErrUnsupportedFieldType = errors.New("field type cannot be indexed")
-	ErrValueType            = errors.New("value does not have the go type of the indexed field")
+	ErrValueType            = errors.New("value does not match the type of the indexed field")
 )
 
-// ValueTypeError reports a value that does not have the Go type of the field type it
-// is indexed as. It wraps ErrValueType, so errors.Is(err, ErrValueType) reports it, and
-// errors.As retrieves the field type and the value.
+// ValueTypeError reports a value that cannot be indexed as its field type: a Go value
+// passed to EncodeKey that does not have the field type's Go type, or a document value
+// that cannot be converted to it, such as a string that is not a ULID. It wraps
+// ErrValueType, so errors.Is(err, ErrValueType) reports it, and errors.As retrieves the
+// field type and the value.
 type ValueTypeError struct {
 	FieldType metadata.FieldType
 	Value     any
