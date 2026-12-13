@@ -149,7 +149,7 @@ func TestQueryIndex(t *testing.T) {
 			{"ValueAndPrefix", "tag", url.Values{"value": {"a"}, "prefix": {"a"}}, http.StatusBadRequest, "specify only one of value or prefix: at most one of these fields may be specified", api.ErrorDetail{{Field: "value or prefix", Error: "at most one of these fields may be specified"}}},
 			{"PrefixAndRange", "tag", url.Values{"prefix": {"a"}, "end": {"b"}}, http.StatusBadRequest, "specify only one of prefix or end: at most one of these fields may be specified", api.ErrorDetail{{Field: "prefix or end", Error: "at most one of these fields may be specified"}}},
 			{"PrefixOnInt", "length", url.Values{"prefix": {"1"}}, http.StatusBadRequest, `index "length": prefix lookups are only supported on string and blob fields`, nil},
-			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, errors.ErrInvalidDataFlag.Message, nil},
+			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, "invalid field data: data must be true or false", api.ErrorDetail{{Field: "data", Error: errors.ErrInvalidDataFlag.Message}}},
 		}
 
 		for _, tc := range tests {

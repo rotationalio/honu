@@ -162,6 +162,31 @@ func (o *Index) ReadFrom(r io.Reader) (int64, error) {
 	return lani.ReadFrom(r, o)
 }
 
+// Validate returns ValidationErrors that list every field of the index that prevents
+// it from being created: a name that is not a valid identifier (see ValidateName), a
+// type other than UNIQUE or INDEX, or a field that does not have a dot path name and a
+// type that can be indexed. errors.Is reports ErrIndexType and ErrIndexField.
+func (o *Index) Validate() error {
+	return errors.ValidationError(nil, o.validate()...)
+}
+
+// Returns the field errors of the index, named by the fields of the index.
+func (o *Index) validate() (fields []*errors.FieldError) {
+	var err error
+	if err = ValidateName(o.Name); err != nil {
+		fields = append(fields, errors.InvalidField("name", err))
+	}
+
+	if o.Type != UNIQUE && o.Type != INDEX {
+		fields = append(fields, errors.InvalidField("type", errors.ErrIndexType))
+	}
+
+	if !o.Field.indexable() {
+		fields = append(fields, errors.InvalidField("field", errors.ErrIndexField))
+	}
+	return fields
+}
+
 // ParseIndexType parses the name of an index type, ignoring case and surrounding space.
 // ErrUnknownIndexType is returned if the name is not an index type.
 func ParseIndexType(s string) (IndexType, error) {

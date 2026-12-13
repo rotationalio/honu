@@ -237,3 +237,32 @@ func TestFieldErrorWithoutVerb(t *testing.T) {
 	err := &errors.FieldError{Field: "value or prefix", Issue: "at most one of these fields may be specified"}
 	require.EqualError(t, err, "value or prefix: at most one of these fields may be specified", "a decoded field error is the field and the issue")
 }
+
+// Checks that an invalid field's issue is the message of its error without the status
+// code, and that errors.Is reports the error through the field and the validation
+// errors.
+func TestInvalidField(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		issue string
+	}{
+		{"StatusError", errors.ErrEmptyName, "identifier names cannot be empty"},
+		{"WrappedStatusError", errors.Fmt("%w: invalid character ' ' at position 3", errors.ErrNameChar), "identifier names cannot contain spaces or punctuation: invalid character ' ' at position 3"},
+		{"PlainError", errors.New("not a turtle"), "not a turtle"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			field := errors.InvalidField("name", tc.err)
+			require.Equal(t, "name", field.Field, "the field error must name the field")
+			require.Equal(t, tc.issue, field.Issue, "the issue must be the message of the error without the status code")
+			require.EqualError(t, field, "invalid field name: "+tc.issue, "the message must summarize the field and the issue")
+			require.ErrorIs(t, field, tc.err, "errors.Is must report the error through the field error")
+
+			verrs := errors.ValidationError(nil, errors.MissingField("id"), field)
+			require.ErrorIs(t, verrs, tc.err, "errors.Is must report the error through the validation errors")
+			require.Equal(t, http.StatusBadRequest, errors.StatusCode(verrs), "the validation errors must be a 400 rather than the code of a field's error")
+		})
+	}
+}

@@ -26,6 +26,7 @@ func TestParseListOptions(t *testing.T) {
 		tombstones bool
 		destroyed  bool
 		err        error
+		fields     []string
 	}{
 		{name: "Default", query: ""},
 		{name: "Start", query: "start=" + start.String(), start: start},
@@ -33,10 +34,11 @@ func TestParseListOptions(t *testing.T) {
 		{name: "Destroyed", query: "destroyed=1", destroyed: true},
 		{name: "Both", query: "tombstones=true&destroyed=TRUE", tombstones: true, destroyed: true},
 		{name: "False", query: "tombstones=false&destroyed=0"},
-		{name: "InvalidStart", query: "start=duck", err: errors.ErrInvalidObjectID},
-		{name: "ZeroStart", query: "start=" + ulid.Zero.String(), err: errors.ErrInvalidObjectID},
-		{name: "InvalidTombstones", query: "tombstones=yes", err: errors.ErrInvalidListFlag},
-		{name: "InvalidDestroyed", query: "destroyed=maybe", err: errors.ErrInvalidListFlag},
+		{name: "InvalidStart", query: "start=duck", err: errors.ErrInvalidObjectID, fields: []string{"start"}},
+		{name: "ZeroStart", query: "start=" + ulid.Zero.String(), err: errors.ErrInvalidObjectID, fields: []string{"start"}},
+		{name: "InvalidTombstones", query: "tombstones=yes", err: errors.ErrInvalidListFlag, fields: []string{"tombstones"}},
+		{name: "InvalidDestroyed", query: "destroyed=maybe", err: errors.ErrInvalidListFlag, fields: []string{"destroyed"}},
+		{name: "AllInvalid", query: "start=duck&tombstones=yes&destroyed=maybe", err: errors.ErrInvalidObjectID, fields: []string{"start", "tombstones", "destroyed"}},
 	}
 
 	for _, tc := range tests {
@@ -48,6 +50,14 @@ func TestParseListOptions(t *testing.T) {
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err, "expected the query to be rejected")
 				require.Nil(t, opts, "expected no options with an error")
+
+				var verrs errors.ValidationErrors
+				require.True(t, errors.As(err, &verrs), "invalid parameters must be reported as validation errors")
+				fields := make([]string, 0, len(verrs))
+				for _, verr := range verrs {
+					fields = append(fields, verr.Field)
+				}
+				require.Equal(t, tc.fields, fields, "every invalid parameter must be reported by its name")
 				return
 			}
 

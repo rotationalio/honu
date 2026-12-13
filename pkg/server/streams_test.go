@@ -154,8 +154,13 @@ func TestStreamRoutes(t *testing.T) {
 			}{
 				{name: "NotAcceptable", path: objects, accept: "application/msgpack", err: errors.ErrStreamNotAcceptable},
 				{name: "UnknownAccept", path: objects, accept: "text/csv", err: errors.ErrStreamNotAcceptable},
-				{name: "InvalidStart", path: objects + "?start=duck", err: errors.ErrInvalidObjectID},
-				{name: "InvalidFlag", path: objects + "?tombstones=yes", err: errors.ErrInvalidListFlag},
+				{name: "InvalidStart", path: objects + "?start=duck", err: errors.ValidationError(nil, errors.InvalidField("start", errors.ErrInvalidObjectID))},
+				{name: "InvalidFlag", path: objects + "?tombstones=yes", err: errors.ValidationError(nil, errors.InvalidField("tombstones", errors.ErrInvalidListFlag))},
+				{name: "InvalidStartAndFlags", path: objects + "?start=duck&tombstones=yes&destroyed=maybe", err: errors.ValidationError(nil,
+					errors.InvalidField("start", errors.ErrInvalidObjectID),
+					errors.InvalidField("tombstones", errors.ErrInvalidListFlag),
+					errors.InvalidField("destroyed", errors.ErrInvalidListFlag),
+				)},
 				{name: "NoCollection", path: "/v1/collections/ducklings/objects", err: errors.ErrNoCollection},
 			}
 

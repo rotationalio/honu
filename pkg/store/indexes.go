@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"fmt"
-	"strings"
 
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/errors"
@@ -262,61 +261,12 @@ func diffKeys(prev, next [][]byte) (added, removed [][]byte) {
 // Index Definitions
 //===========================================================================
 
-// Validates the indexes of a new collection and sets their IDs, which are derived from
-// the collection ID and the index name (see IndexID); IDs set by the caller are
-// replaced. Only UNIQUE and INDEX indexes are supported, each index must have a valid
-// name that no other index of the collection has, and its field must have a dot path
-// name and a type that can be indexed.
-func prepareIndexes(collectionID ulid.ULID, indexes []*metadata.Index) (err error) {
-	names := make(map[string]struct{}, len(indexes))
+// Sets the IDs of the indexes of a new collection, which are derived from the
+// collection ID and the index name (see IndexID); IDs set by the caller are replaced.
+// The indexes must already be validated (see metadata.Collection.Validate).
+func setIndexIDs(collectionID ulid.ULID, indexes []*metadata.Index) {
 	for _, idx := range indexes {
-		if idx == nil {
-			return errors.ErrIndexField
-		}
-
-		if err = metadata.ValidateName(idx.Name); err != nil {
-			return err
-		}
-
-		if _, ok := names[idx.Name]; ok {
-			return errors.Fmt("%w: %q", errors.ErrDuplicateIndex, idx.Name)
-		}
-		names[idx.Name] = struct{}{}
-
-		if idx.Type != metadata.UNIQUE && idx.Type != metadata.INDEX {
-			return errors.Fmt("%w: index %q is %s", errors.ErrIndexType, idx.Name, idx.Type)
-		}
-
-		if err = validateIndexField(idx.Field); err != nil {
-			return errors.Fmt("%w: index %q", err, idx.Name)
-		}
-
 		idx.ID = IndexID(collectionID, idx.Name)
-	}
-	return nil
-}
-
-// Returns ErrIndexField unless the field has a name of non-empty keys separated by
-// dots and a type that can be indexed.
-func validateIndexField(field *metadata.Field) error {
-	if field == nil || field.Name == "" {
-		return errors.ErrIndexField
-	}
-
-	for part := range strings.SplitSeq(field.Name, ".") {
-		if part == "" {
-			return errors.ErrIndexField
-		}
-	}
-
-	// Index keys are only defined for these field types (see index.EncodeKey).
-	switch field.Type {
-	case metadata.StringField, metadata.BlobField, metadata.ULIDField, metadata.UUIDField,
-		metadata.IntField, metadata.UIntField, metadata.FloatField, metadata.TimeField,
-		metadata.BoolField:
-		return nil
-	default:
-		return errors.ErrIndexField
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
@@ -713,8 +714,8 @@ func TestObjectRoutes(t *testing.T) {
 					{name: "Tombstone", id: meta.ObjectID, version: "8.3", err: errors.ErrRestoreTombstone},
 					{name: "VersionNotFound", id: meta.ObjectID, version: "8.9", err: errors.ErrVersionNotFound},
 					{name: "NeverStored", id: ulid.MakeSecure(), version: "8.1", err: errors.ErrNotFound},
-					{name: "InvalidVersion", id: meta.ObjectID, version: "8", err: errors.ErrInvalidVersion},
-					{name: "MissingVersion", id: meta.ObjectID, version: "", err: errors.ErrInvalidVersion},
+					{name: "InvalidVersion", id: meta.ObjectID, version: "8", err: errors.ValidationError(nil, errors.InvalidField("version", errors.ErrInvalidVersion))},
+					{name: "MissingVersion", id: meta.ObjectID, version: "", err: errors.ValidationError(nil, errors.MissingField("version"))},
 				}
 
 				for _, tc := range tests {
@@ -780,7 +781,8 @@ func requireStatus(t *testing.T, rep *http.Response, code int) {
 	require.Equal(t, code, rep.StatusCode, "unexpected status code")
 }
 
-// Requires that the response is the JSON reply of the status error.
+// Requires that the response is the JSON reply of the status error, including the
+// error details of any invalid fields.
 func requireError(t *testing.T, rep *http.Response, err error) {
 	t.Helper()
 	expected := &errors.StatusError{}
@@ -790,6 +792,7 @@ func requireError(t *testing.T, rep *http.Response, err error) {
 	reply := &api.Reply{}
 	require.NoError(t, json.Unmarshal(readBody(t, rep), reply), "could not decode the error reply")
 	require.Equal(t, expected.Message, reply.Error, "expected the error message of %v", err)
+	require.Equal(t, render.Reply(expected).ErrorDetail, reply.ErrorDetail, "expected the invalid fields of %v in the error details", err)
 }
 
 // Requires that a HEAD response has the headers of the GET response, except for those

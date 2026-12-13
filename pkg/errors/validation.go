@@ -17,6 +17,19 @@ func IncorrectField(field, issue string) *FieldError {
 	return &FieldError{verb: "invalid field", Field: field, Issue: issue}
 }
 
+// InvalidField reports a field whose value was rejected with err, such as a status
+// error like ErrEmptyName. The issue is the message of err without the status code,
+// and errors.Is reports err through the field error and the ValidationErrors that hold
+// it.
+func InvalidField(field string, err error) *FieldError {
+	issue := err.Error()
+	var serr *StatusError
+	if As(err, &serr) {
+		issue = strings.Replace(issue, serr.Error(), serr.Message, 1)
+	}
+	return &FieldError{verb: "invalid field", Field: field, Issue: issue, err: err}
+}
+
 // ReadOnlyField reports a field that was set but cannot be written by the user.
 func ReadOnlyField(field string) *FieldError {
 	return &FieldError{verb: "read-only field", Field: field, Issue: "this field cannot be written by the user"}
@@ -83,6 +96,7 @@ type FieldError struct {
 	Field string // the name of the field, such as "person.last_name"
 	Issue string // what is wrong with the field, such as "this field is required"
 	verb  string // a summary of the problem that leads the error message
+	err   error  // the error the field was rejected with, if any
 }
 
 // Error returns the summary, the field, and the issue, such as
@@ -93,6 +107,11 @@ func (e *FieldError) Error() string {
 		return fmt.Sprintf("%s: %s", e.Field, e.Issue)
 	}
 	return fmt.Sprintf("%s %s: %s", e.verb, e.Field, e.Issue)
+}
+
+// Unwrap returns the error the field was rejected with, or nil.
+func (e *FieldError) Unwrap() error {
+	return e.err
 }
 
 // Subfield prefixes the field with the name of its parent, and returns the field error.
@@ -153,6 +172,17 @@ func (e ValidationErrors) As(target any) bool {
 		return true
 	}
 	return false
+}
+
+// Unwrap returns the field errors, so that errors.Is reports the errors that the
+// fields were rejected with. errors.As finds the StatusError of the validation errors
+// (see As) before any status error of a field.
+func (e ValidationErrors) Unwrap() []error {
+	errs := make([]error, 0, len(e))
+	for _, field := range e {
+		errs = append(errs, field)
+	}
+	return errs
 }
 
 // Returns the fields joined with commas and "or", such as "foo, bar, or baz".

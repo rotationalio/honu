@@ -255,8 +255,9 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 // This method will set the collection version, ID, creation, and modification time;
 // any data already set in the collection info will be overridden without error.
 //
-// Any indexes defined on the collection are validated and created with the collection
-// (see prepareIndexes); their IDs are derived from the collection ID and their names.
+// Any indexes defined on the collection are validated (see metadata.Collection.Validate)
+// and created with the collection; their IDs are derived from the collection ID and
+// their names.
 // Documents stored in a collection with indexes must be JSON or msgpack.
 // TODO: check permissions and ACLs to ensure the user is allowed to create the collection.
 func (s *Store) New(info *metadata.Collection) (err error) {
@@ -277,9 +278,7 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 
 	// The ID is derived from the name, so the index IDs can be derived before the
 	// transaction begins.
-	if err = prepareIndexes(CollectionID(info.Name), info.Indexes); err != nil {
-		return err
-	}
+	setIndexIDs(CollectionID(info.Name), info.Indexes)
 
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {

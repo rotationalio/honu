@@ -33,14 +33,15 @@ type ListOptions struct {
 
 // ParseListOptions parses the options of an object list from the query of a request:
 // start is the object ID to begin the list at, and tombstones and destroyed are flags
-// that include deleted and destroyed objects (see strconv.ParseBool). ErrInvalidObjectID
-// is returned if start is not an object ID, and ErrInvalidListFlag if a flag is not
-// true or false.
+// that include deleted and destroyed objects (see strconv.ParseBool). ValidationErrors
+// list every parameter that cannot be parsed; errors.Is reports ErrInvalidObjectID for
+// start and ErrInvalidListFlag for a flag that is not true or false.
 func ParseListOptions(query url.Values) (opts *ListOptions, err error) {
+	var fields []*errors.FieldError
 	opts = &ListOptions{}
 	if start := query.Get("start"); start != "" {
 		if opts.Start, err = object.ParseID(start); err != nil {
-			return nil, err
+			fields = append(fields, errors.InvalidField("start", err))
 		}
 	}
 
@@ -55,17 +56,21 @@ func ParseListOptions(query url.Values) (opts *ListOptions, err error) {
 	for _, flag := range flags {
 		if value := query.Get(flag.name); value != "" {
 			if *flag.value, err = strconv.ParseBool(value); err != nil {
-				return nil, errors.ErrInvalidListFlag
+				fields = append(fields, errors.InvalidField(flag.name, errors.ErrInvalidListFlag))
 			}
 		}
+	}
+
+	if err = errors.ValidationError(nil, fields...); err != nil {
+		return nil, err
 	}
 	return opts, nil
 }
 
 // ParseNoData returns true if the query of a request has data=false, which sends
 // objects without their documents. A query without data, or with data=true, sends the
-// documents. ErrInvalidDataFlag is returned if data is not true or false (see
-// strconv.ParseBool).
+// documents. ValidationErrors are returned if data is not true or false (see
+// strconv.ParseBool); errors.Is reports ErrInvalidDataFlag.
 func ParseNoData(query url.Values) (_ bool, err error) {
 	value := query.Get("data")
 	if value == "" {
@@ -74,7 +79,7 @@ func ParseNoData(query url.Values) (_ bool, err error) {
 
 	var data bool
 	if data, err = strconv.ParseBool(value); err != nil {
-		return false, errors.ErrInvalidDataFlag
+		return false, errors.ValidationError(nil, errors.InvalidField("data", errors.ErrInvalidDataFlag))
 	}
 	return !data, nil
 }
