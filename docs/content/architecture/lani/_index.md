@@ -309,7 +309,7 @@ In `types/Field-full.bin`, the ULID field `employer` is:
 ```text
 1a                                  frame size: 26 bytes
 08 656d706c6f796572                 Name: "employer"
-02                                  Type: ULID
+03                                  Type: ULID
 0197d1b130cd4bc712c8f30d09545817    Collection
 ```
 
@@ -319,15 +319,17 @@ Each enumeration is a uint8 code in lani and a name in JSON.
 
 | Code | Encryption algorithm | Compression algorithm | Index type | Field type |
 | ---: | --- | --- | --- | --- |
-| 0 | `PLAINTEXT` | `NONE` | `UNKNOWN` | `STRING` |
-| 1 | `AES256_GCM` | `GZIP` | `UNIQUE` | `BLOB` |
-| 2 | `AES192_GCM` | `COMPRESS` | `INDEX` | `ULID` |
-| 3 | `AES128_GCM` | `DEFLATE` | `FOREIGN_KEY` | `UUID` |
-| 4 | `HMAC_SHA256` | `BROTLI` | `VECTOR` | `INT` |
-| 5 | `RSA_OAEP_SHA512` | | `SEARCH` | `UINT` |
-| 6 | | | `COLUMN` | `FLOAT` |
-| 7 | | | `BLOOM` | `TIME` |
-| 8 | | | | `VECTOR` |
+| 0 | `PLAINTEXT` | `NONE` | `UNKNOWN` | `UNKNOWN` |
+| 1 | `AES256_GCM` | `GZIP` | `UNIQUE` | `STRING` |
+| 2 | `AES192_GCM` | `COMPRESS` | `INDEX` | `BLOB` |
+| 3 | `AES128_GCM` | `DEFLATE` | `FOREIGN_KEY` | `ULID` |
+| 4 | `HMAC_SHA256` | `BROTLI` | `VECTOR` | `UUID` |
+| 5 | `RSA_OAEP_SHA512` | | `SEARCH` | `INT` |
+| 6 | | | `BLOOM` | `UINT` |
+| 7 | | | | `FLOAT` |
+| 8 | | | | `TIME` |
+| 9 | | | | `BOOL` |
+| 10 | | | | `VECTOR` |
 
 ## API types
 
