@@ -1,31 +1,73 @@
 baseURL = 'https://honudb.dev/'
-languageCode = 'en-us'
+locale = 'en-US'
 title = 'HonuDB'
-theme = "hugo-geekdoc"
 
 pluralizeListTitles = false
-
-# Geekdoc required configuration
-# Ensures well formatted code blocks
-pygmentsUseClasses = true
-pygmentsCodeFences = true
 disablePathToLower = true
 enableGitInfo = true
-
-# Required if you want to render robots.txt template
 enableRobotsTXT = true
 
-# Needed for mermaid shortcodes
+[module]
+  [[module.imports]]
+    path = 'github.com/imfing/hextra'
+
 [markup]
   [markup.goldmark.renderer]
-    # Needed for mermaid shortcode or when nesting shortcodes
+    # Allows raw HTML in Markdown, such as the badges on the home page.
     unsafe = true
+  [markup.highlight]
+    noClasses = false
   [markup.tableOfContents]
-    startLevel = 1
-    endLevel = 9
+    startLevel = 2
+    endLevel = 4
 
 [taxonomies]
   tag = "tags"
+
+# The navbar menu.
+[[menu.main]]
+  name = "Documentation"
+  pageRef = "/quickstart"
+  weight = 1
+[[menu.main]]
+  name = "News"
+  pageRef = "/posts"
+  weight = 2
+[[menu.main]]
+  name = "Releases"
+  url = "https://github.com/rotationalio/honu/releases"
+  weight = 3
+[[menu.main]]
+  name = "Search"
+  weight = 4
+  [menu.main.params]
+    type = "search"
+[[menu.main]]
+  name = "GitHub"
+  url = "https://github.com/rotationalio/honu"
+  weight = 5
+  [menu.main.params]
+    icon = "github"
+
+# Links shown below the pages in the sidebar.
+[[menu.sidebar]]
+  identifier = "more"
+  name = "More"
+  weight = 1
+  [menu.sidebar.params]
+    type = "separator"
+[[menu.sidebar]]
+  name = "News"
+  pageRef = "/posts"
+  weight = 2
+[[menu.sidebar]]
+  name = "Releases ↗"
+  url = "https://github.com/rotationalio/honu/releases"
+  weight = 3
+[[menu.sidebar]]
+  name = "View Source ↗"
+  url = "https://github.com/rotationalio/honu"
+  weight = 4
 
 [params]
   description = "HonuDB is the worlds first AI native distributed database that provides data support for both training and inferencing workloads. Designed to scale to hundreds of nodes, HonuDB provides machine learning engineers practical dataset management, a model context protocol, vector search, and annotation references."
@@ -49,99 +91,52 @@ enableRobotsTXT = true
     "socialmedia.png"
   ]
 
-  # (Optional, default 6) Set how many table of contents levels to be showed on page.
-  # Use false to hide ToC, note that 0 will default to 6 (https://gohugo.io/functions/default/)
-  # You can also specify this parameter per page in front matter.
-  geekdocToC = 3
+  externalLinkDecoration = true
+  displayUpdatedDate = false
 
-  # (Optional, default static/brand.svg) Set the path to a logo for the Geekdoc
-  # relative to your 'static/' folder.
-  geekdocLogo = "logo.png"
+  [params.navbar]
+    displayTitle = true
+    displayLogo = true
+    width = "wide"
+    [params.navbar.logo]
+      path = "logo.png"
+      width = 32
+      height = 32
 
-  # (Optional, default false) Render menu from data file in 'data/menu/main.yaml'.
-  # See also https://geekdocs.de/usage/menus/#bundle-menu.
-  geekdocMenuBundle = false
+  [params.theme]
+    default = "system"
+    displayToggle = true
 
-  # (Optional, default false) Collapse all menu entries, can not be overwritten
-  # per page if enabled. Can be enabled per page via 'geekdocCollapseSection'.
-  geekdocCollapseAllSections = true
+  [params.page]
+    width = "normal"
+    [params.page.contextMenu]
+      enable = false
 
-  # (Optional, default true) Show page navigation links at the bottom of each docs page.
-  geekdocNextPrev = true
+  [params.footer]
+    enable = true
+    displayCopyright = true
+    displayPoweredBy = false
+    width = "normal"
 
-  # (Optional, default true) Show a breadcrumb navigation bar at the top of each docs page.
-  # You can also specify this parameter per page in front matter.
-  geekdocBreadcrumb = true
+  [params.search]
+    enable = true
+    type = "flexsearch"
+    [params.search.flexsearch]
+      index = "content"
+      tokenize = "forward"
 
-  # (Optional, default none) Set source repository location. Used for 'Edit page' links.
-  # You can also specify this parameter per page in front matter.
-  geekdocRepo = "https://go.rtnl.ai/honu"
+  [params.editURL]
+    enable = true
+    base = "https://github.com/rotationalio/honu/edit/main/docs/content"
 
-  # (Optional, default none) Enable 'Edit page' links. Requires 'geekdocRepo' param
-  # and the path must point to the parent directory of the 'content' folder.
-  # You can also specify this parameter per page in front matter.
-  geekdocEditPath = "edit/main/docs"
+  [params.toc]
+    displayTags = true
 
-  # (Optional, default false) Show last modification date of the page in the header.
-  # Keep in mind that last modification date works best if `enableGitInfo` is set to true.
-  geekdocPageLastmod = false
+  [params.blog.list]
+    displayTags = true
+    sortBy = "date"
+    sortOrder = "desc"
 
-  # (Optional, default true) Enables search function with flexsearch.
-  # Index is built on the fly and might slow down your website.
-  geekdocSearch = true
-
-  # (Optional, default false) Display search results with the parent folder as prefix. This
-  # option allows you to distinguish between files with the same name in different folders.
-  # NOTE: This parameter only applies when 'geekdocSearch = true'.
-  geekdocSearchShowParent = true
-
-  # (Optional, default none) Add a link to your Legal Notice page to the site footer.
-  # It can be either a remote url or a local file path relative to your content directory.
-  geekdocLegalNotice = "https://rotational.io/terms"
-
-  # (Optional, default none) Add a link to your Privacy Policy page to the site footer.
-  # It can be either a remote url or a local file path relative to your content directory.
-  geekdocPrivacyPolicy = "https://rotational.io/privacy"
-
-  # (Optional, default true) Add an anchor link to headlines.
-  geekdocAnchor = true
-
-  # (Optional, default true) Copy anchor url to clipboard on click.
-  geekdocAnchorCopy = true
-
-  # (Optional, default true) Enable or disable image lazy loading for images rendered
-  # by the 'img' shortcode.
-  geekdocImageLazyLoading = true
-
-  # (Optional, default false) Set HTMl <base> to .Site.Home.Permalink if enabled. It might be required
-  # if a subdirectory is used within Hugos BaseURL.
-  # See https://developer.mozilla.org/de/docs/Web/HTML/Element/base.
-  geekdocOverwriteHTMLBase = false
-
-  # (Optional, default true) Enable or disable the JavaScript based color theme toggle switch. The CSS based
-  # user preference mode still works.
-  geekdocDarkModeToggle = true
-
-  # (Optional, default false) Auto-decrease brightness of images and add a slightly grayscale to avoid
-  # bright spots while using the dark mode.
-  geekdocDarkModeDim = false
-
-  # (Optional, default false) Enforce code blocks to always use the dark color theme.
-  geekdocDarkModeCode = false
-
-  # (Optional, default true) Display a "Back to top" link in the site footer.
-  geekdocBackToTop = true
-
-  # (Optional, default false) Enable or disable adding tags for post pages automatically to the navigation sidebar.
-  geekdocTagsToMenu = true
-
-  # (Optional, default 'title') Configure how to sort file-tree menu entries. Possible options are 'title', 'linktitle',
-  # 'date', 'publishdate', 'expirydate' or 'lastmod'. Every option can be used with a reverse modifier as well
-  # e.g. 'title_reverse'.
-  geekdocFileTreeSortBy = "title"
-
-  # (Optional, default none) Adds a "Content licensed under <license>" line to the footer.
-  # Could be used if you want to define a default license for your content.
-  # [params.geekdocContentLicense]
-  #   name = "CC BY-SA 4.0"
-  #   link = "https://creativecommons.org/licenses/by-sa/4.0/"
+  [params.highlight.copy]
+    enable = true
+    display = "hover"

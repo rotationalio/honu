@@ -1,0 +1,5 @@
+/* Show the full text of card subtitles rather than cutting them off at three lines. */
+.hextra-card-subtitle {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}
