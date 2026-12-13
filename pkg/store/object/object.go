@@ -112,6 +112,28 @@ func (o Object) Data() ([]byte, error) {
 	}
 }
 
+// WithoutData returns a copy of the object with the same metadata and an empty
+// document, such as to send the metadata of objects without their documents. The
+// metadata is copied as it is stored, without being decoded. ErrBadVersion or
+// ErrMalformed is returned if the object cannot be read.
+func (o Object) WithoutData() (_ Object, err error) {
+	if o.StorageVersion() != StorageVersion {
+		return nil, ErrBadVersion
+	}
+
+	var d, b int
+	if d, b = o.dataLength(); d < 0 {
+		return nil, ErrMalformed
+	}
+
+	// The storage version, a zero length document (a one byte uvarint), and the
+	// metadata that followed the document.
+	meta := o[1+b+d:]
+	empty := make(Object, 0, 2+len(meta))
+	empty = append(empty, StorageVersion, 0x00)
+	return append(empty, meta...), nil
+}
+
 // If true the object is a tombstone meaning that the object was deleted at this
 // version. The tombstone flag is read from the version metadata rather than inferred
 // from the data, so an object that stores an empty document is not a tombstone. An

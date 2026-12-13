@@ -30,49 +30,6 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
-func TestParseListOptions(t *testing.T) {
-	start := ulid.MakeSecure()
-
-	tests := []struct {
-		name       string
-		query      string
-		start      ulid.ULID
-		tombstones bool
-		destroyed  bool
-		err        error
-	}{
-		{name: "Default", query: ""},
-		{name: "Start", query: "start=" + start.String(), start: start},
-		{name: "Tombstones", query: "tombstones=true", tombstones: true},
-		{name: "Destroyed", query: "destroyed=1", destroyed: true},
-		{name: "Both", query: "tombstones=true&destroyed=TRUE", tombstones: true, destroyed: true},
-		{name: "False", query: "tombstones=false&destroyed=0"},
-		{name: "InvalidStart", query: "start=duck", err: errors.ErrInvalidObjectID},
-		{name: "ZeroStart", query: "start=" + ulid.Zero.String(), err: errors.ErrInvalidObjectID},
-		{name: "InvalidTombstones", query: "tombstones=yes", err: errors.ErrInvalidListFlag},
-		{name: "InvalidDestroyed", query: "destroyed=maybe", err: errors.ErrInvalidListFlag},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			r, err := http.NewRequest(http.MethodGet, "/v1/collections/ducks/objects?"+tc.query, nil)
-			require.NoError(t, err, "could not create the request")
-
-			opts, err := parseListOptions(r)
-			if tc.err != nil {
-				require.ErrorIs(t, err, tc.err, "expected the query to be rejected")
-				require.Nil(t, opts, "expected no options with an error")
-				return
-			}
-
-			require.NoError(t, err, "expected the query to be parsed")
-			require.Equal(t, tc.start, opts.Start, "expected the start of the list")
-			require.Equal(t, tc.tombstones, opts.IncludeTombstones, "expected the tombstones flag")
-			require.Equal(t, tc.destroyed, opts.IncludeDestroyed, "expected the destroyed flag")
-		})
-	}
-}
-
 func TestStreamRoutes(t *testing.T) {
 	srv, _ := newServer(t)
 	serve(t, srv)

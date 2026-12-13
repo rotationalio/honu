@@ -28,8 +28,12 @@ import (
 // IndexError wrapping ErrIndexLookup if a value cannot be used with the index. The
 // iterator must be released before the transaction ends.
 func (c *Collection) Query(identifier any, match *options.Match) iterator.Iterator {
-	idx, err := c.findIndex(identifier)
-	if err != nil {
+	var (
+		idx *metadata.Index
+		err error
+	)
+
+	if idx, err = c.Index(identifier); err != nil {
 		return iterator.Empty(err)
 	}
 
@@ -59,9 +63,10 @@ func (c *Collection) Query(identifier any, match *options.Match) iterator.Iterat
 	return &queryIterator{bkt: c.bkt, ids: ids}
 }
 
-// Returns the index of the collection with the ID or name. ErrNoIndex is returned if
-// the collection has no such index or the identifier is neither an ID nor a name.
-func (c *Collection) findIndex(identifier any) (*metadata.Index, error) {
+// Index returns the index of the collection with the ID (a ulid.ULID) or name.
+// ErrNoIndex is returned if the collection has no such index or the identifier is
+// neither an ID nor a name.
+func (c *Collection) Index(identifier any) (*metadata.Index, error) {
 	for _, idx := range c.Indexes {
 		switch v := identifier.(type) {
 		case ulid.ULID:

@@ -60,6 +60,7 @@ var (
 	ErrInvalidOwner    = Status(http.StatusBadRequest, "Honu-Owner must be a ULID")
 	ErrInvalidGroup    = Status(http.StatusBadRequest, "Honu-Group must be a ULID")
 	ErrInvalidListFlag = Status(http.StatusBadRequest, "tombstones and destroyed must be true or false")
+	ErrInvalidDataFlag = Status(http.StatusBadRequest, "data must be true or false")
 
 	ErrMissingContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
 	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")

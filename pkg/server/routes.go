@@ -53,6 +53,9 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("PUT /v1/collections/{collectionID}/indexes/{indexID}", s.UpdateIndex)
 	s.addRoute("DELETE /v1/collections/{collectionID}/indexes/{indexID}", s.DeleteIndex)
 
+	// Index queries stream the objects that match a value of the index.
+	s.addRoute("GET /v1/collections/{collectionID}/indexes/{indexID}/objects", s.QueryIndex)
+
 	return nil
 }
 

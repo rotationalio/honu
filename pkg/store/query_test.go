@@ -217,8 +217,8 @@ func TestCollectionQueryErrors(t *testing.T) {
 				require.ErrorIs(t, iter.Error(), tc.err, "the iterator must report why the query cannot run")
 
 				if tc.err == errors.ErrInvalidMatch {
-					var validationErrs api.ValidationErrors
-					require.True(t, errors.As(iter.Error(), &validationErrs), "an invalid match must carry its validation error")
+					var verrs api.ValidationErrors
+					require.True(t, errors.As(iter.Error(), &verrs), "an invalid match must carry its validation error")
 				}
 				return nil
 			})
