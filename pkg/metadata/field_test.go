@@ -32,8 +32,9 @@ func TestField(t *testing.T) {
 
 func TestFieldType(t *testing.T) {
 	testCase := &TestEnumCase{
-		Name: "IndexType",
+		Name: "FieldType",
 		Values: []TestEnum{
+			metadata.UnknownField,
 			metadata.StringField,
 			metadata.BlobField,
 			metadata.ULIDField,
@@ -42,9 +43,11 @@ func TestFieldType(t *testing.T) {
 			metadata.UIntField,
 			metadata.FloatField,
 			metadata.TimeField,
+			metadata.BoolField,
 			metadata.VectorField,
 		},
 		Strings: []string{
+			"UNKNOWN",
 			"STRING",
 			"BLOB",
 			"ULID",
@@ -53,9 +56,10 @@ func TestFieldType(t *testing.T) {
 			"UINT",
 			"FLOAT",
 			"TIME",
+			"BOOL",
 			"VECTOR",
 		},
-		Unknowns: "",
+		Unknowns: "UNKNOWN",
 		ICase:    true,
 		ISpace:   true,
 		Parse:    func(s string) (TestEnum, error) { return metadata.ParseFieldType(s) },

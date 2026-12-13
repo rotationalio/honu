@@ -53,3 +53,22 @@ func TestErrorPlain(t *testing.T) {
 		})
 	}
 }
+
+// An IndexError, even when wrapped, must be sent with the code of its status error and
+// a reply that names the index, rather than the generic reply of the status error.
+func TestErrorIndex(t *testing.T) {
+	cause := errors.New("another object already has the value of the unique index")
+	err := errors.Fmt("could not create object: %w", errors.Index("email", errors.ErrUniqueConflict, cause))
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set(Accept, "application/json")
+	Error(w, r, err)
+
+	rep := w.Result()
+	require.Equal(t, http.StatusConflict, rep.StatusCode, "the code must be taken from the status error")
+
+	reply := &api.Reply{}
+	require.NoError(t, json.NewDecoder(rep.Body).Decode(reply), "could not decode the error reply")
+	require.Equal(t, `index "email": another object already has the value of the unique index`, reply.Error, "the reply must name the index and the cause")
+}

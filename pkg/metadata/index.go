@@ -3,10 +3,10 @@ package metadata
 import (
 	"encoding"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/ulid"
 )
@@ -14,30 +14,47 @@ import (
 // Indexes are nested btree buckets inside of collections that allow for efficient
 // lookups of objects based on specific attributes and aid in querying and retrieval.
 // Index metadata defines how the index is structured and what it contains.
+//
+// The server computes the entries of an index from the documents it stores, in the same
+// transaction as each write, so clients never supply index values. Every index is
+// sparse: a document that does not have the field has no entry, and a field whose value
+// is an array has one entry for each element. Index entries are not replicated; each
+// replica builds them from the documents that it holds.
 type Index struct {
-	ID    ulid.ULID `json:"id" msg:"id"`
-	Name  string    `json:"name" msg:"name"`
-	Type  IndexType `json:"type" msg:"type"`
-	Field *Field    `json:"field" msg:"field"`
-	Ref   *Field    `json:"ref" msg:"ref"`
+	// ID names the bucket that holds the index entries in the collection.
+	ID ulid.ULID `json:"id" msg:"id"`
+
+	// Name identifies the index in its collection.
+	Name string `json:"name" msg:"name"`
+
+	// Type determines how the index maps values to objects.
+	Type IndexType `json:"type" msg:"type"`
+
+	// Field is the field of the documents that the index is computed from.
+	Field *Field `json:"field" msg:"field"`
+
+	// Ref is the field in another collection that a FOREIGN_KEY index refers to; it is
+	// nil for the other index types.
+	Ref *Field `json:"ref" msg:"ref"`
 }
 
+// IndexType determines how an index maps the values of a field to objects. Only UNIQUE
+// and INDEX are supported in v1; the other types are reserved for future versions.
 type IndexType uint8
 
 const (
-	IndexTypeUnknown IndexType = iota
-	UNIQUE                     // Enforces uniqueness of indexed values
-	INDEX                      // Non-unique index for faster lookups
-	FOREIGN_KEY                // Ensures referential integrity between collections
-	VECTOR                     // Vector index for semantic search
-	SEARCH                     // Full-text search index
-	COLUMN                     // Stores data in a columnar format for aggregations
-	BLOOM                      // Probabilistic data structure for membership queries
+	IndexTypeUnknown IndexType = iota // The type has not been set; it cannot be created
+	UNIQUE                            // Maps each value to one object; a second object with the value is rejected
+	INDEX                             // Maps each value to every object that has it
+	FOREIGN_KEY                       // Ensures that each value refers to an object in another collection
+	VECTOR                            // Nearest neighbor search over embedding vectors
+	SEARCH                            // Full-text search over string fields
+	BLOOM                             // Probabilistic membership filter to skip lookups of absent values
 )
 
-var indexTypeNames = [8]string{
+var indexTypeNames = [7]string{
 	"UNKNOWN", "UNIQUE", "INDEX", "FOREIGN_KEY",
-	"VECTOR", "SEARCH", "COLUMN", "BLOOM",
+	"VECTOR", "SEARCH", "BLOOM",
 }
 
 var (
@@ -145,6 +162,8 @@ func (o *Index) ReadFrom(r io.Reader) (int64, error) {
 	return lani.ReadFrom(r, o)
 }
 
+// ParseIndexType parses the name of an index type, ignoring case and surrounding space.
+// ErrUnknownIndexType is returned if the name is not an index type.
 func ParseIndexType(s string) (IndexType, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	for i, name := range indexTypeNames {
@@ -152,9 +171,10 @@ func ParseIndexType(s string) (IndexType, error) {
 			return IndexType(i), nil
 		}
 	}
-	return IndexType(0), fmt.Errorf("unknown index type: %q", s)
+	return IndexTypeUnknown, errors.Fmt("%w: %q", ErrUnknownIndexType, s)
 }
 
+// String returns the name of the index type, or UNKNOWN if it is not an index type.
 func (t IndexType) String() string {
 	if int(t) < len(indexTypeNames) {
 		return indexTypeNames[t]
@@ -162,7 +182,9 @@ func (t IndexType) String() string {
 	return indexTypeNames[0]
 }
 
-func (t *IndexType) MarshalJSON() ([]byte, error) {
+// MarshalJSON writes the name of the index type. It has a value receiver so that index
+// types that are not addressable are also written as names rather than numbers.
+func (t IndexType) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.String())
 }
 

@@ -127,7 +127,9 @@ func (ca CompressionAlgorithm) String() string {
 	}
 }
 
-func (ca *CompressionAlgorithm) MarshalJSON() ([]byte, error) {
+// MarshalJSON writes the name of the algorithm. It has a value receiver so that
+// algorithms that are not addressable are also written as names rather than numbers.
+func (ca CompressionAlgorithm) MarshalJSON() ([]byte, error) {
 	return json.Marshal(ca.String())
 }
 

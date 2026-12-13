@@ -188,7 +188,9 @@ func (ea EncryptionAlgorithm) String() string {
 	}
 }
 
-func (ea *EncryptionAlgorithm) MarshalJSON() ([]byte, error) {
+// MarshalJSON writes the name of the algorithm. It has a value receiver so that
+// algorithms that are not addressable are also written as names rather than numbers.
+func (ea EncryptionAlgorithm) MarshalJSON() ([]byte, error) {
 	return json.Marshal(ea.String())
 }
 

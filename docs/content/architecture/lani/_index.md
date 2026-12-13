@@ -3,7 +3,9 @@ title: Lani Encoding
 weight: 30
 ---
 
-Lani is the binary format that Honu uses to store object metadata and to send values to clients that accept `application/honu+lani`. This page specifies the format for developers who write a lani encoder or decoder in another language. To check an implementation, use the [golden test vectors](#golden-test-vectors): every hex example on this page is a file from that archive, named in the text before the example.
+Lani is the binary format that Honu uses to store object metadata and to send values to clients that accept `application/honu+lani`. This page specifies the format for developers who write a lani encoder or decoder in another language. To check an implementation, use the [golden test vectors](/architecture/lani/golden-vectors/): every hex example on this page is a file from that archive, named in the text before the example.
+
+Honu uses its own format because lani encodes Honu's metadata smaller than msgpack, protobuf, and gob, and decodes it faster; see the [benchmarks](/architecture/lani/benchmarks/) for the measurements and how to reproduce them.
 
 Lani has no field names, type tags, or schema in its bytes. Each type writes its fields in a fixed order, and a decoder must read them in the same order. The field order of every type is given below.
 
@@ -309,7 +311,7 @@ In `types/Field-full.bin`, the ULID field `employer` is:
 ```text
 1a                                  frame size: 26 bytes
 08 656d706c6f796572                 Name: "employer"
-02                                  Type: ULID
+03                                  Type: ULID
 0197d1b130cd4bc712c8f30d09545817    Collection
 ```
 
@@ -319,15 +321,17 @@ Each enumeration is a uint8 code in lani and a name in JSON.
 
 | Code | Encryption algorithm | Compression algorithm | Index type | Field type |
 | ---: | --- | --- | --- | --- |
-| 0 | `PLAINTEXT` | `NONE` | `UNKNOWN` | `STRING` |
-| 1 | `AES256_GCM` | `GZIP` | `UNIQUE` | `BLOB` |
-| 2 | `AES192_GCM` | `COMPRESS` | `INDEX` | `ULID` |
-| 3 | `AES128_GCM` | `DEFLATE` | `FOREIGN_KEY` | `UUID` |
-| 4 | `HMAC_SHA256` | `BROTLI` | `VECTOR` | `INT` |
-| 5 | `RSA_OAEP_SHA512` | | `SEARCH` | `UINT` |
-| 6 | | | `COLUMN` | `FLOAT` |
-| 7 | | | `BLOOM` | `TIME` |
-| 8 | | | | `VECTOR` |
+| 0 | `PLAINTEXT` | `NONE` | `UNKNOWN` | `UNKNOWN` |
+| 1 | `AES256_GCM` | `GZIP` | `UNIQUE` | `STRING` |
+| 2 | `AES192_GCM` | `COMPRESS` | `INDEX` | `BLOB` |
+| 3 | `AES128_GCM` | `DEFLATE` | `FOREIGN_KEY` | `ULID` |
+| 4 | `HMAC_SHA256` | `BROTLI` | `VECTOR` | `UUID` |
+| 5 | `RSA_OAEP_SHA512` | | `SEARCH` | `INT` |
+| 6 | | | `BLOOM` | `UINT` |
+| 7 | | | | `FLOAT` |
+| 8 | | | | `TIME` |
+| 9 | | | | `BOOL` |
+| 10 | | | | `VECTOR` |
 
 ## API types
 
@@ -463,88 +467,3 @@ In JSON (`application/json`), a stream is newline-delimited JSON: one `{"object"
 ## Collection lists
 
 The route that lists collections replies in lani with one frame for each [Collection](#collection), with no kind bytes and no status. A client reads frames until the end of the body. An empty list is an empty body (`bodies/CollectionList-empty.bin`). In JSON, the list is an array.
-
-## Golden test vectors
-
-The golden test vectors are a zip archive of encoded values, published at [https://honudb.dev/lani/golden.zip](/lani/golden.zip). Each file in the archive holds the encoding of one value, and a manifest describes the values in JSON. To test an implementation, decode each vector's file, compare the result with the value in the manifest, and check that encoding it again gives the same bytes.
-
-### Layout
-
-| Path | Contents |
-| --- | --- |
-| `manifest.json` | the manifest, which is always the first file in the archive |
-| `primitives/` | the bare encoding of each primitive value, with no frame |
-| `types/` | the frame of each metadata and API type |
-| `bodies/` | complete response bodies: stored objects, object streams, and collection lists |
-
-### Manifest
-
-The manifest is an object with the format version of the vectors and a list of vectors, in the order that their files are stored in the archive:
-
-```json
-{
-  "format": 1,
-  "vectors": [
-    {
-      "name": "bytes-empty",
-      "type": "bytes",
-      "file": "primitives/bytes-empty.bin",
-      "description": "an empty byte slice is a length of zero and decodes as nil",
-      "value": "",
-      "decoded": null
-    }
-  ]
-}
-```
-
-Each vector has these fields:
-
-| Field | Description |
-| --- | --- |
-| `name` | a unique name, which is also the name of its file |
-| `type` | the type of the value: a primitive type, a type name such as `Metadata`, or a body type |
-| `file` | the path of the file that holds the encoding |
-| `description` | the case that the vector tests |
-| `value` | the value that was encoded |
-| `decoded` | present only when decoding the file gives a different value than `value`, such as an empty byte slice that decodes as null |
-
-The `format` changes only when a reader of the vectors has to change to read them. New vectors can be added without changing it.
-
-### Primitive values
-
-The primitive types and how their values are written in JSON:
-
-| Type | JSON value |
-| --- | --- |
-| `bytes` | a hex string; null for nil |
-| `string` | a string |
-| `string_slice` | an array of strings; null for nil |
-| `bool` | true or false |
-| `uint8`, `uint32` | a number |
-| `uint64`, `int64` | a decimal string, because many JSON parsers read numbers as doubles, which can't hold every 64-bit integer |
-| `ulid` | the 26-character ULID string |
-| `uuid` | the lowercase UUID string |
-| `time` | an RFC 3339 string with as many fractional digits as it needs; null for the zero time |
-| `nested:Scalar` | a nested lamport [Scalar](#scalar), as the string `PID.VID`; null for nil |
-
-### Type and body values
-
-Values of the metadata and API types are written in the JSON of the REST API, so the rules differ from the primitive values: byte slices are base64, enumerations and regions are names, scalars are `PID.VID` strings, and an optional field that is empty is left out. Each type has a `-full` vector with every field set and, if it has optional fields, a `-required` vector with only its required fields set.
-
-The body types are:
-
-| Type | File | JSON value |
-| --- | --- | --- |
-| `Object` | a frame that holds a stored object | `{"metadata": ..., "data": ...}`, with the document in base64 |
-| `ObjectStream` | a lani stream | an array of the lines of the JSON stream |
-| `CollectionList` | a frame for each collection | an array of collections |
-
-### Regenerating the vectors
-
-The vectors are generated by the `pkg/lani/golden` package in the [Honu repository](https://github.com/rotationalio/honu). After you change a lani type or add a vector, regenerate the archive from the root of the repository:
-
-```
-go run ./cmd/lani golden -o docs/static/lani/golden.zip
-```
-
-The contents of the archive are deterministic: the same vectors always produce the same files, in the same order, with the same bytes. Only the modification times in the zip headers change, so the command leaves the archive alone if its contents haven't changed. A test fails if the checked-in archive is out of date, and other tests check that the server sends the bytes and JSON of the stream and list vectors.

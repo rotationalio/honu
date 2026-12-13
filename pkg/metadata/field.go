@@ -3,32 +3,46 @@ package metadata
 import (
 	"encoding"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/ulid"
 )
 
+// Field identifies a field of the documents in a collection: the field that an index
+// is computed from, or the field of another collection that a foreign key refers to.
 type Field struct {
-	Name       string    `json:"name" msg:"name"`
-	Type       FieldType `json:"type" msg:"type"`
+	// Name is the path of the field in the document; nested fields are separated by
+	// dots, e.g. "address.country".
+	Name string `json:"name" msg:"name"`
+
+	// Type is the type that the field's values are indexed as.
+	Type FieldType `json:"type" msg:"type"`
+
+	// Collection is the ID of the collection that holds the field. It is only set for
+	// the Ref of a foreign key; zero means the collection of the index.
 	Collection ulid.ULID `json:"collection" msg:"collection"`
 }
 
+// FieldType is the type that the values of an indexed field are converted to and
+// compared as. The zero value is UnknownField, so a field whose type was never set
+// cannot be indexed by mistake.
 type FieldType uint8
 
 const (
-	StringField FieldType = iota
-	BlobField
-	ULIDField
-	UUIDField
-	IntField
-	UIntField
-	FloatField
-	TimeField
-	VectorField
+	UnknownField FieldType = iota // The type has not been set; it cannot be indexed
+	StringField                   // UTF-8 strings, compared byte by byte
+	BlobField                     // Raw bytes, compared byte by byte
+	ULIDField                     // ULIDs, compared as their 16 bytes
+	UUIDField                     // UUIDs, compared as their 16 bytes
+	IntField                      // Signed 64-bit integers
+	UIntField                     // Unsigned 64-bit integers
+	FloatField                    // 64-bit floating point numbers; NaN cannot be indexed
+	TimeField                     // Timestamps with nanosecond precision, compared as instants
+	BoolField                     // Booleans; false sorts before true
+	VectorField                   // Embedding vectors for VECTOR indexes; not supported in v1
 )
 
 var (
@@ -103,11 +117,13 @@ func (o *Field) ReadFrom(r io.Reader) (int64, error) {
 	return lani.ReadFrom(r, o)
 }
 
-var fieldTypeNames = [9]string{
-	"STRING", "BLOB", "ULID", "UUID", "INT",
-	"UINT", "FLOAT", "TIME", "VECTOR",
+var fieldTypeNames = [11]string{
+	"UNKNOWN", "STRING", "BLOB", "ULID", "UUID", "INT",
+	"UINT", "FLOAT", "TIME", "BOOL", "VECTOR",
 }
 
+// ParseFieldType parses the name of a field type, ignoring case and surrounding space.
+// ErrUnknownFieldType is returned if the name is not a field type.
 func ParseFieldType(s string) (FieldType, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	for i, name := range fieldTypeNames {
@@ -115,14 +131,15 @@ func ParseFieldType(s string) (FieldType, error) {
 			return FieldType(i), nil
 		}
 	}
-	return FieldType(0), fmt.Errorf("unknown field type: %q", s)
+	return UnknownField, errors.Fmt("%w: %q", ErrUnknownFieldType, s)
 }
 
+// String returns the name of the field type, or UNKNOWN if it is not a field type.
 func (t FieldType) String() string {
 	if int(t) < len(fieldTypeNames) {
 		return fieldTypeNames[t]
 	}
-	return ""
+	return fieldTypeNames[UnknownField]
 }
 
 func (t FieldType) MarshalJSON() ([]byte, error) {

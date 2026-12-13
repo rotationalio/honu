@@ -1,8 +1,10 @@
 package metadata_test
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/metadata"
 )
 
@@ -41,7 +43,6 @@ func TestIndexType(t *testing.T) {
 			metadata.FOREIGN_KEY,
 			metadata.VECTOR,
 			metadata.SEARCH,
-			metadata.COLUMN,
 			metadata.BLOOM,
 		},
 		Strings: []string{
@@ -51,7 +52,6 @@ func TestIndexType(t *testing.T) {
 			"FOREIGN_KEY",
 			"VECTOR",
 			"SEARCH",
-			"COLUMN",
 			"BLOOM",
 		},
 		Unknowns: "UNKNOWN",
@@ -65,4 +65,31 @@ func TestIndexType(t *testing.T) {
 	t.Run("StringBounds", testCase.TestStringBounds)
 	t.Run("Parse", testCase.TestParse)
 	t.Run("JSON", testCase.TestJSON)
+}
+
+// Regression test: the enums must be written to JSON as their names even when they are
+// not addressable, e.g. when marshaled directly or as a field of a struct value, which
+// a MarshalJSON method with a pointer receiver is not called for.
+func TestEnumMarshalJSONValue(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    any
+		expected string
+	}{
+		{"IndexType", metadata.UNIQUE, `"UNIQUE"`},
+		{"FieldType", metadata.BoolField, `"BOOL"`},
+		{"EncryptionAlgorithm", metadata.AES256_GCM, `"AES256_GCM"`},
+		{"CompressionAlgorithm", metadata.GZIP, `"GZIP"`},
+		{"Index value", metadata.Index{Name: "verified", Type: metadata.INDEX}, `{"id":"00000000000000000000000000","name":"verified","type":"INDEX","field":null,"ref":null}`},
+		{"Compression value", metadata.Compression{Algorithm: metadata.BROTLI}, `{"algorithm":"BROTLI"}`},
+		{"Encryption value", metadata.Encryption{EncryptionAlgorithm: metadata.AES128_GCM}, `{"encryption_algorithm":"AES128_GCM"}`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal(tc.value)
+			require.NoError(t, err, "the value must marshal")
+			require.JSONEq(t, tc.expected, string(data), "enums must be written as their names")
+		})
+	}
 }
