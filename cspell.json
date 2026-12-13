@@ -30,7 +30,8 @@
     "ulids",
     "unmarshal",
     "unpositioned",
-    "uvarint"
+    "uvarint",
+    "WCAG"
   ],
   "ignoreWords": [
     "berrors",

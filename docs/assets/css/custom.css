@@ -7,7 +7,7 @@
  * primary lightness, so the lightness below is chosen for the contrast of links on
  * the page background (WCAG AA is 4.5:1 for body text):
  *
- * - Light mode: the logo blue (#2771a4), links #236490 on white, 6.3:1.
+ * - Light mode: the logo blue (#2771a4), links #236795 on white, 6.1:1.
  * - Dark mode: a lighter blue, links #3b94cf on #111, 5.7:1.
  */
 :root {
@@ -15,11 +15,11 @@
   --primary-saturation: 62%;
   --primary-lightness: 40%;
 
-  --honu-green: hsl(165deg 67% 33%); /* #1c8e72 */
-  --honu-blue: hsl(204deg 62% 40%); /* #2771a4 */
-  --honu-navy: hsl(214deg 61% 26%); /* #1a3e6e */
-  --honu-green-tint: hsl(165deg 67% 33% / 0.15);
-  --honu-blue-tint: hsl(204deg 62% 40% / 0.15);
+  --honu-green: #1c8e72;
+  --honu-blue: #2771a4;
+  --honu-navy: #1a3e6e;
+  --honu-green-tint: rgb(28 142 114 / 0.15);
+  --honu-blue-tint: rgb(39 113 164 / 0.15);
 }
 
 .dark {
@@ -28,8 +28,8 @@
   --primary-lightness: 58%;
 
   --honu-green: hsl(165deg 67% 45%); /* #26c099 */
-  --honu-blue: hsl(204deg 61% 58%);
-  --honu-navy: hsl(214deg 61% 58%);
+  --honu-blue: hsl(204deg 61% 58%); /* #53a1d5 */
+  --honu-navy: hsl(214deg 61% 58%); /* #538bd5 */
   --honu-green-tint: hsl(165deg 67% 45% / 0.15);
   --honu-blue-tint: hsl(204deg 61% 58% / 0.15);
 }
