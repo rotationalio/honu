@@ -3,6 +3,10 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yaml"
 
 jobs:
   publish:
@@ -20,14 +24,21 @@ jobs:
           path: ${{ env.GOPATH }}/src/go.rtnl.ai/honu
           fetch-depth: 0
 
+      # Hugo downloads the Hextra theme as a Hugo module, which requires Go.
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.x
+          cache: false
+
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          hugo-version: '0.139.2'
+          hugo-version: '0.172.2'
           extended: false
 
       - name: Build
-        run: hugo --gc --minify --templateMetrics --templateMetricsHints --buildDrafts --buildExpired --buildFuture --forceSyncStatic
+        run: hugo --gc --minify --panicOnWarning --templateMetrics --templateMetricsHints --buildDrafts --buildExpired --buildFuture --forceSyncStatic
 
       - name: Publish
         if: github.event_name != 'pull_request'

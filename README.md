@@ -18,7 +18,7 @@ You will need:
 - [air](https://github.com/air-verse/air), which rebuilds and restarts the replica when a Go file changes: `go install github.com/air-verse/air@latest`
 - [msgp](https://github.com/tinylib/msgp), which generates the msgpack code for the API types: `go install github.com/tinylib/msgp@latest`
 - [staticcheck](https://staticcheck.dev/), the linter that CI runs: `go install honnef.co/go/tools/cmd/staticcheck@latest`
-- [cspell](https://cspell.org/) to check the spelling of code and documentation, and [Hugo](https://gohugo.io/) to build the documentation, if you work on either
+- [cspell](https://cspell.org/) to check the spelling of code and documentation, and [Hugo](https://gohugo.io/) 0.172.2 or later to build the documentation, if you work on either
 
 ### Run a replica
 
@@ -57,7 +57,22 @@ go test -race ./...
 
 `go generate` is needed only after you change a type that has generated msgpack code (a file with `//go:generate msgp`). Many tests start a real replica with `pkg/honutest`, which listens on a random local port and stores its data in a temporary directory, so they do not need a replica of your own. The serialization benchmarks, and how to reproduce them, are described in the [storage documentation](https://honudb.dev/architecture/storage/).
 
-To preview the documentation as you edit it, run `hugo server` in the `docs` directory.
+### Work on the documentation
+
+The documentation at [honudb.dev](https://honudb.dev/) is a Hugo site in `docs`, built with the [Hextra](https://imfing.github.io/hextra/) theme. Hextra is a Hugo module, declared in `docs/go.mod`, so Hugo uses Go to download it the first time you build the site. To preview the documentation as you edit it, run Hugo's server in the `docs` directory:
+
+```
+cd docs
+hugo server
+```
+
+CI builds the site with Hugo 0.172.2 on every pull request that changes `docs`, and fails on any warning. To run the same check locally:
+
+```
+hugo --gc --minify --panicOnWarning --renderToMemory
+```
+
+To update Hextra, run `hugo mod get -u github.com/imfing/hextra` and then `hugo mod tidy` in `docs`. Before you change the site's colors or styles, read [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ### Repository layout
 
