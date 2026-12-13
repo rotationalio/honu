@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -174,6 +175,66 @@ func TestMalformed(t *testing.T) {
 			require.ErrorIs(t, err, object.ErrMalformed, "expected an object without a valid data length to be malformed")
 		}
 	})
+}
+
+// Checks that WithoutData keeps the metadata, empties the document, and gives the same
+// bytes as marshaling the metadata without data, and that it rejects objects it
+// cannot read.
+func TestWithoutData(t *testing.T) {
+	meta, data := loadObjectFixture(t)
+
+	for _, doc := range [][]byte{data, nil} {
+		obj, err := object.Marshal(meta, doc)
+		require.NoError(t, err, "could not marshal object")
+
+		empty, err := obj.WithoutData()
+		require.NoError(t, err, "could not remove the document")
+
+		expected, err := object.Marshal(meta, nil)
+		require.NoError(t, err, "could not marshal object without data")
+		require.Equal(t, expected, empty, "expected the bytes of the object marshaled without data")
+
+		odata, err := empty.Data()
+		require.NoError(t, err, "could not read the data of the object without data")
+		require.Empty(t, odata, "expected no document")
+
+		ometa, err := empty.Metadata()
+		require.NoError(t, err, "could not decode the metadata of the object without data")
+		require.Equal(t, meta, ometa, "expected the metadata to be kept")
+
+		require.Equal(t, ometa.Key(), mustKey(t, empty), "expected the key to be kept")
+	}
+
+	t.Run("Copy", func(t *testing.T) {
+		obj, err := object.Marshal(meta, data)
+		require.NoError(t, err, "could not marshal object")
+
+		empty, err := obj.WithoutData()
+		require.NoError(t, err, "could not remove the document")
+
+		empty[len(empty)-1] ^= 0xff
+		odata, err := obj.Data()
+		require.NoError(t, err, "the original object must still be readable")
+		require.Equal(t, data, odata, "changing the copy must not change the original object")
+	})
+
+	t.Run("Errors", func(t *testing.T) {
+		_, err := object.Object(nil).WithoutData()
+		require.ErrorIs(t, err, object.ErrBadVersion, "an empty object has no storage version")
+
+		_, err = object.Object([]byte{0x42, 0x00}).WithoutData()
+		require.ErrorIs(t, err, object.ErrBadVersion, "an unknown storage version cannot be read")
+
+		_, err = object.Object([]byte{object.StorageVersion, 0x7f, 0x01}).WithoutData()
+		require.ErrorIs(t, err, object.ErrMalformed, "a data length past the end of the object is malformed")
+	})
+}
+
+func mustKey(t *testing.T, obj object.Object) keys.Key {
+	t.Helper()
+	key, err := obj.Key()
+	require.NoError(t, err, "could not read the key of the object")
+	return key
 }
 
 func loadObjectFixture(t *testing.T) (*metadata.Metadata, []byte) {

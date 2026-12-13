@@ -47,6 +47,7 @@ var (
 	ErrDuplicateIndex      = Status(http.StatusBadRequest, "index names must be unique in a collection")
 	ErrNoIndex             = Status(http.StatusNotFound, "collection does not have an index with the specified name")
 	ErrIndexLookup         = Status(http.StatusBadRequest, "lookup value cannot be used with the index")
+	ErrInvalidMatch        = Status(http.StatusBadRequest, "a query matches a value, a prefix, or a range, but not more than one")
 )
 
 // Object request errors for headers and path values that cannot be parsed.
@@ -59,6 +60,7 @@ var (
 	ErrInvalidOwner    = Status(http.StatusBadRequest, "Honu-Owner must be a ULID")
 	ErrInvalidGroup    = Status(http.StatusBadRequest, "Honu-Group must be a ULID")
 	ErrInvalidListFlag = Status(http.StatusBadRequest, "tombstones and destroyed must be true or false")
+	ErrInvalidDataFlag = Status(http.StatusBadRequest, "data must be true or false")
 
 	ErrMissingContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is required to store the document")
 	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")

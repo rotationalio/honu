@@ -55,3 +55,42 @@ Because the keys sort in value order, an index supports three kinds of lookup, e
 - **Exact:** the objects with a value.
 - **Prefix:** the objects whose STRING or BLOB value starts with a prefix.
 - **Range:** the objects whose value is at least a start value and less than an end value. Either end can be left open.
+
+### Queries
+
+A query streams the objects that match a value of one index, in index order: by value, then by object ID for objects that share a value. The index is named by its ID or its name:
+
+```text
+GET /v1/collections/{collectionID}/indexes/{indexID}/objects
+```
+
+The query parameters choose one kind of match. A query without a match streams every object in the index.
+
+| Parameters | Streams the objects whose field |
+| ---------- | ------------------------------- |
+| `value=V` | is `V` |
+| `prefix=P` | starts with `P`; STRING and BLOB fields only |
+| `start=S&end=E` | is at least `S` and less than `E`; leave either out to leave that end open |
+
+Values are written as text in the form of the field type: the string itself, standard base64 for BLOB, canonical strings for ULID and UUID, decimal numbers for INT, UINT, and FLOAT, RFC 3339 for TIME, and `true` or `false` for BOOL. Percent-encode characters that are not allowed in a query string, such as the `+` of a base64 value or a time zone offset.
+
+For example, every turtle sighted in Mexico, and every turtle seen during the week of 14 December 2026:
+
+```text
+GET /v1/collections/turtles/indexes/country/objects?value=MX
+GET /v1/collections/turtles/indexes/seen/objects?start=2026-12-14T00:00:00Z&end=2026-12-21T00:00:00Z
+```
+
+The reply is a stream in the same format as the objects list: lani frames for `application/honu+lani`, or newline-delimited JSON, ending with a status frame that counts the objects. Add `data=false` to stream the metadata of each object without its document.
+
+The query reads the index and the objects in one read transaction, so it never streams a deleted object. To combine several indexes, run a query on each and intersect the results.
+
+A query runs in two passes. First it reads the ID of every matching object from the index into memory. Then it streams the objects, reading each one from the collection by its ID. Reading the IDs first means that the query never moves through the index bucket and the collection bucket at the same time. Each ID is 16 bytes, so the IDs take little memory even for large results: a query that matches 100,000 objects holds 1.6 MB of IDs while it streams them.
+
+| Status | Reason |
+| ------ | ------ |
+| 400 Bad Request | A value cannot be parsed as the field type, the query sets more than one kind of match, a prefix is used on a field that is not STRING or BLOB, or `data` is not `true` or `false`. |
+| 404 Not Found | The collection or the index does not exist. |
+| 406 Not Acceptable | The `Accept` header allows neither lani nor JSON streams. |
+
+These errors are replies sent before the stream starts.

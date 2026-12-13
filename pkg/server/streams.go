@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"go.rtnl.ai/honu/pkg/api/v1"
@@ -39,7 +38,7 @@ func (s *Server) ListObjects(w http.ResponseWriter, r *http.Request) (err error)
 	}
 
 	var opts *options.ListOptions
-	if opts, err = parseListOptions(r); err != nil {
+	if opts, err = options.ParseListOptions(r.URL.Query()); err != nil {
 		return err
 	}
 
@@ -81,6 +80,51 @@ func (s *Server) ObjectVersions(w http.ResponseWriter, r *http.Request) (err err
 	})
 }
 
+// QueryIndex streams the latest version of each live object that matches the query in
+// the index, in index order: by value, then by object ID (see streamObjects for the
+// format of the stream). The index is identified by its ID or its name. The query has
+// at most one kind of match, with values in the text form of the index's field type
+// (see index.ParseValue):
+//
+//   - value=V: the objects whose field is V
+//   - prefix=P: the objects whose STRING or BLOB field starts with P
+//   - start=S and end=E: the objects whose field is at least S and less than E; either
+//     can be left out to leave that end of the range open
+//
+// A query without a match streams every object in the index. With data=false, the
+// objects are streamed without their documents. The reply is 404 for an unknown
+// collection or index and 400 for a malformed query, before the stream starts.
+func (s *Server) QueryIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var stream *streamWriter
+	if stream, err = s.newStream(w, r); err != nil {
+		return err
+	}
+
+	if stream.noData, err = options.ParseNoData(r.URL.Query()); err != nil {
+		return err
+	}
+
+	return s.db.View(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		var idx *metadata.Index
+		if idx, err = c.Index(parseIdentifier(r.PathValue("indexID"))); err != nil {
+			return err
+		}
+
+		// The match is checked before the stream starts so that a malformed query is a
+		// 400 reply rather than an error in the status frame of a 200 stream.
+		var match *options.Match
+		if match, err = options.ParseMatch(r.URL.Query(), idx); err != nil {
+			return err
+		}
+		return stream.objects(r, c.Query(idx.ID, match))
+	})
+}
+
 // CountObjects replies with the number of live objects in the collection.
 func (s *Server) CountObjects(w http.ResponseWriter, r *http.Request) (err error) {
 	var count uint64
@@ -91,6 +135,8 @@ func (s *Server) CountObjects(w http.ResponseWriter, r *http.Request) (err error
 }
 
 // Returns the number of live objects in the collection in the path of the request.
+// NOTE: this is called both in a direct count query and also when querying the
+// information of a collection via HEAD RetrieveCollection.
 func (s *Server) countObjects(r *http.Request) (count uint64, err error) {
 	err = s.db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
@@ -102,36 +148,6 @@ func (s *Server) countObjects(r *http.Request) (count uint64, err error) {
 		return err
 	})
 	return count, err
-}
-
-// Parses the options of an object list from the query of the request.
-func parseListOptions(r *http.Request) (opts *options.ListOptions, err error) {
-	query := r.URL.Query()
-	opts = &options.ListOptions{}
-
-	if start := query.Get("start"); start != "" {
-		if opts.Start, err = object.ParseID(start); err != nil {
-			return nil, err
-		}
-	}
-
-	flags := []struct {
-		name  string
-		value *bool
-	}{
-		{name: "tombstones", value: &opts.IncludeTombstones},
-		{name: "destroyed", value: &opts.IncludeDestroyed},
-	}
-
-	for _, flag := range flags {
-		if value := query.Get(flag.name); value != "" {
-			var perr error
-			if *flag.value, perr = strconv.ParseBool(value); perr != nil {
-				return nil, errors.ErrInvalidListFlag
-			}
-		}
-	}
-	return opts, nil
 }
 
 //===========================================================================
@@ -161,6 +177,7 @@ type streamWriter struct {
 	w       http.ResponseWriter
 	rc      *http.ResponseController
 	lani    bool
+	noData  bool // objects are written without their documents
 	enc     *json.Encoder
 	timeout time.Duration
 	count   uint64
@@ -262,8 +279,15 @@ func (s *streamWriter) start() {
 }
 
 // Writes a stored object as an object frame. In JSON, an object that cannot be decoded
-// ends the stream (see fail); in lani, the object is written as it is stored.
+// ends the stream (see fail); in lani, the object is written as it is stored, or
+// without its document if the stream has no data, and its data is then null in JSON.
 func (s *streamWriter) object(obj object.Object) (err error) {
+	if s.noData {
+		if obj, err = obj.WithoutData(); err != nil {
+			return s.fail(fmt.Errorf("could not remove the document of a streamed object: %w", err))
+		}
+	}
+
 	var frame *jsonObject
 	if !s.lani {
 		frame = &jsonObject{}
@@ -272,6 +296,9 @@ func (s *streamWriter) object(obj object.Object) (err error) {
 		}
 		if frame.Data, err = obj.Data(); err != nil {
 			return s.fail(fmt.Errorf("could not decode a streamed object: %w", err))
+		}
+		if s.noData {
+			frame.Data = nil
 		}
 	}
 

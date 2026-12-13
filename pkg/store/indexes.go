@@ -22,6 +22,13 @@ import (
 // (see index.EncodeKey), such as int64 for an INT field. ErrNoIndex is returned if the
 // collection has no index with the name, and an IndexError wrapping ErrIndexLookup if
 // the value cannot be used with the index.
+//
+// The lookup methods read every matching object ID into memory before they return,
+// rather than returning a cursor over the index. A query then reads the objects from
+// the collection bucket one ID at a time (see Query), so it never moves cursors on the
+// index bucket and its parent collection bucket at the same time. An ID is 16 bytes,
+// so even a lookup that matches hundreds of thousands of objects holds a few megabytes:
+// 100,000 IDs are 1.6 MB.
 func (c *Collection) Lookup(name string, value any) ([]ulid.ULID, error) {
 	idx, bkt, err := c.openIndex(name)
 	if err != nil {
@@ -37,7 +44,8 @@ func (c *Collection) Lookup(name string, value any) ([]ulid.ULID, error) {
 
 // LookupPrefix returns the IDs of the live objects whose field starts with the prefix
 // in the named index, in value order. Only STRING and BLOB fields support prefix
-// lookups, with a string or []byte prefix. It returns the same errors as Lookup.
+// lookups, with a string or []byte prefix. Like Lookup, it reads every matching ID
+// into memory, and it returns the same errors.
 func (c *Collection) LookupPrefix(name string, prefix any) ([]ulid.ULID, error) {
 	idx, bkt, err := c.openIndex(name)
 	if err != nil {
@@ -53,7 +61,8 @@ func (c *Collection) LookupPrefix(name string, prefix any) ([]ulid.ULID, error) 
 
 // LookupRange returns the IDs of the live objects whose field is at least start and
 // less than end in the named index, in value order. A nil start or end leaves that end
-// of the range open. It returns the same errors as Lookup.
+// of the range open, so a range with neither reads every ID in the index. Like Lookup,
+// it reads every matching ID into memory, and it returns the same errors.
 func (c *Collection) LookupRange(name string, start, end any) ([]ulid.ULID, error) {
 	idx, bkt, err := c.openIndex(name)
 	if err != nil {

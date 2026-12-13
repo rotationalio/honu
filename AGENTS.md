@@ -22,6 +22,16 @@ replication  to quickly replicate collections across multiple nodes.
 - Use `any` instead of `interface{}`.
 - Do not use `errors.New` inside of functions, instead define errors as variables in an 
   `errors.go` file and return the variable.
+- Check errors by assigning in the `if` statement rather than with `:=` on the line
+  before it. Declare the variables first (with `var`, or as named results), then
+  assign them in the condition:
+
+  ```go
+  var idx *metadata.Index
+  if idx, err = c.Index(identifier); err != nil {
+  	return err
+  }
+  ```
 - Update this file when project conventions change.
 
 ## Testing Rules
