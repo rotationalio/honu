@@ -783,13 +783,13 @@ func requireStatus(t *testing.T, rep *http.Response, code int) {
 // Requires that the response is the JSON reply of the status error.
 func requireError(t *testing.T, rep *http.Response, err error) {
 	t.Helper()
-	expected := &api.StatusError{}
+	expected := &errors.StatusError{}
 	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
 
 	reply := &api.Reply{}
 	require.NoError(t, json.Unmarshal(readBody(t, rep), reply), "could not decode the error reply")
-	require.Equal(t, expected.Reply.Error, reply.Error, "expected the error message of %v", err)
+	require.Equal(t, expected.Message, reply.Error, "expected the error message of %v", err)
 }
 
 // Requires that a HEAD response has the headers of the GET response, except for those

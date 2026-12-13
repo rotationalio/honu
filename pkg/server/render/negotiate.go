@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/tinylib/msgp/msgp"
-	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -67,7 +67,7 @@ func (n *negotiate) Render(code int, w http.ResponseWriter, obj any) error {
 		return JSON(code, w, obj)
 	case mime.UNKNOWN:
 		// Return a 406 Not Acceptable HTTP code to the user
-		return JSON(http.StatusNotAcceptable, w, api.NotAcceptable)
+		return JSON(http.StatusNotAcceptable, w, Reply(errors.ErrNotAcceptable))
 	default:
 		return fmt.Errorf("unhandled mimetype %s", n.contentType)
 	}
@@ -106,13 +106,13 @@ func ParseAccept(acceptHeader string) []string {
 func notAcceptable(w http.ResponseWriter, contentType mime.MIME, obj any) error {
 	logger.Warn("object cannot be rendered in the negotiated content type", slog.String("type", fmt.Sprintf("%T", obj)), slog.String("content_type", contentType.String()))
 
-	reply := api.NotAcceptable
+	reply := Reply(errors.ErrNotAcceptable)
 	switch contentType {
 	case mime.MSGPACK, mime.OCTET_STREAM:
-		return MsgPack(http.StatusNotAcceptable, w, &reply)
+		return MsgPack(http.StatusNotAcceptable, w, reply)
 	case mime.HONU:
-		return Lani(http.StatusNotAcceptable, w, &reply)
+		return Lani(http.StatusNotAcceptable, w, reply)
 	default:
-		return JSON(http.StatusNotAcceptable, w, &reply)
+		return JSON(http.StatusNotAcceptable, w, reply)
 	}
 }

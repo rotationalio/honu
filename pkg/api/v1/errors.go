@@ -1,89 +1,9 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 )
-
-//===========================================================================
-// Standard Error Handling
-//===========================================================================
-
-var (
-	Unsuccessful  = Reply{Success: false}
-	NotFound      = Reply{Success: false, Error: "resource not found"}
-	NotAllowed    = Reply{Success: false, Error: "method not allowed"}
-	NotAcceptable = Reply{Success: false, Error: "content type in accept header not available"}
-)
-
-// Construct a new response for an error or simply return unsuccessful.
-func Error(err any) Reply {
-	if err == nil {
-		return Unsuccessful
-	}
-
-	rep := Reply{Success: false}
-	switch err := err.(type) {
-	case ValidationErrors:
-		if len(err) == 1 {
-			rep.Error = err.Error()
-		} else {
-			rep.Error = fmt.Sprintf("%d validation errors occurred", len(err))
-			rep.ErrorDetail = make(ErrorDetail, 0, len(err))
-			for _, verr := range err {
-				rep.ErrorDetail = append(rep.ErrorDetail, &DetailError{
-					Field: verr.field,
-					Error: verr.Error(),
-				})
-			}
-		}
-	case error:
-		rep.Error = err.Error()
-	case string:
-		rep.Error = err
-	case fmt.Stringer:
-		rep.Error = err.String()
-	case json.Marshaler:
-		data, e := err.MarshalJSON()
-		if e != nil {
-			panic(err)
-		}
-		rep.Error = string(data)
-	default:
-		rep.Error = "unhandled error response"
-	}
-
-	return rep
-}
-
-//===========================================================================
-// Status Errors
-//===========================================================================
-
-// StatusError decodes an error response from the HTTP response.
-type StatusError struct {
-	Code  int
-	Reply Reply
-}
-
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("[%d] %s", e.Code, e.Reply.Error)
-}
-
-// ErrorStatus returns the HTTP status code from an error or 500 if the error is not a StatusError.
-func ErrorStatus(err error) int {
-	if err == nil {
-		return http.StatusOK
-	}
-
-	if e, ok := err.(*StatusError); !ok || e.Code < 100 || e.Code >= 600 {
-		return http.StatusInternalServerError
-	} else {
-		return e.Code
-	}
-}
 
 //===========================================================================
 // Field Validation Errors

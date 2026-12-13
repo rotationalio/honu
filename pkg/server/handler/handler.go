@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server/render"
@@ -17,7 +16,7 @@ import (
 // Its ServeHTTP method renders the error, recovers panics, and logs errors that occur
 // after the response has started.
 //
-// Func returns error rather than *api.StatusError so that a nil *api.StatusError is
+// Func returns error rather than *errors.StatusError so that a nil *errors.StatusError is
 // never returned as a non-nil error interface.
 type Func func(w http.ResponseWriter, r *http.Request) error
 
@@ -75,7 +74,7 @@ func (f Func) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Log any error that is not a status error and send a generic reply instead, so
 	// that internal details are never sent to the client.
-	var statusError *api.StatusError
+	var statusError *errors.StatusError
 	if !errors.As(err, &statusError) {
 		logger.Error("internal server error", requestAttrs(r, logger.Err(err))...)
 		err = errors.ErrInternal

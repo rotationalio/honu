@@ -54,7 +54,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptJSON,
 			status:  http.StatusNotFound,
-			message: errors.ErrNoCollection.Reply.Error,
+			message: errors.ErrNoCollection.Message,
 		},
 		{
 			name: "status error lani",
@@ -63,7 +63,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptLani,
 			status:  http.StatusNotFound,
-			message: errors.ErrNoCollection.Reply.Error,
+			message: errors.ErrNoCollection.Message,
 		},
 		{
 			name: "plain error json",
@@ -72,7 +72,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptJSON,
 			status:  http.StatusInternalServerError,
-			message: errors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Message,
 			logged:  []string{"internal server error", errSecret.Error()},
 		},
 		{
@@ -82,7 +82,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptLani,
 			status:  http.StatusInternalServerError,
-			message: errors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Message,
 			logged:  []string{"internal server error", errSecret.Error()},
 		},
 		{
@@ -103,7 +103,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptJSON,
 			status:  http.StatusInternalServerError,
-			message: errors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Message,
 			logged:  []string{"recovered from panic in handler", "secret panic detail", "goroutine"},
 		},
 		{
@@ -113,7 +113,7 @@ func TestFunc(t *testing.T) {
 			},
 			accept:  acceptLani,
 			status:  http.StatusInternalServerError,
-			message: errors.ErrInternal.Reply.Error,
+			message: errors.ErrInternal.Message,
 			logged:  []string{"recovered from panic in handler", "secret panic detail", "goroutine"},
 		},
 		{

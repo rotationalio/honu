@@ -40,14 +40,14 @@ func TestUnmatchedRoutes(t *testing.T) {
 		message     string
 		allow       string // the Allow header, empty if it should not be sent
 	}{
-		{"NotFoundJSON", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
-		{"NotFoundLani", http.MethodGet, "/v1/geese", "application/honu+lani", mime.HONU.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
-		{"NotFoundDefault", http.MethodGet, "/nope", "", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
-		{"NotFoundNested", http.MethodGet, "/v1/collections/ducks/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Reply.Error, ""},
-		{"NotAllowedJSON", http.MethodDelete, "/v1/collections", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD, POST"},
-		{"NotAllowedLani", http.MethodDelete, "/v1/collections", "application/honu+lani", mime.HONU.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD, POST"},
-		{"NotAllowedCollection", http.MethodPost, "/v1/collections/ducks", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "DELETE, GET, HEAD, PUT"},
-		{"NotAllowedStatus", http.MethodPost, "/v1/status", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Reply.Error, "GET, HEAD"},
+		{"NotFoundJSON", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
+		{"NotFoundLani", http.MethodGet, "/v1/geese", "application/honu+lani", mime.HONU.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
+		{"NotFoundDefault", http.MethodGet, "/nope", "", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
+		{"NotFoundNested", http.MethodGet, "/v1/collections/ducks/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
+		{"NotAllowedJSON", http.MethodDelete, "/v1/collections", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
+		{"NotAllowedLani", http.MethodDelete, "/v1/collections", "application/honu+lani", mime.HONU.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
+		{"NotAllowedCollection", http.MethodPost, "/v1/collections/ducks", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "DELETE, GET, HEAD, PUT"},
+		{"NotAllowedStatus", http.MethodPost, "/v1/status", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD"},
 	}
 
 	for _, tc := range tests {

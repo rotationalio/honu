@@ -141,14 +141,14 @@ func TestQueryIndex(t *testing.T) {
 			code  int
 			reply string
 		}{
-			{"UnknownIndex", "species", nil, http.StatusNotFound, errors.ErrNoIndex.Reply.Error},
-			{"UnknownIndexID", ulid.MakeSecure().String(), nil, http.StatusNotFound, errors.ErrNoIndex.Reply.Error},
+			{"UnknownIndex", "species", nil, http.StatusNotFound, errors.ErrNoIndex.Message},
+			{"UnknownIndexID", ulid.MakeSecure().String(), nil, http.StatusNotFound, errors.ErrNoIndex.Message},
 			{"MalformedInt", "length", url.Values{"value": {"long"}}, http.StatusBadRequest, `index "length": value does not match the type of the indexed field: string is not a INT value`},
 			{"MalformedTime", "seen", url.Values{"start": {"yesterday"}}, http.StatusBadRequest, `index "seen": value does not match the type of the indexed field: string is not a TIME value`},
-			{"ValueAndPrefix", "tag", url.Values{"value": {"a"}, "prefix": {"a"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Reply.Error},
-			{"PrefixAndRange", "tag", url.Values{"prefix": {"a"}, "end": {"b"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Reply.Error},
+			{"ValueAndPrefix", "tag", url.Values{"value": {"a"}, "prefix": {"a"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Message},
+			{"PrefixAndRange", "tag", url.Values{"prefix": {"a"}, "end": {"b"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Message},
 			{"PrefixOnInt", "length", url.Values{"prefix": {"1"}}, http.StatusBadRequest, `index "length": prefix lookups are only supported on string and blob fields`},
-			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, errors.ErrInvalidDataFlag.Reply.Error},
+			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, errors.ErrInvalidDataFlag.Message},
 		}
 
 		for _, tc := range tests {

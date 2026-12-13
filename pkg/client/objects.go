@@ -11,6 +11,7 @@ import (
 	"net/url"
 
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -83,7 +84,7 @@ func (s ObjectState) String() string {
 // CreateObject stores a new object in the collection with the ID or name and returns
 // its metadata as the replica stored it, with its object ID and first version. The
 // replica assigns the object ID unless the metadata has one. Creating an object with
-// the ID of a live object returns a 409 *api.StatusError; creating one with the ID of a
+// the ID of a live object returns a 409 *errors.StatusError; creating one with the ID of a
 // deleted or destroyed object recreates it.
 func (s *APIv1) CreateObject(ctx context.Context, collectionID string, obj *Object) (out *metadata.Metadata, err error) {
 	var req *http.Request
@@ -124,12 +125,12 @@ func (s *APIv1) ObjectExists(ctx context.Context, collectionID string, objectID 
 	case http.StatusNotFound:
 		return ObjectNotFound, nil
 	default:
-		return ObjectNotFound, &api.StatusError{Code: rep.StatusCode, Reply: api.Reply{Success: false, Error: http.StatusText(rep.StatusCode)}}
+		return ObjectNotFound, &errors.StatusError{Code: rep.StatusCode, Message: http.StatusText(rep.StatusCode)}
 	}
 }
 
 // RetrieveObject returns the latest version of the object, its metadata and its
-// document. The error is a 404 *api.StatusError if the object has never been stored and
+// document. The error is a 404 *errors.StatusError if the object has never been stored and
 // a 410 if it was deleted or destroyed.
 func (s *APIv1) RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID) (_ *Object, err error) {
 	return s.retrieveObject(ctx, objectPath(collectionID, objectID))
@@ -151,7 +152,7 @@ func (s *APIv1) RetrieveMetadata(ctx context.Context, collectionID string, objec
 // are set, and are kept otherwise.
 //
 // If expected is not nil, the update is made only if the latest version is the
-// expected version, and the error is a 412 *api.StatusError otherwise. The error is a
+// expected version, and the error is a 412 *errors.StatusError otherwise. The error is a
 // 404 if the object has never been stored and a 410 if it was deleted or destroyed.
 func (s *APIv1) UpdateObject(ctx context.Context, collectionID string, obj *Object, expected *lamport.Scalar) (out *metadata.Metadata, err error) {
 	if obj.Metadata == nil || obj.Metadata.ObjectID.IsZero() {
@@ -175,7 +176,7 @@ func (s *APIv1) UpdateObject(ctx context.Context, collectionID string, obj *Obje
 }
 
 // DeleteObject deletes the object by writing a tombstone as its latest version; its
-// earlier versions are kept. The error is a 404 *api.StatusError if the object has
+// earlier versions are kept. The error is a 404 *errors.StatusError if the object has
 // never been stored or is already deleted.
 func (s *APIv1) DeleteObject(ctx context.Context, collectionID string, objectID ulid.ULID) error {
 	return s.deleteObject(ctx, collectionID, objectID, false)
@@ -183,7 +184,7 @@ func (s *APIv1) DeleteObject(ctx context.Context, collectionID string, objectID 
 
 // DestroyObject removes every version of the object and leaves a destroy marker, which
 // replicates so that other replicas destroy the object too. The error is a 404
-// *api.StatusError if the object has never been stored or is already destroyed.
+// *errors.StatusError if the object has never been stored or is already destroyed.
 func (s *APIv1) DestroyObject(ctx context.Context, collectionID string, objectID ulid.ULID) error {
 	return s.deleteObject(ctx, collectionID, objectID, true)
 }
@@ -197,7 +198,7 @@ func (s *APIv1) DestroyObject(ctx context.Context, collectionID string, objectID
 //
 // The request is sent when the iteration begins, and the stream is closed when it ends
 // or the caller stops early. The iteration ends with an error, yielded with a nil
-// object, if the request fails (such as a 404 *api.StatusError for a missing
+// object, if the request fails (such as a 404 *errors.StatusError for a missing
 // collection), if the replica ends the stream early, or if the stream is cut off
 // before its status frame (ErrTruncatedStream), so that a partial list is never
 // mistaken for a complete one.
@@ -220,13 +221,13 @@ func (s *APIv1) ListObjects(ctx context.Context, collectionID string, opts *List
 // ListVersions returns an iterator over every stored version of the object, from the
 // newest to the oldest, including tombstones and destroy markers; a destroyed object
 // has only its destroy marker. The iteration is the same as for ListObjects, and ends
-// with a 404 *api.StatusError if the object has never been stored.
+// with a 404 *errors.StatusError if the object has never been stored.
 func (s *APIv1) ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error] {
 	return s.streamObjects(ctx, versionsPath(collectionID, objectID), nil)
 }
 
 // RetrieveVersion returns the version of the object, its metadata and its document,
-// even if the version is a tombstone. The error is a 404 *api.StatusError if the
+// even if the version is a tombstone. The error is a 404 *errors.StatusError if the
 // object has never been stored or if the version is not in its history.
 func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (_ *Object, err error) {
 	return s.retrieveObject(ctx, versionsPath(collectionID, objectID)+"/"+version.String())
@@ -235,7 +236,7 @@ func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, object
 // RestoreVersion writes a new latest version of the object with the document and
 // metadata of an earlier version, and returns the metadata of the new version.
 // Restoring a version of a deleted object brings it back, and restoring the latest
-// version writes nothing and returns it. The error is a 404 *api.StatusError if the
+// version writes nothing and returns it. The error is a 404 *errors.StatusError if the
 // object has never been stored or if the version is not in its history, and a 400 if
 // the version is a tombstone.
 func (s *APIv1) RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (out *metadata.Metadata, err error) {

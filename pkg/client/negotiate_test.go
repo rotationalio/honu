@@ -61,7 +61,7 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
-// Error replies decode into an *api.StatusError in whichever format the server used.
+// Error replies decode into an *errors.StatusError in whichever format the server used.
 func TestErrorReplies(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -70,10 +70,10 @@ func TestErrorReplies(t *testing.T) {
 		code    int
 		message string
 	}{
-		{name: "NotFoundLani", format: mime.HONU, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
-		{name: "ConflictLani", format: mime.HONU, handler: renderError(errors.ErrAlreadyExists), code: http.StatusConflict, message: errors.ErrAlreadyExists.Reply.Error},
-		{name: "NotFoundMsgPack", format: mime.MSGPACK, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
-		{name: "NotFoundJSON", format: mime.JSON, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
+		{name: "NotFoundLani", format: mime.HONU, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
+		{name: "ConflictLani", format: mime.HONU, handler: renderError(errors.ErrAlreadyExists), code: http.StatusConflict, message: errors.ErrAlreadyExists.Message},
+		{name: "NotFoundMsgPack", format: mime.MSGPACK, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
+		{name: "NotFoundJSON", format: mime.JSON, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
 		{name: "PlainText", format: mime.HONU, handler: func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upstream connect error", http.StatusBadGateway)
 		}, code: http.StatusBadGateway, message: http.StatusText(http.StatusBadGateway)},
@@ -96,10 +96,10 @@ func TestErrorReplies(t *testing.T) {
 			err = cli.(*client.APIv1).Delete(t.Context(), "/v1/collections/ducks")
 			require.Equal(t, tc.format.String(), accepted, "expected a request without a reply to accept the client's format")
 
-			serr := &api.StatusError{}
+			serr := &errors.StatusError{}
 			require.True(t, errors.As(err, &serr), "expected the error reply as a status error")
 			require.Equal(t, tc.code, serr.Code, "expected the status code of the reply")
-			require.Equal(t, tc.message, serr.Reply.Error, "expected the error message of the reply")
+			require.Equal(t, tc.message, serr.Message, "expected the error message of the reply")
 		})
 	}
 }

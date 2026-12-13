@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/honutest"
@@ -90,10 +89,10 @@ func (s *clientSuite) eachFormat(test func(cli client.Client)) {
 }
 
 // Requires that the error is the reply of the status error.
-func requireStatusError(t *testing.T, err error, expected *api.StatusError) {
+func requireStatusError(t *testing.T, err error, expected *errors.StatusError) {
 	t.Helper()
-	serr := &api.StatusError{}
+	serr := &errors.StatusError{}
 	require.True(t, errors.As(err, &serr), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, serr.Code, "expected the status code of %v", expected)
-	require.Equal(t, expected.Reply.Error, serr.Reply.Error, "expected the error message of %v", expected)
+	require.Equal(t, expected.Message, serr.Message, "expected the error message of %v", expected)
 }

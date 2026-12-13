@@ -118,9 +118,9 @@ func TestParseMatch(t *testing.T) {
 			require.Nil(t, match, "expected no match with an error")
 
 			if tc.reply != "" {
-				var statusErr *api.StatusError
+				var statusErr *errors.StatusError
 				require.True(t, errors.As(err, &statusErr), "the error must carry an HTTP status")
-				require.Equal(t, tc.reply, statusErr.Reply.Error, "the reply must name the index and the cause")
+				require.Equal(t, tc.reply, statusErr.Message, "the reply must name the index and the cause")
 			}
 		})
 	}

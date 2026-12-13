@@ -42,14 +42,14 @@ func TestErrorPlain(t *testing.T) {
 			require.NotContains(t, string(body), "secret", "internal error details must never be sent to the client")
 
 			if tc.decode == nil {
-				require.Contains(t, string(body), errors.ErrInternal.Reply.Error, "the text reply should be the generic message")
+				require.Contains(t, string(body), errors.ErrInternal.Message, "the text reply should be the generic message")
 				return
 			}
 
 			reply := &api.Reply{}
 			require.NoError(t, tc.decode(bytes.NewReader(body), reply), "could not decode the error reply")
 			require.False(t, reply.Success, "an error reply should not be successful")
-			require.Equal(t, errors.ErrInternal.Reply.Error, reply.Error, "the reply should be the generic internal error")
+			require.Equal(t, errors.ErrInternal.Message, reply.Error, "the reply should be the generic internal error")
 		})
 	}
 }

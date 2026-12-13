@@ -293,7 +293,7 @@ func (c *collectionsClient) requireStatus(t *testing.T, rep *http.Response, code
 // Requires that the response is the error reply for err, in the codec's content type.
 func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err error) {
 	t.Helper()
-	expected := &api.StatusError{}
+	expected := &errors.StatusError{}
 	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
 	require.Equal(t, c.codec.contentType.ContentType(), rep.Header.Get("Content-Type"), "expected the error reply in the accepted content type")
@@ -301,5 +301,5 @@ func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err e
 	reply := &api.Reply{}
 	c.codec.decode(t, rep.Body, reply)
 	require.False(t, reply.Success, "expected the error reply not to be successful")
-	require.Contains(t, reply.Error, expected.Reply.Error, "expected the error reply to describe %v", err)
+	require.Contains(t, reply.Error, expected.Message, "expected the error reply to describe %v", err)
 }

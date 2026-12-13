@@ -13,7 +13,7 @@ func TestReplyLani(t *testing.T) {
 		{"empty", &api.Reply{}, reply},
 		{"success", &api.Reply{Success: true}, reply},
 		{"error", &api.Reply{Error: "collection with specified ID or name does not exist"}, reply},
-		{"not acceptable", &api.NotAcceptable, reply},
+		{"not acceptable", &api.Reply{Error: "content type in accept header not available"}, reply},
 		{"detail errors", &api.Reply{
 			Error: "2 validation errors occurred",
 			ErrorDetail: api.ErrorDetail{

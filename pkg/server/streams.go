@@ -257,12 +257,12 @@ func (s *streamWriter) objects(r *http.Request, iter iterator.Iterator) (err err
 // the error so that the handler logs it. The message of an error that is not a status
 // error is not sent to the client.
 func (s *streamWriter) fail(err error) error {
-	var statusError *api.StatusError
+	var statusError *errors.StatusError
 	if !errors.As(err, &statusError) {
 		statusError = errors.ErrInternal
 	}
 
-	if serr := s.status(statusError.Code, statusError.Reply.Error); serr != nil {
+	if serr := s.status(statusError.Code, statusError.Message); serr != nil {
 		logger.Warn("could not write the status of a failed stream", slog.Int("code", statusError.Code), logger.Err(serr))
 	}
 	return err

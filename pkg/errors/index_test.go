@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 )
 
@@ -16,11 +15,11 @@ func TestIndexError(t *testing.T) {
 	cause := errors.New("value does not match the type of the indexed field")
 	err := errors.Fmt("could not store object: %w", errors.Index("length", errors.ErrUnindexableDocument, cause))
 
-	var statusErr *api.StatusError
+	var statusErr *errors.StatusError
 	require.True(t, errors.As(err, &statusErr), "an IndexError must be found as a StatusError")
 	require.Equal(t, http.StatusUnprocessableEntity, statusErr.Code, "the code must be taken from the status error")
-	require.Equal(t, `index "length": value does not match the type of the indexed field`, statusErr.Reply.Error, "the StatusError found must be the one that names the index")
-	require.Equal(t, api.ErrorStatus(statusErr), http.StatusUnprocessableEntity, "the found StatusError must report its code")
+	require.Equal(t, `index "length": value does not match the type of the indexed field`, statusErr.Message, "the StatusError found must be the one that names the index")
+	require.Equal(t, http.StatusUnprocessableEntity, errors.StatusCode(err), "StatusCode must find the code of the wrapped IndexError")
 
 	require.ErrorIs(t, err, errors.ErrUnindexableDocument, "errors.Is must report the status error the IndexError was created with")
 	require.ErrorIs(t, err, cause, "errors.Is must report the cause")

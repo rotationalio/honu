@@ -30,10 +30,10 @@ func TestStream(t *testing.T) {
 	tests := []struct {
 		name    string
 		body    func(w io.Writer)
-		objects int               // the number of objects yielded before the end
-		status  *api.StreamStatus // the status of the stream, nil if it has none
-		err     error             // the error that ends the iteration
-		serr    *api.StatusError  // the status error that ends the iteration
+		objects int                 // the number of objects yielded before the end
+		status  *api.StreamStatus   // the status of the stream, nil if it has none
+		err     error               // the error that ends the iteration
+		serr    *errors.StatusError // the status error that ends the iteration
 	}{
 		{
 			name:    "Complete",
@@ -51,7 +51,7 @@ func TestStream(t *testing.T) {
 			body:    func(w io.Writer) { writeObjects(w, objects[:2]...); writeStatus(w, 500, "internal server error", 2) },
 			objects: 2,
 			status:  &api.StreamStatus{Code: 500, Message: "internal server error", Count: 2},
-			serr:    &api.StatusError{Code: 500, Reply: api.Reply{Error: "internal server error"}},
+			serr:    &errors.StatusError{Code: 500, Message: "internal server error"},
 		},
 		{
 			name:    "NoStatus",

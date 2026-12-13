@@ -4,7 +4,6 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -17,6 +16,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/api/v1"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/store/lamport"
@@ -213,7 +213,7 @@ func (s *APIv1) WaitForReady(ctx context.Context) (err error) {
 		defer rep.Body.Close()
 
 		if rep.StatusCode < 200 || rep.StatusCode >= 300 {
-			return false, &api.StatusError{Code: rep.StatusCode, Reply: api.Reply{Success: false, Error: http.StatusText(rep.StatusCode)}}
+			return false, &errors.StatusError{Code: rep.StatusCode, Message: http.StatusText(rep.StatusCode)}
 		}
 		return true, nil
 	}
@@ -346,7 +346,7 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, p
 // decodes the reply into data. The request accepts the client's format if data can be
 // decoded from it, and JSON otherwise (see decodeFormat), and the reply is decoded in
 // the format of its Content-Type. If checkStatus is true, a reply whose status is not
-// 2xx is returned as an *api.StatusError, decoded in whatever format the server used.
+// 2xx is returned as an *errors.StatusError, decoded in whatever format the server used.
 func (s *APIv1) Do(req *http.Request, data any, checkStatus bool) (rep *http.Response, err error) {
 	req.Header.Set("Accept", s.decodeFormat(data).String())
 

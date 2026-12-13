@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/honutest"
@@ -504,7 +503,7 @@ func TestListObjectsIncomplete(t *testing.T) {
 			name: "EndedEarly",
 			body: func(w io.Writer) { writeObjects(w, objects...); writeStatus(w, 500, "internal server error", 2) },
 			check: func(t *testing.T, err error) {
-				requireStatusError(t, err, &api.StatusError{Code: 500, Reply: api.Reply{Error: "internal server error"}})
+				requireStatusError(t, err, &errors.StatusError{Code: 500, Message: "internal server error"})
 			},
 		},
 	}

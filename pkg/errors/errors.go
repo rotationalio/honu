@@ -66,6 +66,7 @@ var (
 	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
 	ErrDocumentTooLarge    = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
 	ErrStreamNotAcceptable = Status(http.StatusNotAcceptable, "streams are sent as application/honu+lani or newline-delimited application/json")
+	ErrNotAcceptable       = Status(http.StatusNotAcceptable, "content type in accept header not available")
 )
 
 // Routing errors for requests that do not match a route.
