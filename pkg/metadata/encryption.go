@@ -22,7 +22,7 @@ const (
 	AES192_GCM
 	AES128_GCM
 	HMAC_SHA256
-	RSA_OEAP_SHA512
+	RSA_OAEP_SHA512
 )
 
 type Encryption struct {
@@ -31,7 +31,7 @@ type Encryption struct {
 	HMACSecret          []byte              `json:"hmac_secret,omitempty" msg:"hmac_secret,omitempty"`
 	Signature           []byte              `json:"signature,omitempty" msg:"signature,omitempty"`
 	SealingAlgorithm    EncryptionAlgorithm `json:"sealing_algorithm,omitempty" msg:"sealing_algorithm,omitempty"`
-	EncryptionAlgorithm EncryptionAlgorithm `json:"encryption_algoirthm" msg:"encryption_algorithm"`
+	EncryptionAlgorithm EncryptionAlgorithm `json:"encryption_algorithm" msg:"encryption_algorithm"`
 	SignatureAlgorithm  EncryptionAlgorithm `json:"signature_algorithm,omitempty" msg:"signature_algorithm,omitempty"`
 }
 
@@ -162,10 +162,10 @@ func ParseEncryptionAlgorithm(s string) (EncryptionAlgorithm, error) {
 		return AES128_GCM, nil
 	case "HMAC_SHA256":
 		return HMAC_SHA256, nil
-	case "RSA_OEAP_SHA512":
-		return RSA_OEAP_SHA512, nil
+	case "RSA_OAEP_SHA512":
+		return RSA_OAEP_SHA512, nil
 	default:
-		return 0, fmt.Errorf("%q is not a valid compression algorithm", s)
+		return 0, fmt.Errorf("%q is not a valid encryption algorithm", s)
 	}
 }
 
@@ -181,8 +181,8 @@ func (ea EncryptionAlgorithm) String() string {
 		return "AES128_GCM"
 	case HMAC_SHA256:
 		return "HMAC_SHA256"
-	case RSA_OEAP_SHA512:
-		return "RSA_OEAP_SHA512"
+	case RSA_OAEP_SHA512:
+		return "RSA_OAEP_SHA512"
 	default:
 		return "UNKNOWN"
 	}

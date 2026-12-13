@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,4 +221,71 @@ func TestPrimitiveEncodings(t *testing.T) {
 			require.Equal(t, encoding, hex.EncodeToString(data), "the vector must encode as the specification says")
 		})
 	}
+}
+
+// Checks that the type vectors cover every field of every type, so that a field that
+// is added to a type is added to its vectors: the full vector of a type sets every
+// field, and its required vector sets exactly the fields that the JSON of the REST
+// API does not omit when they are empty.
+func TestTypeVectorsCoverFields(t *testing.T) {
+	vectors := make(map[string]Vector)
+	for _, v := range Vectors() {
+		vectors[v.Name] = v
+	}
+
+	for name, c := range codecs {
+		if c.dir != types {
+			continue
+		}
+
+		t.Run(name, func(t *testing.T) {
+			full, ok := vectors[name+"-full"]
+			require.True(t, ok, "every type must have a vector with every field set")
+			fields := structFields(t, full.Value)
+			for field, value := range fields {
+				require.False(t, value.zero, "the full vector must set the field %s", field)
+			}
+
+			required, ok := vectors[name+"-required"]
+			hasOptional := false
+			for _, value := range fields {
+				hasOptional = hasOptional || value.optional
+			}
+			require.Equal(t, hasOptional, ok, "a type must have a required vector if and only if it has optional fields")
+			if !ok {
+				return
+			}
+
+			for field, value := range structFields(t, required.Value) {
+				require.Equal(t, value.optional, value.zero, "the required vector must set the field %s only if it is required", field)
+			}
+		})
+	}
+}
+
+type fieldInfo struct {
+	zero     bool
+	optional bool
+}
+
+// Returns whether each exported field of the struct that v points to is zero and
+// whether its JSON tag marks it as optional.
+func structFields(t *testing.T, v any) map[string]fieldInfo {
+	t.Helper()
+	rv := reflect.ValueOf(v)
+	require.Equal(t, reflect.Pointer, rv.Kind(), "type vector values must be pointers to structs")
+	rv = rv.Elem()
+
+	fields := make(map[string]fieldInfo)
+	for i := range rv.NumField() {
+		field := rv.Type().Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		fields[field.Name] = fieldInfo{
+			zero:     rv.Field(i).IsZero(),
+			optional: strings.Contains(field.Tag.Get("json"), ",omitempty"),
+		}
+	}
+	return fields
 }

@@ -353,7 +353,7 @@ func (g *objectGenerator) encryption() *metadata.Encryption {
 		return enc
 	}
 
-	enc.SealingAlgorithm = metadata.RSA_OEAP_SHA512
+	enc.SealingAlgorithm = metadata.RSA_OAEP_SHA512
 	enc.SignatureAlgorithm = metadata.HMAC_SHA256
 	enc.PublicKeyID = base64.RawStdEncoding.EncodeToString(g.bytes(16))
 	enc.EncryptionKey = g.bytes(32)

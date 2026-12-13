@@ -90,7 +90,7 @@ func (v Vector) File() (string, error) {
 
 // Vectors returns every golden vector in the order that they are written to the archive.
 func Vectors() []Vector {
-	return primitiveVectors()
+	return append(primitiveVectors(), typeVectors()...)
 }
 
 // Generate writes the golden vector archive to w.
