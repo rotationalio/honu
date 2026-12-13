@@ -6,7 +6,7 @@ Smart anti-entropy uses reinforcement learning with multi-armed bandits to optim
 
 The goal of the database is to provide scalable data retrieval both in terms of number of nodes (e.g. scale to 100s of nodes) and amount of data (hundreds of terabytes). In addition to scale, this database provides data access controls, privacy and provenance, and other security related features. In short, HonuDB is a distributed data governance database for machine learning and artificial intelligence workloads.
 
-The documentation for using, operating, and contributing to Honu is at [honudb.dev](https://honudb.dev/). It includes the architecture of the database, such as its [data model](https://honudb.dev/architecture/data-model/) and how it [stores objects](https://honudb.dev/architecture/storage/).
+The documentation for using, operating, and contributing to Honu is at [honudb.dev](https://honudb.dev/). It includes the architecture of the database, such as how it [stores objects](https://honudb.dev/architecture/storage/) and [indexes them](https://honudb.dev/architecture/storage/indexes/).
 
 ## Getting Started
 
@@ -55,9 +55,9 @@ staticcheck ./...
 go test -race ./...
 ```
 
-`go generate` is needed only after you change a type that has generated msgpack code (a file with `//go:generate msgp`). Many tests start a real replica with `pkg/honutest`, which listens on a random local port and stores its data in a temporary directory, so they do not need a replica of your own. The serialization benchmarks, and how to reproduce them, are described in the [storage documentation](https://honudb.dev/architecture/storage/).
+`go generate` is needed only after you change a type that has generated msgpack code (a file with `//go:generate msgp`). Many tests start a real replica with `pkg/honutest`, which listens on a random local port and stores its data in a temporary directory, so they do not need a replica of your own. The serialization benchmarks, and how to reproduce them, are described in the [lani benchmarks](https://honudb.dev/architecture/lani/benchmarks/).
 
-If you change how a type is encoded in lani, or add a vector, regenerate the [lani golden test vectors](https://honudb.dev/architecture/lani/#golden-test-vectors), which clients in other languages use to test their encoders; a test fails if the checked-in archive is out of date:
+If you change how a type is encoded in lani, or add a vector, regenerate the [lani golden test vectors](https://honudb.dev/architecture/lani/golden-vectors/), which clients in other languages use to test their encoders; a test fails if the checked-in archive is out of date:
 
 ```
 go run ./cmd/lani golden -o docs/static/lani/golden.zip
