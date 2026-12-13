@@ -1,4 +1,1 @@
 User-agent: *
-Disallow: /tags/*
-
-Sitemap: https://honudb.dev/sitemap.xml
