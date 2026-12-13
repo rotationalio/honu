@@ -57,6 +57,12 @@ go test -race ./...
 
 `go generate` is needed only after you change a type that has generated msgpack code (a file with `//go:generate msgp`). Many tests start a real replica with `pkg/honutest`, which listens on a random local port and stores its data in a temporary directory, so they do not need a replica of your own. The serialization benchmarks, and how to reproduce them, are described in the [storage documentation](https://honudb.dev/architecture/storage/).
 
+If you change how a type is encoded in lani, or add a vector, regenerate the [lani golden test vectors](https://honudb.dev/architecture/lani/#golden-test-vectors), which clients in other languages use to test their encoders; a test fails if the checked-in archive is out of date:
+
+```
+go run ./cmd/lani golden -o docs/static/lani/golden.zip
+```
+
 ### Work on the documentation
 
 The documentation at [honudb.dev](https://honudb.dev/) is a Hugo site in `docs`, built with the [Hextra](https://imfing.github.io/hextra/) theme. Hextra is a Hugo module, declared in `docs/go.mod`, so Hugo uses Go to download it the first time you build the site. To preview the documentation as you edit it, run Hugo's server in the `docs` directory:
@@ -79,13 +85,14 @@ To update Hextra, run `hugo mod get -u github.com/imfing/hextra` and then `hugo 
 | Path | Contents |
 | ---- | -------- |
 | `cmd/honudb` | The `honudb` command, which runs a replica (`serve`) and prints its configuration (`config`) |
+| `cmd/lani` | The `lani` command, which generates the lani golden test vectors (`golden`) |
 | `pkg/server` | The HTTP/2 REST API: routes, handlers, streamed lists, and TLS; `handler`, `middleware`, `render`, and `response` hold its building blocks |
 | `pkg/store` | The storage engine on bbolt: collections, objects, and their versions; `iterator`, `keys`, `lamport`, `object`, and `options` hold its parts |
 | `pkg/api/v1` | The types that the server and client send over the wire |
 | `pkg/client` | The Go client for the REST API |
 | `pkg/honutest` | Runs a Honu server for tests, in this module or in programs that use the client |
 | `pkg/metadata` | Object and collection metadata, and the other types stored with them |
-| `pkg/lani` | Lani, Honu's binary serialization format |
+| `pkg/lani` | Lani, Honu's binary serialization format; `golden` generates its golden test vectors |
 | `pkg/index` | Indexes on collections |
 | `pkg/config` | The replica's configuration, loaded from `HONU_` environment variables |
 | `pkg/certs` | Loads the TLS certificate chain of a replica; `certstest` creates certificates for tests |

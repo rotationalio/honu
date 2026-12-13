@@ -41,7 +41,7 @@ func TestEncryptionAlgorithm(t *testing.T) {
 			metadata.AES192_GCM,
 			metadata.AES128_GCM,
 			metadata.HMAC_SHA256,
-			metadata.RSA_OEAP_SHA512,
+			metadata.RSA_OAEP_SHA512,
 		},
 		Strings: []string{
 			"PLAINTEXT",
@@ -49,7 +49,7 @@ func TestEncryptionAlgorithm(t *testing.T) {
 			"AES192_GCM",
 			"AES128_GCM",
 			"HMAC_SHA256",
-			"RSA_OEAP_SHA512",
+			"RSA_OAEP_SHA512",
 		},
 		Unknowns: "UNKNOWN",
 		ICase:    true,
