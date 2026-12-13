@@ -1,27 +1,32 @@
 # Project Overview & Stack
 
-The Honu Database is an eventually consistent replicated document database that intended 
-for large systems that are distributed globally. Honu uses bandit based anti-entropy 
-replication  to quickly replicate collections across multiple nodes.
+The Honu Database is an eventually consistent replicated document database that is
+intended for large systems that are distributed globally. Honu uses bandit based
+anti-entropy replication to quickly replicate collections across multiple nodes.
 
 - Language: Go 1.27+ (see `go.mod` for exact toolchain)
 - Architecture: Go HTTP service with binary built in `cmd/` and common code in `pkg/`
 - User documentation is a Hugo website in `docs/`
+- Honu is in alpha: until v1.0.0, breaking API and on-disk changes need no
+  compatibility shims or version bumps.
 
 ## Commands
 
 - Test all: `go test -race ./...`
-- Lint & format: `staticcheck ./...` and `gofmt -s -w .`
+- Lint & format: `staticcheck ./...`, `go vet ./...`, and `gofmt -s -w .`
+- Code generation: `go generate ./...` (msgp, installed with
+  `go install github.com/tinylib/msgp@latest`). Run it after changing a struct with
+  `msg` tags and commit the generated files; afterwards the tree should have no diff.
 - Tidy modules: `go mod tidy`
-- Spellcheck: `cspell`
-- Hugo build: `hugo --gc --minify --panicOnWarning --renderToMemory`
+- Spellcheck: `cspell`, or `npx cspell <files>` to check only the files you changed
+  (a full run reports words that are already in the repository).
+- Hugo build (run from `docs/`): `cd docs && hugo --gc --minify --panicOnWarning --renderToMemory`
+- Lani golden vectors: `go run ./cmd/lani golden -o docs/static/lani/golden.zip`
 
 ## Go Conventions
 
 - Always pass `context.Context` as the first parameter in I/O or network functions.
 - Use `any` instead of `interface{}`.
-- Do not use `errors.New` inside of functions, instead define errors as variables in an 
-  `errors.go` file and return the variable.
 - Check errors by assigning in the `if` statement rather than with `:=` on the line
   before it. Declare the variables first (with `var`, or as named results), then
   assign them in the condition:
@@ -32,21 +37,43 @@ replication  to quickly replicate collections across multiple nodes.
   	return err
   }
   ```
+- Changing a type that is encoded on the wire or on disk (in `pkg/api/v1` or
+  `pkg/metadata`) requires updating the lani spec in `docs/content/architecture/lani/`
+  and the golden vectors in `pkg/lani/golden` (then regenerate the archive).
 - Update this file when project conventions change.
+
+### Errors
+
+- Import `go.rtnl.ai/honu/pkg/errors` as `errors`; it re-exports `New`, `Fmt`, `Is`,
+  `As`, and `Join`, so do not import the standard library `errors` alongside it.
+- Do not use `errors.New` inside of functions. Define errors as variables instead:
+  errors that reach API clients are `errors.Status(code, message)` variables in
+  `pkg/errors/errors.go`, and errors internal to a package go in that package's
+  `errors.go` file. Wrapping a defined error with `errors.Fmt("%w: ...", ErrX)` inside
+  a function is fine; the status is found with `errors.As` through any wrapping.
+- Types that the API accepts implement `Validate() error`, which returns
+  `errors.ValidationErrors` built with `errors.ValidationError` from field errors such
+  as `errors.MissingField` and `errors.InvalidField`, so that every invalid field is
+  reported in one 400 reply.
+- HTTP handlers return errors rather than writing them; the server renders status
+  errors and logs any other error as a generic 500, so internal details never reach
+  the client.
 
 ## Testing Rules
 
 - Find the CI plan in the .github/workflows folder.
 - Co-locate unit tests (`*_test.go`) next to implementation files.
+- Tests in `pkg/server` and its subpackages are white-box: they use the package under
+  test (no `_test` packages and no `_internal_test.go` files).
 - Prefer table-driven tests using `t.Run` subtests.
 - Add a regression test for every bug fix when practical.
 - Use "github.com/stretchr/testify/require" for assertion statements in tests
-- Every require assertion must have a message explaining why the assertion is needed 
+- Every require assertion must have a message explaining why the assertion is needed
   or what the assertion is testing for.
 
 ## Documentation
 
-- Use `cspell` to ensure spelling is correct; maintain the `cspell.json` file for 
+- Use `cspell` to ensure spelling is correct; maintain the `cspell.json` file for
   correct spellings of words or variable names that `cspell` does not recognize.
 - Lists in `cspell.json` should be ordered alphabetically.
 - Use the `readable-prose` skill for creating documentation.
@@ -54,36 +81,42 @@ replication  to quickly replicate collections across multiple nodes.
 - Read `docs/DESIGN.md` before changing the website's styles or colors, and update it
   when they change.
 - Developer documentation with general instructions, information, and setup should be
-  placed in `README.md`, deeper information such as architecture descriptions, 
+  placed in `README.md`, deeper information such as architecture descriptions,
   requirements and decisions, etc. should be added to the Hugo site in `docs/`
+- Web links to the repository use `https://github.com/rotationalio/honu`;
+  `go.rtnl.ai/honu` is only the Go module path.
 
 # PR Instructions
 
-- We use Shortcut for project management, shortcut stores are referred to as SC-XXXX 
+- We use Shortcut for project management; Shortcut stories are referred to as SC-XXXX
   where XXXX is the story number.
-- If working on shortcut story make sure the branch is sc-XXXX/feature where XXXX is 
+- If working on a Shortcut story make sure the branch is sc-XXXX/feature where XXXX is
   the story number and feature is a slugified short description of the feature.
-- If working on a shortcut story add "FIXES SC-XXXX" to the body of the git commit message.
-- When working on a story, make sure it is added to the current sprint, assigned an 
-  owner if not already assigned, and moved to the "Working on it". 
+- If working on a Shortcut story add "FIXES SC-XXXX" to the body of the git commit
+  message.
+- When working on a story, make sure it is added to the current sprint, assigned an
+  owner if not already assigned, and moved to the "Working on it" state.
 - Ensure all stories being worked on have an effort estimate of 1, 2, 3, 5, or 8 points.
-- Use conventional commits to describe the type of change, prefix the PR title with 
-  [FEAT] for features or [FIX] for bug fixes. You can also use the [CHORE], [DOCS], 
-  [STYLE], [REFACTOR], [PERF], and [TEST] prefixes where appropriate.
+- Start commit subjects and PR titles with a bracket prefix for the type of change:
+  [FEAT] for features, [FIX] for bug fixes, or [CHORE], [DOCS], [STYLE],
+  [REFACTOR], [PERF], or [TEST] where appropriate. This is not the `feat:` style of
+  conventional commits.
+- Fill PR descriptions from `.github/pull_request_template.md`.
 - Always run `staticcheck ./...` and `go test -race ./...` before committing.
 
 ### Git and attribution
 
-- Don't stage or commit anything unless I explicitly ask you to.
-- Never add attribution to commits, pull requests, or drafted text. That means no 
+- Don't stage or commit anything unless I explicitly ask you to. Saying "next step",
+  or running a skill whose purpose is to commit, counts as asking.
+- Never add attribution to commits, pull requests, or drafted text. That means no
   "Generated with ..." footers and no Co-Authored-By trailers.
 - Never commit secrets such as `.env` files or local `*.db` databases.
-- All git commits must be signed, prompt the user to unlock gpg agent if needed.
+- All git commits must be signed; prompt the user to unlock the gpg agent if needed.
 
 # Improve these instructions
 
-Suggest improvements only when a task reveals a concrete, reusable gap or conflict. 
-Explain the proposed change and ask before editing unless already requested. Otherwise 
-stay silent: do not announce "no improvements," invent suggestions, or repeat guidance 
-already captured here. Keep this general so that any local or remote agent can use it 
+Suggest improvements only when a task reveals a concrete, reusable gap or conflict.
+Explain the proposed change and ask before editing unless already requested. Otherwise
+stay silent: do not announce "no improvements," invent suggestions, or repeat guidance
+already captured here. Keep this general so that any local or remote agent can use it
 as a reference, no matter the provider.
