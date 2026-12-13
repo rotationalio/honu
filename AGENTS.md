@@ -66,6 +66,7 @@ replication  to quickly replicate collections across multiple nodes.
 - Never add attribution to commits, pull requests, or drafted text. That means no 
   "Generated with ..." footers and no Co-Authored-By trailers.
 - Never commit secrets such as `.env` files or local `*.db` databases.
+- All git commits must be signed, prompt the user to unlock gpg agent if needed.
 
 # Improve these instructions
 

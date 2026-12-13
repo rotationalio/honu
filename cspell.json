@@ -7,9 +7,12 @@
     "honu",
     "honudb",
     "lani",
+    "msgp",
     "slugified",
     "subtest",
     "subtests",
+    "tinylib",
+    "tlsmode",
     "ulid",
     "ULID",
     "ulids",
@@ -33,6 +36,8 @@
     "tkey"
   ],
   "ignorePaths": [
+    "**/*_gen.go",
+    "**/*_gen_test.go",
     "go.mod",
     "go.sum"
   ],
