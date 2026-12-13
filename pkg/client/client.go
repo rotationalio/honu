@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,7 +19,9 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/tracing"
+	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/backoff"
 	"go.rtnl.ai/x/dsn"
 )
@@ -40,6 +43,22 @@ type Client interface {
 	RetrieveCollection(ctx context.Context, collectionID string) (*metadata.Collection, error)
 	UpdateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
 	DeleteCollection(ctx context.Context, collectionID string) error
+
+	// Objects
+	CreateObject(ctx context.Context, collectionID string, obj *Object) (*metadata.Metadata, error)
+	ObjectExists(ctx context.Context, collectionID string, objectID ulid.ULID) (ObjectState, error)
+	RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID) (*Object, error)
+	RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID) (*metadata.Metadata, error)
+	UpdateObject(ctx context.Context, collectionID string, obj *Object, expected *lamport.Scalar) (*metadata.Metadata, error)
+	DeleteObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
+	DestroyObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
+	CountObjects(ctx context.Context, collectionID string) (uint64, error)
+	ListObjects(ctx context.Context, collectionID string, opts *ListOptions) iter.Seq2[*Object, error]
+
+	// Versions of an object
+	ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error]
+	RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*Object, error)
+	RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*metadata.Metadata, error)
 }
 
 // New creates a client of the Honu replica described by the DSN, such as
