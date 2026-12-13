@@ -363,6 +363,8 @@ These types are sent in request and reply bodies. A reply in lani is the frame o
 | 1 | Field | `field` | string |
 | 2 | Error | `error` | string |
 
+`DetailError` describes one invalid field of a request: `Field` names the field, and `Error` says what is wrong with it. See [Error Replies](/architecture/errors/#invalid-requests).
+
 ### StatusReply
 
 | # | Field | JSON | Encoding |

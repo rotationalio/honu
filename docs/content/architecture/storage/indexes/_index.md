@@ -93,4 +93,4 @@ A query runs in two passes. First it reads the ID of every matching object from 
 | 404 Not Found | The collection or the index does not exist. |
 | 406 Not Acceptable | The `Accept` header allows neither lani nor JSON streams. |
 
-These errors are replies sent before the stream starts.
+These errors are replies sent before the stream starts. A query that sets more than one kind of match, or a `data` value that is not `true` or `false`, lists the parameters in the reply's `errors` (see [Error Replies](/architecture/errors/#invalid-requests)); the other 400 replies name the index.
