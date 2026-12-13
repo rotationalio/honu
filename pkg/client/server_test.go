@@ -39,9 +39,10 @@ func (s *clientSuite) TestProtocol() {
 	}
 }
 
-// Stopping a stream from a Honu server early releases the stream: the server stops
-// writing it, so that it can be shut down at once, and the client's connection can be
-// used for the next request. Since the test shuts its server down, it starts its own
+// Stopping a list of objects from a Honu server early releases its stream: the server
+// stops writing it, so that it can be shut down at once, and the client's connection
+// can be used for the next request. Each object is larger than the client's buffers, so
+// the first object is read while the server is still writing the stream. Since the test shuts its server down, it starts its own
 // rather than using the suite's server.
 func (s *clientSuite) TestServerStreamStopsEarly() {
 	const (
@@ -59,7 +60,7 @@ func (s *clientSuite) TestServerStreamStopsEarly() {
 			if http1 {
 				opts = append(opts, client.WithHTTP1())
 			}
-			cli := srv.Client(s.T(), opts...).(*client.APIv1)
+			cli := srv.Client(s.T(), opts...)
 
 			_, err := cli.CreateCollection(ctx, &metadata.Collection{Name: "herons"})
 			require.NoError(err, "could not create the collection")
@@ -70,22 +71,14 @@ func (s *clientSuite) TestServerStreamStopsEarly() {
 				require.NoError(err, "could not create an object")
 			}
 
-			req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/collections/herons/objects", nil, nil)
-			require.NoError(err, "could not create the request")
-			stream, err := cli.Stream(req)
-			require.NoError(err, "could not start the stream")
-
 			var read int
-			for obj, err := range stream.Objects() {
-				require.NoError(err, "expected the stream to be read without an error")
-				data, err := obj.Data()
-				require.NoError(err, "could not read the document of a streamed object")
-				require.Len(data, size, "expected the document of the streamed object")
+			for obj, err := range cli.ListObjects(ctx, "herons", nil) {
+				require.NoError(err, "expected the list to be read without an error")
+				require.Len(obj.Data, size, "expected the document of the listed object")
 				read++
 				break
 			}
 			require.Equal(1, read, "expected to stop after the first object")
-			require.Nil(stream.Status(), "expected no status from a stream that was stopped early")
 
 			// The client can make the next request.
 			_, err = cli.Status(ctx)

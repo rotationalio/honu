@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"net"
 	"net/http"
@@ -52,6 +53,12 @@ type Client interface {
 	DeleteObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
 	DestroyObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
 	CountObjects(ctx context.Context, collectionID string) (uint64, error)
+	ListObjects(ctx context.Context, collectionID string, opts *ListOptions) iter.Seq2[*Object, error]
+
+	// Versions of an object
+	ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error]
+	RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*Object, error)
+	RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*metadata.Metadata, error)
 }
 
 // New creates a client of the Honu replica described by the DSN, such as

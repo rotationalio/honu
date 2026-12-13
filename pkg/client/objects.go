@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
+	"net/url"
 
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/lani"
@@ -33,6 +35,22 @@ const (
 type Object struct {
 	Metadata *metadata.Metadata
 	Data     []byte
+}
+
+// ListOptions configure which objects ListObjects lists and where the list begins. Nil
+// or zero valued options list every live object from the start of the collection.
+type ListOptions struct {
+	// Start is the object ID to begin the list at, if it is not zero: the list has the
+	// objects whose ID is greater than or equal to Start.
+	Start ulid.ULID
+
+	// IncludeTombstones lists deleted objects as their tombstones, except for
+	// destroyed objects (see IncludeDestroyed).
+	IncludeTombstones bool
+
+	// IncludeDestroyed lists destroyed objects as their destroy markers, and deleted
+	// objects as their tombstones.
+	IncludeDestroyed bool
 }
 
 // ObjectState is the state of an object reported by ObjectExists.
@@ -170,6 +188,65 @@ func (s *APIv1) DestroyObject(ctx context.Context, collectionID string, objectID
 	return s.deleteObject(ctx, collectionID, objectID, true)
 }
 
+// ListObjects returns an iterator over the latest version of each object in the
+// collection, in object ID order, read from the replica's stream as it arrives. By
+// default only live objects are listed; the options can include deleted objects
+// (IncludeTombstones), destroyed objects (IncludeDestroyed, which also includes deleted
+// objects), and begin the list at an object ID (Start). Nil options list every live
+// object.
+//
+// The request is sent when the iteration begins, and the stream is closed when it ends
+// or the caller stops early. The iteration ends with an error, yielded with a nil
+// object, if the request fails (such as a 404 *api.StatusError for a missing
+// collection), if the replica ends the stream early, or if the stream is cut off
+// before its status frame (ErrTruncatedStream), so that a partial list is never
+// mistaken for a complete one.
+func (s *APIv1) ListObjects(ctx context.Context, collectionID string, opts *ListOptions) iter.Seq2[*Object, error] {
+	params := url.Values{}
+	if opts != nil {
+		if !opts.Start.IsZero() {
+			params.Set("start", opts.Start.String())
+		}
+		if opts.IncludeTombstones {
+			params.Set("tombstones", "true")
+		}
+		if opts.IncludeDestroyed {
+			params.Set("destroyed", "true")
+		}
+	}
+	return s.streamObjects(ctx, objectsPath(collectionID), &params)
+}
+
+// ListVersions returns an iterator over every stored version of the object, from the
+// newest to the oldest, including tombstones and destroy markers; a destroyed object
+// has only its destroy marker. The iteration is the same as for ListObjects, and ends
+// with a 404 *api.StatusError if the object has never been stored.
+func (s *APIv1) ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error] {
+	return s.streamObjects(ctx, versionsPath(collectionID, objectID), nil)
+}
+
+// RetrieveVersion returns the version of the object, its metadata and its document,
+// even if the version is a tombstone. The error is a 404 *api.StatusError if the
+// object has never been stored or if the version is not in its history.
+func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (_ *Object, err error) {
+	return s.retrieveObject(ctx, versionsPath(collectionID, objectID)+"/"+version.String())
+}
+
+// RestoreVersion writes a new latest version of the object with the document and
+// metadata of an earlier version, and returns the metadata of the new version.
+// Restoring a version of a deleted object brings it back, and restoring the latest
+// version writes nothing and returns it. The error is a 404 *api.StatusError if the
+// object has never been stored or if the version is not in its history, and a 400 if
+// the version is a tombstone.
+func (s *APIv1) RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (out *metadata.Metadata, err error) {
+	in := &api.RestoreRequest{Version: version.String()}
+	out = &metadata.Metadata{}
+	if err = s.Create(ctx, versionsPath(collectionID, objectID), in, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CountObjects returns the number of live objects in the collection.
 func (s *APIv1) CountObjects(ctx context.Context, collectionID string) (_ uint64, err error) {
 	out := &api.CountReply{}
@@ -250,6 +327,41 @@ func (s *APIv1) retrieveObject(ctx context.Context, path string) (_ *Object, err
 	return newObject(object.Object(payload))
 }
 
+// Returns an iterator over the objects streamed from the path (see ListObjects).
+func (s *APIv1) streamObjects(ctx context.Context, path string, params *url.Values) iter.Seq2[*Object, error] {
+	return func(yield func(*Object, error) bool) {
+		req, err := s.NewRequest(ctx, http.MethodGet, path, nil, params)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+
+		var stream *Stream
+		if stream, err = s.Stream(req); err != nil {
+			yield(nil, err)
+			return
+		}
+
+		// The stream is closed when its iterator ends, including when this loop stops.
+		for stored, err := range stream.Objects() {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+
+			obj, err := newObject(stored)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+
+			if !yield(obj, nil) {
+				return
+			}
+		}
+	}
+}
+
 // Deletes or destroys the object.
 func (s *APIv1) deleteObject(ctx context.Context, collectionID string, objectID ulid.ULID, destroy bool) (err error) {
 	var req *http.Request
@@ -289,4 +401,9 @@ func objectsPath(collectionID string) string {
 // Returns the path of the object in the collection with the ID or name.
 func objectPath(collectionID string, objectID ulid.ULID) string {
 	return objectsPath(collectionID) + "/" + objectID.String()
+}
+
+// Returns the path of the versions of the object in the collection with the ID or name.
+func versionsPath(collectionID string, objectID ulid.ULID) string {
+	return objectPath(collectionID, objectID) + "/versions"
 }
