@@ -88,9 +88,28 @@ func (v Vector) File() (string, error) {
 	return path.Join(c.dir, v.Name+".bin"), nil
 }
 
+// Encode returns the bytes of the vector's file in the archive.
+func (v Vector) Encode() ([]byte, error) {
+	c, ok := codecs[v.Type]
+	if !ok {
+		return nil, errors.Fmt("%w: %q", ErrUnknownType, v.Type)
+	}
+	return c.encode(v.Value)
+}
+
+// JSON returns the value of the vector as it is described in the manifest.
+func (v Vector) JSON() (json.RawMessage, error) {
+	c, ok := codecs[v.Type]
+	if !ok {
+		return nil, errors.Fmt("%w: %q", ErrUnknownType, v.Type)
+	}
+	return c.json(v.Value)
+}
+
 // Vectors returns every golden vector in the order that they are written to the archive.
 func Vectors() []Vector {
-	return append(primitiveVectors(), typeVectors()...)
+	vectors := append(primitiveVectors(), typeVectors()...)
+	return append(vectors, bodyVectors()...)
 }
 
 // Generate writes the golden vector archive to w.

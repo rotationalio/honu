@@ -111,7 +111,7 @@ func TestPublishedVectorsRoundTrip(t *testing.T) {
 
 			roundTrip, err := c.encode(decoded)
 			require.NoError(t, err, "every decoded value must encode")
-			require.Equal(t, encoded, roundTrip, "encoding the decoded value must give the bytes of the vector")
+			require.Equal(t, hex.EncodeToString(encoded), hex.EncodeToString(roundTrip), "encoding the decoded value must give the bytes of the vector")
 		})
 	}
 }
@@ -204,6 +204,8 @@ func TestPrimitiveEncodings(t *testing.T) {
 		"time-after-epoch":           "02",
 		"nested-nil":                 "00",
 		"nested-value":               "01080c",
+		"ObjectStream-empty":         "0204c8010000",
+		"CollectionList-empty":       "",
 	}
 
 	vectors := make(map[string]Vector)
@@ -288,4 +290,37 @@ func structFields(t *testing.T, v any) map[string]fieldInfo {
 		}
 	}
 	return fields
+}
+
+func TestObjectStreamDecodeErrors(t *testing.T) {
+	// The status frame of a complete stream with no objects: code 200 and count 0.
+	status := []byte{0x02, 0x04, 0xc8, 0x01, 0x00, 0x00}
+
+	obj, err := codecs[TypeObject].encode(documentObject())
+	require.NoError(t, err, "the object frame must encode")
+	objectFrame := append([]byte{0x01}, obj...)
+
+	tests := []struct {
+		name string
+		data []byte
+		err  error
+	}{
+		{"empty", nil, ErrNoStreamStatus},
+		{"no status", objectFrame, ErrNoStreamStatus},
+		{"data after status", append(append([]byte{}, status...), 0x02), ErrDataAfterStatus},
+		{"unknown kind", append([]byte{0x03}, status...), ErrUnknownFrameKind},
+		{"truncated status", status[:4], io.ErrUnexpectedEOF},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := codecs[TypeObjectStream].decode(tc.data)
+			require.ErrorIs(t, err, tc.err, "a stream that does not end with exactly one status frame must not decode")
+		})
+	}
+
+	t.Run("no status to encode", func(t *testing.T) {
+		_, err := codecs[TypeObjectStream].encode(&ObjectStream{})
+		require.ErrorIs(t, err, ErrNoStreamStatus, "a stream without a status must not be encoded")
+	})
 }

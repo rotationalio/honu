@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/lani/golden"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/store"
@@ -680,3 +682,56 @@ func (*fakeIterator) Prev() bool       { return false }
 func (*fakeIterator) First() bool      { return false }
 func (*fakeIterator) Last() bool       { return false }
 func (*fakeIterator) Release()         {}
+
+// Writes the objects of each object stream golden vector with a stream writer, and
+// checks that the server sends the bytes of the vector in lani and the lines of the
+// vector's JSON in newline-delimited JSON, so that the vectors describe what the
+// server sends rather than a copy of its format.
+func TestStreamGoldenVectors(t *testing.T) {
+	for _, vector := range golden.Vectors() {
+		if vector.Type != golden.TypeObjectStream {
+			continue
+		}
+
+		stream := vector.Value.(*golden.ObjectStream)
+		write := func(t *testing.T, rec *httptest.ResponseRecorder, laniFormat bool) {
+			writer := &streamWriter{w: rec, rc: http.NewResponseController(rec), lani: laniFormat}
+			if !laniFormat {
+				writer.enc = json.NewEncoder(rec)
+			}
+
+			writer.start()
+			for _, obj := range stream.Objects {
+				stored, err := object.Marshal(obj.Metadata, obj.Data)
+				require.NoError(t, err, "the object of the vector must be stored")
+				require.NoError(t, writer.object(stored), "the object must be written to the stream")
+			}
+			require.NoError(t, writer.status(stream.Status.Code, stream.Status.Message), "the status must be written to the stream")
+		}
+
+		t.Run(vector.Name+"/lani", func(t *testing.T) {
+			expected, err := vector.Encode()
+			require.NoError(t, err, "the vector must encode")
+
+			rec := httptest.NewRecorder()
+			write(t, rec, true)
+			require.Equal(t, hex.EncodeToString(expected), hex.EncodeToString(rec.Body.Bytes()), "the server must send the bytes of the golden vector")
+		})
+
+		t.Run(vector.Name+"/json", func(t *testing.T) {
+			data, err := vector.JSON()
+			require.NoError(t, err, "the vector must be described in JSON")
+
+			var expected []json.RawMessage
+			require.NoError(t, json.Unmarshal(data, &expected), "the JSON of a stream vector must be a list of lines")
+
+			rec := httptest.NewRecorder()
+			write(t, rec, false)
+			lines := bytes.Split(bytes.TrimSpace(rec.Body.Bytes()), []byte{'\n'})
+			require.Len(t, lines, len(expected), "the server must send a line for each line of the golden vector")
+			for i, line := range lines {
+				require.JSONEq(t, string(expected[i]), string(line), "the server must send the lines of the golden vector")
+			}
+		})
+	}
+}
