@@ -369,8 +369,8 @@ func (c *Collection) Restore(id ulid.ULID, version lamport.Scalar) (meta *metada
 // Store.Drop. To avoid it, destroy objects in quorum or on the highest priority
 // replica.
 //
-// TODO: remove the object's index entries in the same transaction once the index
-// engine lands (sc-42039); a destroyed object has no index entries.
+// The object's index entries are removed in the same transaction, since a destroyed
+// object has no index entries.
 func (c *Collection) Destroy(id ulid.ULID) (err error) {
 	if err = c.checkWritable(); err != nil {
 		return err
@@ -383,6 +383,13 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 
 	if meta == nil || meta.IsDestroyed() {
 		return errors.ErrNotFound
+	}
+
+	// Remove the index entries while the latest version they were computed from is
+	// still stored; the destroy marker then has no entries to change.
+	meta.Destroy(c.pid, c.region)
+	if err = c.updateIndexes(meta, nil); err != nil {
+		return err
 	}
 
 	// Collect the keys of every stored version before deleting them; deleting while
@@ -402,7 +409,6 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 		}
 	}
 
-	meta.Destroy(c.pid, c.region)
 	return c.put(meta, nil)
 }
 
@@ -466,10 +472,15 @@ func (c *Collection) latestStored(id ulid.ULID) (meta *metadata.Metadata, err er
 	return meta, nil
 }
 
-// Marshals the object and stores it under the key of its object ID and version. The
-// key is built from the metadata rather than with meta.Key(), which caches the key and
-// would return a stale key if the caller reused the metadata.
+// Updates the collection's indexes and stores the object under the key of its object
+// ID and version. The key is built from the metadata rather than with meta.Key(),
+// which caches the key and would return a stale key if the caller reused the metadata.
+// If the indexes reject the object (see updateIndexes), nothing is written.
 func (c *Collection) put(meta *metadata.Metadata, data []byte) (err error) {
+	if err = c.updateIndexes(meta, data); err != nil {
+		return err
+	}
+
 	var obj object.Object
 	if obj, err = object.Marshal(meta, data); err != nil {
 		return fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)

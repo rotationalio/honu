@@ -28,3 +28,23 @@ func CollectionID(name string) (id ulid.ULID) {
 	id[0] |= 0x80
 	return id
 }
+
+// IndexID derives the ID of an index from the ID of its collection and the name of the
+// index, so that replicas that create the collection independently agree on the IDs of
+// its indexes, and indexes with the same name in different collections have different
+// IDs. The ID names the nested bucket that holds the index entries in the collection.
+//
+// The ID is derived like CollectionID, from the 128-bit murmur3 hash of the 16 bytes of
+// the collection ID followed by the name, with the top bit set. IDs are stored on disk,
+// so this derivation must never change.
+func IndexID(collectionID ulid.ULID, name string) (id ulid.ULID) {
+	data := make([]byte, 0, len(collectionID)+len(name))
+	data = append(data, collectionID[:]...)
+	data = append(data, name...)
+
+	h1, h2 := murmur3.Sum128(data)
+	binary.BigEndian.PutUint64(id[:8], h1)
+	binary.BigEndian.PutUint64(id[8:], h2)
+	id[0] |= 0x80
+	return id
+}

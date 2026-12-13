@@ -36,6 +36,19 @@ var (
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
 )
 
+// Index errors for collections whose indexes reject a write, an index definition, or a
+// lookup.
+var (
+	ErrUniqueConflict      = Status(http.StatusConflict, "another object already has the value of a unique index")
+	ErrUnindexableMIME     = Status(http.StatusUnsupportedMediaType, "only application/json and application/msgpack documents can be stored in a collection with indexes")
+	ErrUnindexableDocument = Status(http.StatusUnprocessableEntity, "document cannot be indexed")
+	ErrIndexType           = Status(http.StatusBadRequest, "only UNIQUE and INDEX indexes can be created")
+	ErrIndexField          = Status(http.StatusBadRequest, "an index requires a field with a dot path name and a type that can be indexed")
+	ErrDuplicateIndex      = Status(http.StatusBadRequest, "index names must be unique in a collection")
+	ErrNoIndex             = Status(http.StatusNotFound, "collection does not have an index with the specified name")
+	ErrIndexLookup         = Status(http.StatusBadRequest, "lookup value cannot be used with the index")
+)
+
 // Object request errors for headers and path values that cannot be parsed.
 var (
 	ErrInvalidETag     = Status(http.StatusBadRequest, "If-Match must be a single strong ETag of an object version such as \"8.12\"")

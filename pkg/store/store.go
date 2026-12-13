@@ -255,7 +255,9 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 // This method will set the collection version, ID, creation, and modification time;
 // any data already set in the collection info will be overridden without error.
 //
-// Any indexes defined on the collection will be created when the collection is created.
+// Any indexes defined on the collection are validated and created with the collection
+// (see prepareIndexes); their IDs are derived from the collection ID and their names.
+// Documents stored in a collection with indexes must be JSON or msgpack.
 // TODO: check permissions and ACLs to ensure the user is allowed to create the collection.
 func (s *Store) New(info *metadata.Collection) (err error) {
 	// Readonly checks
@@ -271,6 +273,12 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	// A collection must not have an ID set.
 	if !info.ID.IsZero() {
 		return errors.ErrCreateID
+	}
+
+	// The ID is derived from the name, so the index IDs can be derived before the
+	// transaction begins.
+	if err = prepareIndexes(CollectionID(info.Name), info.Indexes); err != nil {
+		return err
 	}
 
 	var tx *bbolt.Tx
@@ -330,11 +338,8 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 		return fmt.Errorf("could not create collection bucket %s: %w", info.Name, err)
 	}
 
-	// If indexes are defined on the collection, ensure they are created.
-	for _, idx := range info.Indexes {
-		if _, err = bucket.CreateBucket(idx.ID[:]); err != nil {
-			return fmt.Errorf("could not create index %s in %s: %w", idx.Name, info.Name, err)
-		}
+	if err = createIndexBuckets(bucket, info); err != nil {
+		return err
 	}
 
 	return tx.Commit()
