@@ -3,6 +3,8 @@
   "language": "en",
   "words": [
     "bbolt",
+    "bursty",
+    "casps",
     "certstest",
     "confire",
     "flexsearch",
@@ -12,6 +14,7 @@
     "honnef",
     "honu",
     "honudb",
+    "icdcs",
     "imfing",
     "inferencing",
     "lani",
@@ -20,18 +23,24 @@
     "protodelim",
     "slugified",
     "socialmedia",
+    "softmax",
     "subtest",
     "subtests",
     "testdata",
     "tinylib",
     "tlsmode",
+    "trisa",
+    "trtl",
     "ulid",
     "ULID",
     "ulids",
     "unmarshal",
     "unpositioned",
     "uvarint",
-    "WCAG"
+    "vasp",
+    "vasps",
+    "WCAG",
+    "xplore"
   ],
   "ignoreWords": [
     "berrors",
@@ -84,6 +93,10 @@
   ],
   "userWords": [
     "Bengfort",
-    "lamport"
+    "Bilbro",
+    "Keleher",
+    "Konstantinos",
+    "lamport",
+    "Xirogiannopoulos"
   ]
 }
