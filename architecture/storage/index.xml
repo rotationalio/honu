@@ -176,4 +176,4 @@ data-copied-label="Copied!"
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
-&lt;p&gt;These errors are replies sent before the stream starts.&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;These errors are replies sent before the stream starts. A query that sets more than one kind of match, or a &lt;code&gt;data&lt;/code&gt; value that is not &lt;code&gt;true&lt;/code&gt; or &lt;code&gt;false&lt;/code&gt;, lists the parameters in the reply&amp;rsquo;s &lt;code&gt;errors&lt;/code&gt; (see &lt;a href="https://honudb.dev/architecture/errors/#invalid-requests"&gt;Error Replies&lt;/a&gt;); the other 400 replies name the index.&lt;/p&gt;</description></item></channel></rss>
