@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -102,8 +101,8 @@ type Match struct {
 //
 // An IndexError wrapping ErrIndexLookup is returned for a value that cannot be parsed
 // as the field type or a prefix on a field that has no prefixes (only STRING and BLOB
-// fields do), and ErrInvalidMatch wrapping the validation error of the match if the
-// query sets more than one kind of match.
+// fields do), and the ValidationErrors of the match if the query sets more than one
+// kind of match.
 func ParseMatch(query url.Values, idx *metadata.Index) (_ *Match, err error) {
 	match := &Match{}
 	params := []struct {
@@ -126,10 +125,8 @@ func ParseMatch(query url.Values, idx *metadata.Index) (_ *Match, err error) {
 		}
 	}
 
-	// TODO(sc-42107): return the validation error itself once validation errors are
-	// sent as 400 replies with field details.
 	if err = match.Validate(); err != nil {
-		return nil, errors.Fmt("%w: %w", errors.ErrInvalidMatch, err)
+		return nil, err
 	}
 
 	if match.Prefix != nil && idx.Field.Type != metadata.StringField && idx.Field.Type != metadata.BlobField {
@@ -160,7 +157,7 @@ func (m *Match) Validate() error {
 	}
 
 	if len(fields) > 1 {
-		return api.ValidationError(nil, api.OneOfTooMany(fields...))
+		return errors.ValidationError(nil, errors.OneOfTooMany(fields...))
 	}
 	return nil
 }

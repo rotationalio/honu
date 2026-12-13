@@ -55,7 +55,7 @@ func TestStatusCode(t *testing.T) {
 		{"Wrapped", errors.Fmt("could not open: %w", errors.ErrNoCollection), http.StatusNotFound},
 		{"IndexError", indexErr, http.StatusConflict},
 		{"WrappedIndexError", errors.Fmt("could not store object: %w", indexErr), http.StatusConflict},
-		{"Joined", errors.Join(errors.New("other"), errors.ErrInvalidMatch), http.StatusBadRequest},
+		{"Joined", errors.Join(errors.New("other"), errors.ErrIndexLookup), http.StatusBadRequest},
 		{"NotStatus", errors.New("secret internal failure"), http.StatusInternalServerError},
 		{"InvalidCode", errors.Status(42, "too low"), http.StatusInternalServerError},
 		{"CodeTooHigh", errors.Status(600, "too high"), http.StatusInternalServerError},

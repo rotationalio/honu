@@ -7,10 +7,12 @@ import (
 
 // StatusError is an error with the HTTP status code and the message to reply with. The
 // server renders it as an api.Reply with the code, and the client returns it for a
-// reply whose status is not 2xx.
+// reply whose status is not 2xx. Fields lists the fields of the request that are not
+// valid, which are sent in the reply's error details.
 type StatusError struct {
-	Code    int    // the HTTP status code of the reply
-	Message string // the error message of the reply
+	Code    int              // the HTTP status code of the reply
+	Message string           // the error message of the reply
+	Fields  ValidationErrors // the invalid fields of the request, if any
 }
 
 // Status returns a StatusError with the code and a message taken from err, which may be

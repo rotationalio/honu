@@ -1,45 +1,45 @@
-package api_test
+package errors_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 
-	"go.rtnl.ai/honu/pkg/api/v1"
-
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/errors"
 )
 
 func TestValidationErrors(t *testing.T) {
 
 	t.Run("Nil", func(t *testing.T) {
-		require.NoError(t, api.ValidationError(nil, nil, nil, nil, nil))
+		require.NoError(t, errors.ValidationError(nil, nil, nil, nil, nil), "no field errors must return nil")
 	})
 
 	t.Run("Single", func(t *testing.T) {
 		testCases := []struct {
 			err      error
-			errs     []*api.FieldError
+			errs     []*errors.FieldError
 			expected string
 		}{
 			{
 				nil,
-				[]*api.FieldError{api.MissingField("foo")},
+				[]*errors.FieldError{errors.MissingField("foo")},
 				"missing foo: this field is required",
 			},
 			{
-				make(api.ValidationErrors, 0),
-				[]*api.FieldError{api.MissingField("foo")},
+				make(errors.ValidationErrors, 0),
+				[]*errors.FieldError{errors.MissingField("foo")},
 				"missing foo: this field is required",
 			},
 			{
 				nil,
-				[]*api.FieldError{nil, api.MissingField("foo"), nil},
+				[]*errors.FieldError{nil, errors.MissingField("foo"), nil},
 				"missing foo: this field is required",
 			},
 		}
 
 		for i, tc := range testCases {
-			err := api.ValidationError(tc.err, tc.errs...)
+			err := errors.ValidationError(tc.err, tc.errs...)
 			require.EqualError(t, err, tc.expected, "test case %d failed", i)
 		}
 	})
@@ -47,28 +47,28 @@ func TestValidationErrors(t *testing.T) {
 	t.Run("Multi", func(t *testing.T) {
 		testCases := []struct {
 			err      error
-			errs     []*api.FieldError
+			errs     []*errors.FieldError
 			expected string
 		}{
 			{
 				nil,
-				[]*api.FieldError{api.MissingField("foo"), api.MissingField("bar")},
+				[]*errors.FieldError{errors.MissingField("foo"), errors.MissingField("bar")},
 				"2 validation errors occurred:\n  missing foo: this field is required\n  missing bar: this field is required",
 			},
 			{
 				nil,
-				[]*api.FieldError{nil, api.MissingField("foo"), nil, api.MissingField("bar"), nil},
+				[]*errors.FieldError{nil, errors.MissingField("foo"), nil, errors.MissingField("bar"), nil},
 				"2 validation errors occurred:\n  missing foo: this field is required\n  missing bar: this field is required",
 			},
 			{
-				api.ValidationErrors([]*api.FieldError{api.MissingField("foo")}),
-				[]*api.FieldError{nil, api.MissingField("bar"), nil},
+				errors.ValidationErrors([]*errors.FieldError{errors.MissingField("foo")}),
+				[]*errors.FieldError{nil, errors.MissingField("bar"), nil},
 				"2 validation errors occurred:\n  missing foo: this field is required\n  missing bar: this field is required",
 			},
 		}
 
 		for i, tc := range testCases {
-			err := api.ValidationError(tc.err, tc.errs...)
+			err := errors.ValidationError(tc.err, tc.errs...)
 			require.EqualError(t, err, tc.expected, "test case %d failed", i)
 		}
 	})
@@ -97,7 +97,7 @@ func TestValidationErrors(t *testing.T) {
 		}
 
 		for i, tc := range testCases {
-			err := api.OneOfMissing(tc.fields...)
+			err := errors.OneOfMissing(tc.fields...)
 			require.EqualError(t, err, tc.expected, "test case %d failed", i)
 		}
 	})
@@ -122,19 +122,19 @@ func TestValidationErrors(t *testing.T) {
 		}
 
 		for i, tc := range testCases {
-			err := api.OneOfTooMany(tc.fields...)
+			err := errors.OneOfTooMany(tc.fields...)
 			require.EqualError(t, err, tc.expected, "test case %d failed", i)
 		}
 	})
 }
 
 func ExampleValidationErrors() {
-	err := api.ValidationError(
+	err := errors.ValidationError(
 		nil,
-		api.MissingField("name"),
-		api.IncorrectField("ssn", "ssn should be 8 digits only"),
+		errors.MissingField("name"),
+		errors.IncorrectField("ssn", "ssn should be 8 digits only"),
 		nil,
-		api.MissingField("date_of_birth"),
+		errors.MissingField("date_of_birth"),
 		nil,
 	)
 
@@ -149,17 +149,17 @@ func ExampleValidationErrors() {
 func TestFieldError(t *testing.T) {
 	t.Run("Subfield", func(t *testing.T) {
 		tests := []struct {
-			err      *api.FieldError
+			err      *errors.FieldError
 			parent   string
 			expected string
 		}{
 			{
-				api.MissingField("last_name"),
+				errors.MissingField("last_name"),
 				"person",
 				"missing person.last_name: this field is required",
 			},
 			{
-				api.IncorrectField("banner", "banner must have ## prefix"),
+				errors.IncorrectField("banner", "banner must have ## prefix"),
 				"prom.queen",
 				"invalid field prom.queen.banner: banner must have ## prefix",
 			},
@@ -173,19 +173,19 @@ func TestFieldError(t *testing.T) {
 
 	t.Run("SubfieldArray", func(t *testing.T) {
 		tests := []struct {
-			err      *api.FieldError
+			err      *errors.FieldError
 			parent   string
 			index    int
 			expected string
 		}{
 			{
-				api.MissingField("last_name"),
+				errors.MissingField("last_name"),
 				"persons",
 				0,
 				"missing persons[0].last_name: this field is required",
 			},
 			{
-				api.IncorrectField("banner", "banner must have ## prefix"),
+				errors.IncorrectField("banner", "banner must have ## prefix"),
 				"prom.queens",
 				14,
 				"invalid field prom.queens[14].banner: banner must have ## prefix",
@@ -197,4 +197,43 @@ func TestFieldError(t *testing.T) {
 			require.EqualError(t, err, tc.expected, "test case %d failed", i)
 		}
 	})
+}
+
+// Checks that errors.As finds validation errors as a 400 StatusError that carries the
+// field errors, including through wrapping, and that the message is the field error
+// when there is one and the number of field errors when there are more.
+func TestValidationErrorsStatus(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		message string
+		fields  int
+	}{
+		{"One", errors.ValidationError(nil, errors.MissingField("name")), "missing name: this field is required", 1},
+		{"Many", errors.ValidationError(nil, errors.MissingField("name"), errors.ReadOnlyField("id")), "2 validation errors occurred", 2},
+		{"Wrapped", errors.Fmt("could not create collection: %w", errors.ValidationError(nil, errors.MissingField("name"))), "missing name: this field is required", 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var serr *errors.StatusError
+			require.True(t, errors.As(tc.err, &serr), "validation errors must be found as a StatusError so that they are rendered")
+			require.Equal(t, http.StatusBadRequest, serr.Code, "validation errors are a bad request")
+			require.Equal(t, tc.message, serr.Message, "the message summarizes the field errors")
+			require.Len(t, serr.Fields, tc.fields, "the status error must carry every field error for the reply's details")
+			require.Equal(t, http.StatusBadRequest, errors.StatusCode(tc.err), "StatusCode must find the code of validation errors")
+
+			var verrs errors.ValidationErrors
+			require.True(t, errors.As(tc.err, &verrs), "errors.As must still find the validation errors themselves")
+		})
+	}
+
+	var notStatus *errors.IndexError
+	require.False(t, errors.ValidationErrors{errors.MissingField("name")}.As(&notStatus), "validation errors are only found as a StatusError")
+}
+
+// Checks the message of a field error decoded by the client, which has no summary.
+func TestFieldErrorWithoutVerb(t *testing.T) {
+	err := &errors.FieldError{Field: "value or prefix", Issue: "at most one of these fields may be specified"}
+	require.EqualError(t, err, "value or prefix: at most one of these fields may be specified", "a decoded field error is the field and the issue")
 }

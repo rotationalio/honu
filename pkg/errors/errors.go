@@ -47,7 +47,6 @@ var (
 	ErrDuplicateIndex      = Status(http.StatusBadRequest, "index names must be unique in a collection")
 	ErrNoIndex             = Status(http.StatusNotFound, "collection does not have an index with the specified name")
 	ErrIndexLookup         = Status(http.StatusBadRequest, "lookup value cannot be used with the index")
-	ErrInvalidMatch        = Status(http.StatusBadRequest, "a query matches a value, a prefix, or a range, but not more than one")
 )
 
 // Object request errors for headers and path values that cannot be parsed.

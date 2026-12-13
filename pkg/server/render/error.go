@@ -70,6 +70,15 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // Reply returns the unsuccessful reply that is sent to the client for a status error.
+// Each invalid field of the status error is listed in the reply's error details with
+// the issue of the field.
 func Reply(err *errors.StatusError) *api.Reply {
-	return &api.Reply{Success: false, Error: err.Message}
+	reply := &api.Reply{Success: false, Error: err.Message}
+	if len(err.Fields) > 0 {
+		reply.ErrorDetail = make(api.ErrorDetail, 0, len(err.Fields))
+		for _, field := range err.Fields {
+			reply.ErrorDetail = append(reply.ErrorDetail, &api.DetailError{Field: field.Field, Error: field.Issue})
+		}
+	}
+	return reply
 }

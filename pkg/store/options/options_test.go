@@ -1,12 +1,12 @@
 package options_test
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -103,8 +103,8 @@ func TestParseMatch(t *testing.T) {
 	}{
 		{"malformed value", "value=long", length, errors.ErrIndexLookup, `index "length": value does not match the type of the indexed field: string is not a INT value`},
 		{"malformed end", "start=1&end=x", length, errors.ErrIndexLookup, `index "length": value does not match the type of the indexed field: string is not a INT value`},
-		{"value and prefix", "value=a&prefix=a", tag, errors.ErrInvalidMatch, ""},
-		{"prefix and range", "prefix=a&end=b", tag, errors.ErrInvalidMatch, ""},
+		{"value and prefix", "value=a&prefix=a", tag, nil, "specify only one of value or prefix: at most one of these fields may be specified"},
+		{"prefix and range", "prefix=a&end=b", tag, nil, "specify only one of prefix or end: at most one of these fields may be specified"},
 		{"prefix on int", "prefix=1", length, index.ErrNoPrefix, `index "length": prefix lookups are only supported on string and blob fields`},
 	}
 
@@ -114,14 +114,22 @@ func TestParseMatch(t *testing.T) {
 			require.NoError(t, err, "could not parse the query")
 
 			match, err := options.ParseMatch(query, tc.idx)
-			require.ErrorIs(t, err, tc.err, "expected the query to be rejected")
+			require.Error(t, err, "expected the query to be rejected")
 			require.Nil(t, match, "expected no match with an error")
 
-			if tc.reply != "" {
-				var statusErr *errors.StatusError
-				require.True(t, errors.As(err, &statusErr), "the error must carry an HTTP status")
-				require.Equal(t, tc.reply, statusErr.Message, "the reply must name the index and the cause")
+			// A nil err is a match that sets more than one kind, which is reported as
+			// validation errors rather than an index error.
+			if tc.err == nil {
+				var verrs errors.ValidationErrors
+				require.True(t, errors.As(err, &verrs), "conflicting kinds must be reported as validation errors")
+			} else {
+				require.ErrorIs(t, err, tc.err, "expected the cause of the rejection")
 			}
+
+			var statusErr *errors.StatusError
+			require.True(t, errors.As(err, &statusErr), "the error must carry an HTTP status")
+			require.Equal(t, http.StatusBadRequest, statusErr.Code, "a query that cannot be parsed is a bad request")
+			require.Equal(t, tc.reply, statusErr.Message, "the reply must explain why the query was rejected")
 		})
 	}
 }
@@ -190,7 +198,7 @@ func TestMatchValidate(t *testing.T) {
 
 			require.EqualError(t, err, tc.err, "the error must name the fields that are set")
 
-			var verrs api.ValidationErrors
+			var verrs errors.ValidationErrors
 			require.True(t, errors.As(err, &verrs), "the error must be a validation error so that it can be sent with field details")
 			require.Len(t, verrs, 1, "conflicting kinds are reported as one field error")
 		})

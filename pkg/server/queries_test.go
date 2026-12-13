@@ -135,20 +135,21 @@ func TestQueryIndex(t *testing.T) {
 
 	t.Run("Errors", func(t *testing.T) {
 		tests := []struct {
-			name  string
-			path  string
-			query url.Values
-			code  int
-			reply string
+			name   string
+			path   string
+			query  url.Values
+			code   int
+			reply  string
+			detail api.ErrorDetail
 		}{
-			{"UnknownIndex", "species", nil, http.StatusNotFound, errors.ErrNoIndex.Message},
-			{"UnknownIndexID", ulid.MakeSecure().String(), nil, http.StatusNotFound, errors.ErrNoIndex.Message},
-			{"MalformedInt", "length", url.Values{"value": {"long"}}, http.StatusBadRequest, `index "length": value does not match the type of the indexed field: string is not a INT value`},
-			{"MalformedTime", "seen", url.Values{"start": {"yesterday"}}, http.StatusBadRequest, `index "seen": value does not match the type of the indexed field: string is not a TIME value`},
-			{"ValueAndPrefix", "tag", url.Values{"value": {"a"}, "prefix": {"a"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Message},
-			{"PrefixAndRange", "tag", url.Values{"prefix": {"a"}, "end": {"b"}}, http.StatusBadRequest, errors.ErrInvalidMatch.Message},
-			{"PrefixOnInt", "length", url.Values{"prefix": {"1"}}, http.StatusBadRequest, `index "length": prefix lookups are only supported on string and blob fields`},
-			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, errors.ErrInvalidDataFlag.Message},
+			{"UnknownIndex", "species", nil, http.StatusNotFound, errors.ErrNoIndex.Message, nil},
+			{"UnknownIndexID", ulid.MakeSecure().String(), nil, http.StatusNotFound, errors.ErrNoIndex.Message, nil},
+			{"MalformedInt", "length", url.Values{"value": {"long"}}, http.StatusBadRequest, `index "length": value does not match the type of the indexed field: string is not a INT value`, nil},
+			{"MalformedTime", "seen", url.Values{"start": {"yesterday"}}, http.StatusBadRequest, `index "seen": value does not match the type of the indexed field: string is not a TIME value`, nil},
+			{"ValueAndPrefix", "tag", url.Values{"value": {"a"}, "prefix": {"a"}}, http.StatusBadRequest, "specify only one of value or prefix: at most one of these fields may be specified", api.ErrorDetail{{Field: "value or prefix", Error: "at most one of these fields may be specified"}}},
+			{"PrefixAndRange", "tag", url.Values{"prefix": {"a"}, "end": {"b"}}, http.StatusBadRequest, "specify only one of prefix or end: at most one of these fields may be specified", api.ErrorDetail{{Field: "prefix or end", Error: "at most one of these fields may be specified"}}},
+			{"PrefixOnInt", "length", url.Values{"prefix": {"1"}}, http.StatusBadRequest, `index "length": prefix lookups are only supported on string and blob fields`, nil},
+			{"DataFlag", "tag", url.Values{"data": {"maybe"}}, http.StatusBadRequest, errors.ErrInvalidDataFlag.Message, nil},
 		}
 
 		for _, tc := range tests {
@@ -159,6 +160,7 @@ func TestQueryIndex(t *testing.T) {
 				reply := &api.Reply{}
 				require.NoError(t, json.Unmarshal(readBody(t, rep), reply), "could not decode the error reply")
 				require.Equal(t, tc.reply, reply.Error, "expected the reply to explain the error")
+				require.Equal(t, tc.detail, reply.ErrorDetail, "expected the invalid fields of the query in the error details")
 			})
 		}
 
