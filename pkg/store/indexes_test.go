@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tinylib/msgp/msgp"
 	"go.etcd.io/bbolt"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -243,9 +242,9 @@ func TestIndexUniqueConflict(t *testing.T) {
 			require.True(t, errors.As(err, &indexErr), "the error must be an IndexError")
 			require.Equal(t, "tag", indexErr.Index, "the error must name the unique index")
 
-			var statusErr *api.StatusError
+			var statusErr *errors.StatusError
 			require.True(t, errors.As(err, &statusErr), "the error must carry an HTTP status")
-			require.Equal(t, `index "tag": another object already has the value of the unique index`, statusErr.Reply.Error, "the reply sent to the client must name the index")
+			require.Equal(t, `index "tag": another object already has the value of the unique index`, statusErr.Message, "the reply sent to the client must name the index")
 
 			// The rejected write must not have changed anything in this transaction.
 			found, err := col.Lookup("tag", "a")
@@ -421,7 +420,7 @@ func lookupRange(t *testing.T, db *store.Store, collectionID ulid.ULID, name str
 // Checks that the error is sent to the client with the HTTP status.
 func requireStatus(t *testing.T, err error, status int) {
 	t.Helper()
-	var statusErr *api.StatusError
+	var statusErr *errors.StatusError
 	require.True(t, errors.As(err, &statusErr), "the error must carry an HTTP status")
 	require.Equal(t, status, statusErr.Code, "the error must have the expected HTTP status")
 }

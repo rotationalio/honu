@@ -61,19 +61,30 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
-// Error replies decode into an *api.StatusError in whichever format the server used.
+// Error replies decode into an *errors.StatusError in whichever format the server used,
+// with the error details of a validation error as its fields.
 func TestErrorReplies(t *testing.T) {
+	invalid := errors.ValidationError(nil, errors.MissingField("name"), errors.ReadOnlyField("id"))
+	fields := errors.ValidationErrors{
+		{Field: "name", Issue: "this field is required"},
+		{Field: "id", Issue: "this field cannot be written by the user"},
+	}
+
 	tests := []struct {
 		name    string
 		format  mime.MIME
 		handler http.HandlerFunc
 		code    int
 		message string
+		fields  errors.ValidationErrors
 	}{
-		{name: "NotFoundLani", format: mime.HONU, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
-		{name: "ConflictLani", format: mime.HONU, handler: renderError(errors.ErrAlreadyExists), code: http.StatusConflict, message: errors.ErrAlreadyExists.Reply.Error},
-		{name: "NotFoundMsgPack", format: mime.MSGPACK, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
-		{name: "NotFoundJSON", format: mime.JSON, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Reply.Error},
+		{name: "NotFoundLani", format: mime.HONU, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
+		{name: "ConflictLani", format: mime.HONU, handler: renderError(errors.ErrAlreadyExists), code: http.StatusConflict, message: errors.ErrAlreadyExists.Message},
+		{name: "NotFoundMsgPack", format: mime.MSGPACK, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
+		{name: "NotFoundJSON", format: mime.JSON, handler: renderError(errors.ErrNoCollection), code: http.StatusNotFound, message: errors.ErrNoCollection.Message},
+		{name: "ValidationLani", format: mime.HONU, handler: renderError(invalid), code: http.StatusBadRequest, message: "2 validation errors occurred", fields: fields},
+		{name: "ValidationMsgPack", format: mime.MSGPACK, handler: renderError(invalid), code: http.StatusBadRequest, message: "2 validation errors occurred", fields: fields},
+		{name: "ValidationJSON", format: mime.JSON, handler: renderError(invalid), code: http.StatusBadRequest, message: "2 validation errors occurred", fields: fields},
 		{name: "PlainText", format: mime.HONU, handler: func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upstream connect error", http.StatusBadGateway)
 		}, code: http.StatusBadGateway, message: http.StatusText(http.StatusBadGateway)},
@@ -96,10 +107,11 @@ func TestErrorReplies(t *testing.T) {
 			err = cli.(*client.APIv1).Delete(t.Context(), "/v1/collections/ducks")
 			require.Equal(t, tc.format.String(), accepted, "expected a request without a reply to accept the client's format")
 
-			serr := &api.StatusError{}
+			serr := &errors.StatusError{}
 			require.True(t, errors.As(err, &serr), "expected the error reply as a status error")
 			require.Equal(t, tc.code, serr.Code, "expected the status code of the reply")
-			require.Equal(t, tc.message, serr.Reply.Error, "expected the error message of the reply")
+			require.Equal(t, tc.message, serr.Message, "expected the error message of the reply")
+			require.Equal(t, tc.fields, serr.Fields, "expected the error details of the reply as the fields")
 		})
 	}
 }

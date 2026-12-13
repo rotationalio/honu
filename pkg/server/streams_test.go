@@ -154,8 +154,13 @@ func TestStreamRoutes(t *testing.T) {
 			}{
 				{name: "NotAcceptable", path: objects, accept: "application/msgpack", err: errors.ErrStreamNotAcceptable},
 				{name: "UnknownAccept", path: objects, accept: "text/csv", err: errors.ErrStreamNotAcceptable},
-				{name: "InvalidStart", path: objects + "?start=duck", err: errors.ErrInvalidObjectID},
-				{name: "InvalidFlag", path: objects + "?tombstones=yes", err: errors.ErrInvalidListFlag},
+				{name: "InvalidStart", path: objects + "?start=duck", err: errors.ValidationError(nil, errors.InvalidField("start", errors.ErrInvalidObjectID))},
+				{name: "InvalidFlag", path: objects + "?tombstones=yes", err: errors.ValidationError(nil, errors.InvalidField("tombstones", errors.ErrInvalidListFlag))},
+				{name: "InvalidStartAndFlags", path: objects + "?start=duck&tombstones=yes&destroyed=maybe", err: errors.ValidationError(nil,
+					errors.InvalidField("start", errors.ErrInvalidObjectID),
+					errors.InvalidField("tombstones", errors.ErrInvalidListFlag),
+					errors.InvalidField("destroyed", errors.ErrInvalidListFlag),
+				)},
 				{name: "NoCollection", path: "/v1/collections/ducklings/objects", err: errors.ErrNoCollection},
 			}
 
@@ -296,7 +301,7 @@ func requireStreamError(t *testing.T, rep *http.Response, accept string, err err
 		return
 	}
 
-	expected := &api.StatusError{}
+	expected := &errors.StatusError{}
 	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
 }
@@ -552,10 +557,10 @@ func TestStreamFailure(t *testing.T) {
 		err      error
 		expected *api.StreamStatus
 	}{
-		{name: "StatusErrorLani", accept: "application/honu+lani", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Reply.Error, Count: 1}},
-		{name: "StatusErrorJSON", accept: "application/json", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Reply.Error, Count: 1}},
-		{name: "InternalError", accept: "application/json", objects: []object.Object{valid, valid}, err: errStreamSecret, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Reply.Error, Count: 2}},
-		{name: "UndecodableJSON", accept: "application/json", objects: []object.Object{valid, {0xff}}, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Reply.Error, Count: 1}},
+		{name: "StatusErrorLani", accept: "application/honu+lani", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Message, Count: 1}},
+		{name: "StatusErrorJSON", accept: "application/json", objects: []object.Object{valid}, err: errors.ErrNotImplemented, expected: &api.StreamStatus{Code: http.StatusNotImplemented, Message: errors.ErrNotImplemented.Message, Count: 1}},
+		{name: "InternalError", accept: "application/json", objects: []object.Object{valid, valid}, err: errStreamSecret, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Message, Count: 2}},
+		{name: "UndecodableJSON", accept: "application/json", objects: []object.Object{valid, {0xff}}, expected: &api.StreamStatus{Code: http.StatusInternalServerError, Message: errors.ErrInternal.Message, Count: 1}},
 	}
 
 	for _, tc := range tests {

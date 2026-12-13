@@ -10,7 +10,7 @@ import (
 )
 
 // Error replies to the request with the specified error message. If the error is a
-// StatusError then its status code and reply are used. Any other error is logged and
+// StatusError then its status code and message are used. Any other error is logged and
 // the client receives a generic 500 reply, so that internal details are not leaked.
 // It does not otherwise end the request; the caller should ensure no further writes
 // are done to w.
@@ -40,7 +40,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 
 	// Determine the status code to use from the error type. Any other error is logged
 	// and replaced with a generic reply, so that internal details are never sent.
-	var statusError *api.StatusError
+	var statusError *errors.StatusError
 	if !errors.As(err, &statusError) {
 		logger.Error("internal server error", logger.Err(err))
 		statusError = errors.ErrInternal
@@ -49,21 +49,36 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	// Negotiate the content type to use for the error response.
 	// However, do not use the negotiated renderer directly, to ensure that our error
 	// is written and not an not acceptable or parsing error.
+	reply := Reply(statusError)
 	renderer := Negotiate(r).(*negotiate)
 	switch renderer.contentType {
 	case mime.MSGPACK, mime.OCTET_STREAM:
-		err = MsgPack(statusError.Code, w, &statusError.Reply)
+		err = MsgPack(statusError.Code, w, reply)
 	case mime.HONU:
-		err = Lani(statusError.Code, w, &statusError.Reply)
+		err = Lani(statusError.Code, w, reply)
 	case mime.JSON, mime.ANY:
-		err = JSON(statusError.Code, w, &statusError.Reply)
+		err = JSON(statusError.Code, w, reply)
 	default:
-		Text(statusError.Code, w, statusError.Reply.Error)
+		Text(statusError.Code, w, reply.Error)
 		return
 	}
 
 	if err != nil {
 		logger.Error("could not write error response", logger.Err(err))
-		Text(statusError.Code, w, statusError.Reply.Error)
+		Text(statusError.Code, w, reply.Error)
 	}
+}
+
+// Reply returns the unsuccessful reply that is sent to the client for a status error.
+// Each invalid field of the status error is listed in the reply's error details with
+// the issue of the field.
+func Reply(err *errors.StatusError) *api.Reply {
+	reply := &api.Reply{Success: false, Error: err.Message}
+	if len(err.Fields) > 0 {
+		reply.ErrorDetail = make(api.ErrorDetail, 0, len(err.Fields))
+		for _, field := range err.Fields {
+			reply.ErrorDetail = append(reply.ErrorDetail, &api.DetailError{Field: field.Field, Error: field.Issue})
+		}
+	}
+	return reply
 }

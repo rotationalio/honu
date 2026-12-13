@@ -47,7 +47,6 @@ var (
 	ErrDuplicateIndex      = Status(http.StatusBadRequest, "index names must be unique in a collection")
 	ErrNoIndex             = Status(http.StatusNotFound, "collection does not have an index with the specified name")
 	ErrIndexLookup         = Status(http.StatusBadRequest, "lookup value cannot be used with the index")
-	ErrInvalidMatch        = Status(http.StatusBadRequest, "a query matches a value, a prefix, or a range, but not more than one")
 )
 
 // Object request errors for headers and path values that cannot be parsed.
@@ -66,6 +65,7 @@ var (
 	ErrInvalidContentType  = Status(http.StatusUnsupportedMediaType, "Content-Type is not a valid media type")
 	ErrDocumentTooLarge    = Status(http.StatusRequestEntityTooLarge, "document is larger than the maximum document size")
 	ErrStreamNotAcceptable = Status(http.StatusNotAcceptable, "streams are sent as application/honu+lani or newline-delimited application/json")
+	ErrNotAcceptable       = Status(http.StatusNotAcceptable, "content type in accept header not available")
 )
 
 // Routing errors for requests that do not match a route.

@@ -169,13 +169,21 @@ func (f *frameList[T, P]) decodeFrames(body io.Reader) (err error) {
 	}
 }
 
-// Returns the error of a reply whose status is not 2xx as an *api.StatusError, with the
+// Returns the error of a reply whose status is not 2xx as an *errors.StatusError, with the
 // reply decoded in the format of its Content-Type. If the body is not a reply that can
 // be decoded, such as a plain text error from a proxy, the error is the status text.
+// The reply's error details are the fields of the status error.
 func decodeError(rep *http.Response) error {
-	serr := &api.StatusError{Code: rep.StatusCode}
-	if err := decode(rep, &serr.Reply); err != nil || serr.Reply.Error == "" {
-		serr.Reply = api.Reply{Success: false, Error: http.StatusText(rep.StatusCode)}
+	reply := &api.Reply{}
+	if err := decode(rep, reply); err != nil || reply.Error == "" {
+		reply.Error = http.StatusText(rep.StatusCode)
+	}
+
+	serr := &errors.StatusError{Code: rep.StatusCode, Message: reply.Error}
+	for _, detail := range reply.ErrorDetail {
+		if detail != nil {
+			serr.Fields = append(serr.Fields, &errors.FieldError{Field: detail.Field, Issue: detail.Error})
+		}
 	}
 	return serr
 }

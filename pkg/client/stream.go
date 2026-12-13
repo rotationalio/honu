@@ -31,7 +31,7 @@ type Stream struct {
 
 // Stream sends a request for a streamed reply and returns the stream once the server
 // has started it. The request accepts lani, the format of every stream the client
-// reads. A reply whose status is not 2xx is returned as an *api.StatusError, and a
+// reads. A reply whose status is not 2xx is returned as an *errors.StatusError, and a
 // reply that is not lani as ErrUnexpectedContentType.
 func (s *APIv1) Stream(req *http.Request) (_ *Stream, err error) {
 	req.Header.Set("Accept", mime.HONU.String())
@@ -62,7 +62,7 @@ func (s *APIv1) Stream(req *http.Request) (_ *Stream, err error) {
 // The iterator ends with an error, yielded with a nil object, if the stream does not
 // end with a status frame (ErrTruncatedStream), if it has a frame of an unknown kind
 // (ErrUnknownFrame), or if the server ended it early, in which case the error is an
-// *api.StatusError with the status of the stream. Status returns the status frame of a
+// *errors.StatusError with the status of the stream. Status returns the status frame of a
 // stream that has ended.
 func (s *Stream) Objects() iter.Seq2[object.Object, error] {
 	return func(yield func(object.Object, error) bool) {
@@ -150,7 +150,7 @@ func (s *Stream) statusError() error {
 	if s.status.Code >= 200 && s.status.Code < 300 {
 		return nil
 	}
-	return &api.StatusError{Code: s.status.Code, Reply: api.Reply{Success: false, Error: s.status.Message}}
+	return &errors.StatusError{Code: s.status.Code, Message: s.status.Message}
 }
 
 // Returns the error of a stream that could not be read: a stream that ends before its

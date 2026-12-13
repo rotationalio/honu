@@ -117,6 +117,27 @@ func (o *Field) ReadFrom(r io.Reader) (int64, error) {
 	return lani.ReadFrom(r, o)
 }
 
+// Returns true if the field has a name of non-empty keys separated by dots and a type
+// that index keys are defined for (see index.EncodeKey).
+func (o *Field) indexable() bool {
+	if o == nil || o.Name == "" {
+		return false
+	}
+
+	for part := range strings.SplitSeq(o.Name, ".") {
+		if part == "" {
+			return false
+		}
+	}
+
+	switch o.Type {
+	case StringField, BlobField, ULIDField, UUIDField, IntField, UIntField, FloatField, TimeField, BoolField:
+		return true
+	default:
+		return false
+	}
+}
+
 var fieldTypeNames = [11]string{
 	"UNKNOWN", "STRING", "BLOB", "ULID", "UUID", "INT",
 	"UINT", "FLOAT", "TIME", "BOOL", "VECTOR",

@@ -24,9 +24,8 @@ import (
 // read from the collection bucket as the iterator moves.
 //
 // If the query cannot run, the iterator is empty and its Error is ErrNoIndex for an
-// unknown index, ErrInvalidMatch wrapping the validation error of the match if it sets
-// more than one kind of match (see options.Match.Validate), or an
-// IndexError wrapping ErrIndexLookup if a value cannot be used with the index. The
+// unknown index, the ValidationErrors of the match if it sets more than one kind of
+// match (see options.Match.Validate), or an IndexError wrapping ErrIndexLookup if a value cannot be used with the index. The
 // iterator must be released before the transaction ends.
 func (c *Collection) Query(identifier any, match *options.Match) iterator.Iterator {
 	var (
@@ -42,10 +41,8 @@ func (c *Collection) Query(identifier any, match *options.Match) iterator.Iterat
 		match = &options.Match{}
 	}
 
-	// TODO(sc-42107): return the validation error itself once validation errors are
-	// sent as 400 replies with field details; until then the status error makes it a 400.
 	if err = match.Validate(); err != nil {
-		return iterator.Empty(errors.Fmt("%w: %w", errors.ErrInvalidMatch, err))
+		return iterator.Empty(err)
 	}
 
 	var ids []ulid.ULID

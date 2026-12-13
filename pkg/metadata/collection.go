@@ -2,9 +2,11 @@ package metadata
 
 import (
 	"encoding"
+	"fmt"
 	"io"
 	"time"
 
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
@@ -55,11 +57,36 @@ func (c *Collection) IsTombstone() bool {
 	return c.Version != nil && c.Version.Tombstone
 }
 
+// Validate returns ValidationErrors that list every field of the collection that
+// prevents it from being created: a name that is not a valid identifier (see
+// ValidateName), an invalid index (see Index.Validate), or an index with the name of an
+// earlier index. errors.Is reports the error that each field was rejected with, such as
+// ErrEmptyName or ErrIndexType.
 func (c *Collection) Validate() (err error) {
+	var fields []*errors.FieldError
 	if err = ValidateName(c.Name); err != nil {
-		return err
+		fields = append(fields, errors.InvalidField("name", err))
 	}
-	return nil
+
+	names := make(map[string]struct{}, len(c.Indexes))
+	for i, idx := range c.Indexes {
+		if idx == nil {
+			fields = append(fields, errors.InvalidField(fmt.Sprintf("indexes[%d]", i), errors.ErrIndexField))
+			continue
+		}
+
+		for _, field := range idx.validate() {
+			fields = append(fields, field.SubfieldArray("indexes", i))
+		}
+
+		// An empty or invalid name is already reported by the index.
+		if _, ok := names[idx.Name]; ok && idx.Name != "" {
+			fields = append(fields, errors.InvalidField("name", errors.ErrDuplicateIndex).SubfieldArray("indexes", i))
+		}
+		names[idx.Name] = struct{}{}
+	}
+
+	return errors.ValidationError(nil, fields...)
 }
 
 // Modifies the current collection in place to be a tombstone version, removing all

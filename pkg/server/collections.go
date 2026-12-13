@@ -34,7 +34,12 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err e
 		return err
 	}
 
-	// NOTE: collection validation happens at the database layer.
+	// The store validates the collection again; validating it here reports every
+	// invalid field before the store is involved.
+	if err = collection.Validate(); err != nil {
+		return err
+	}
+
 	if err = s.db.New(collection); err != nil {
 		return err
 	}

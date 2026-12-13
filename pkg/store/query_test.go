@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
-	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -199,9 +198,9 @@ func TestCollectionQueryErrors(t *testing.T) {
 		{"unknown name", "species", nil, errors.ErrNoIndex},
 		{"unknown ID", ulid.MakeSecure(), nil, errors.ErrNoIndex},
 		{"invalid identifier", 42, nil, errors.ErrNoIndex},
-		{"value and prefix", "tag", &options.Match{Value: "a", Prefix: "a"}, errors.ErrInvalidMatch},
-		{"value and range", "length", &options.Match{Value: int64(1), End: int64(2)}, errors.ErrInvalidMatch},
-		{"prefix and range", "tag", &options.Match{Prefix: "a", Start: "a"}, errors.ErrInvalidMatch},
+		{"value and prefix", "tag", &options.Match{Value: "a", Prefix: "a"}, nil},
+		{"value and range", "length", &options.Match{Value: int64(1), End: int64(2)}, nil},
+		{"prefix and range", "tag", &options.Match{Prefix: "a", Start: "a"}, nil},
 		{"wrong value type", "length", &options.Match{Value: "long"}, index.ErrValueType},
 		{"prefix on int", "length", &options.Match{Prefix: int64(1)}, index.ErrNoPrefix},
 		{"wrong range type", "seen", &options.Match{Start: "yesterday"}, errors.ErrIndexLookup},
@@ -214,11 +213,14 @@ func TestCollectionQueryErrors(t *testing.T) {
 				defer iter.Release()
 
 				require.False(t, iter.Next(), "a query that cannot run yields nothing")
-				require.ErrorIs(t, iter.Error(), tc.err, "the iterator must report why the query cannot run")
+				require.Error(t, iter.Error(), "the iterator must report why the query cannot run")
 
-				if tc.err == errors.ErrInvalidMatch {
-					var verrs api.ValidationErrors
-					require.True(t, errors.As(iter.Error(), &verrs), "an invalid match must carry its validation error")
+				// A nil err is a match that sets more than one kind of match.
+				if tc.err == nil {
+					var verrs errors.ValidationErrors
+					require.True(t, errors.As(iter.Error(), &verrs), "an invalid match must return its validation errors")
+				} else {
+					require.ErrorIs(t, iter.Error(), tc.err, "the iterator must report why the query cannot run")
 				}
 				return nil
 			})

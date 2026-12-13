@@ -168,6 +168,10 @@ func (s *Server) RestoreObject(w http.ResponseWriter, r *http.Request) (err erro
 		return err
 	}
 
+	if err = in.Validate(); err != nil {
+		return err
+	}
+
 	var version lamport.Scalar
 	if version, err = lamport.Parse(in.Version); err != nil {
 		return err

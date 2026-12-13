@@ -14,6 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/ulid"
 )
@@ -143,7 +144,12 @@ func TestCollections(t *testing.T) {
 				}{
 					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, errors.ErrCollectionExists},
 					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, errors.ErrCreateID},
-					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, errors.ErrNameChar},
+					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, errors.ValidationError(nil, errors.InvalidField("name", errors.Fmt("%w: invalid character ' ' at position 3", errors.ErrNameChar)))},
+					{"create invalid fields", http.MethodPost, "/v1/collections", &metadata.Collection{Indexes: []*metadata.Index{{Name: "tag", Type: metadata.BLOOM}}}, errors.ValidationError(nil,
+						errors.InvalidField("name", errors.ErrEmptyName),
+						errors.InvalidField("indexes[0].type", errors.ErrIndexType),
+						errors.InvalidField("indexes[0].field", errors.ErrIndexField),
+					)},
 					{"retrieve unknown name", http.MethodGet, "/v1/collections/swans", nil, errors.ErrNoCollection},
 					{"retrieve unknown ID", http.MethodGet, "/v1/collections/" + ulid.MakeSecure().String(), nil, errors.ErrNoCollection},
 					{"rename by name", http.MethodPut, "/v1/collections/geese", &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
@@ -293,7 +299,7 @@ func (c *collectionsClient) requireStatus(t *testing.T, rep *http.Response, code
 // Requires that the response is the error reply for err, in the codec's content type.
 func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err error) {
 	t.Helper()
-	expected := &api.StatusError{}
+	expected := &errors.StatusError{}
 	require.True(t, errors.As(err, &expected), "expected %v to be a status error", err)
 	require.Equal(t, expected.Code, rep.StatusCode, "expected the status code of %v", err)
 	require.Equal(t, c.codec.contentType.ContentType(), rep.Header.Get("Content-Type"), "expected the error reply in the accepted content type")
@@ -301,5 +307,6 @@ func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err e
 	reply := &api.Reply{}
 	c.codec.decode(t, rep.Body, reply)
 	require.False(t, reply.Success, "expected the error reply not to be successful")
-	require.Contains(t, reply.Error, expected.Reply.Error, "expected the error reply to describe %v", err)
+	require.Contains(t, reply.Error, expected.Message, "expected the error reply to describe %v", err)
+	require.Equal(t, render.Reply(expected).ErrorDetail, reply.ErrorDetail, "expected the invalid fields of %v in the error details", err)
 }

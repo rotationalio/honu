@@ -132,7 +132,7 @@ func TestNegotiateLani(t *testing.T) {
 
 				reply := &api.Reply{}
 				require.NoError(t, tc.decode(rep.Body, reply), "expected the 406 reply to decode in the negotiated content type")
-				require.Equal(t, api.NotAcceptable.Error, reply.Error, "expected the not acceptable error in the body")
+				require.Equal(t, errors.ErrNotAcceptable.Message, reply.Error, "expected the not acceptable error in the body")
 			})
 		}
 	})
