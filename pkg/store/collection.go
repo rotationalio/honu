@@ -66,13 +66,6 @@ func (c *Collection) Count() (n uint64, err error) {
 	return n, nil
 }
 
-// List all of the objects in the collection that match the specified query. An iterator
-// is returned that will allow the caller to either simply iterate over the keys
-// or to actually retrieve the objects in a memory-efficient manner.
-func (c *Collection) Query() iterator.Iterator {
-	return iterator.Empty(errors.ErrNotImplemented)
-}
-
 // Has returns true if the object with the specified ID has any version (including
 // tombstones) stored in the collection. See Exists() for checking if the latest version
 // of the object is not a tombstone.
