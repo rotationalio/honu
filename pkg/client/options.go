@@ -16,9 +16,10 @@ type ClientOption func(c *APIv1) error
 
 // WithClient sets the http.Client that sends every request, such as a client with a
 // custom transport. It cannot be combined with the transport options (WithTLSConfig,
-// WithRootCAs, WithClientCertificate, WithCertificateChain, and WithHTTP1) or with a
-// timeout (WithTimeout or the timeout option of the DSN), which configure the default
-// client.
+// WithRootCAs, WithClientCertificate, WithCertificateChain, and WithHTTP1), with the
+// certificate options of the DSN (see OptionTLSChain), or with a timeout (WithTimeout
+// or the timeout option of the DSN), which configure the default client. The
+// certificate environment variables do not apply to it.
 func WithClient(client *http.Client) ClientOption {
 	return func(c *APIv1) error {
 		c.client = client

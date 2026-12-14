@@ -6,7 +6,7 @@ Smart anti-entropy uses reinforcement learning with multi-armed bandits to optim
 
 The goal of the database is to provide scalable data retrieval both in terms of number of nodes (e.g. scale to 100s of nodes) and amount of data (hundreds of terabytes). In addition to scale, this database provides data access controls, privacy and provenance, and other security related features. In short, HonuDB is a distributed data governance database for machine learning and artificial intelligence workloads.
 
-The documentation for using, operating, and contributing to Honu is at [honudb.dev](https://honudb.dev/). It includes the architecture of the database, such as how it [stores objects](https://honudb.dev/architecture/storage/) and [indexes them](https://honudb.dev/architecture/storage/indexes/).
+The documentation for using, operating, and contributing to Honu is at [honudb.dev](https://honudb.dev/). It includes how to [connect to a replica](https://honudb.dev/client/) with a DSN and certificates, and the architecture of the database, such as how it [stores objects](https://honudb.dev/architecture/storage/) and [indexes them](https://honudb.dev/architecture/storage/indexes/).
 
 ## Getting Started
 
