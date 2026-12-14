@@ -36,8 +36,8 @@ type Collection struct {
 	Compression  *Compression     `json:"compression,omitempty" msg:"compression,omitempty"`
 	Flags        uint8            `json:"flags,omitempty" msg:"flags,omitempty"`
 	Indexes      []*Index         `json:"indexes,omitempty" msg:"indexes,omitempty"`
-	Created      time.Time        `json:"created" msg:"created"`
-	Modified     time.Time        `json:"modified" msg:"modified"`
+	Created      time.Time        `json:"created,omitzero" msg:"created,omitzero"`
+	Modified     time.Time        `json:"modified,omitzero" msg:"modified,omitzero"`
 }
 
 var (
@@ -64,9 +64,11 @@ func (c *Collection) IsTombstone() bool {
 
 // Validate returns ValidationErrors that list every field of the collection that
 // prevents it from being created: a name that is not a valid identifier (see
-// ValidateName), an invalid index (see Index.Validate), or an index with the name of an
-// earlier index. errors.Is reports the error that each field was rejected with, such as
-// ErrEmptyName or ErrIndexType.
+// ValidateName), an invalid index (see Index.Validate), an index with the name of an
+// earlier index, an encryption algorithm in the wrong field (see Encryption.Validate),
+// or an unknown compression algorithm or level (see Compression.Validate).
+// errors.Is reports the error that each field was rejected with, such as ErrEmptyName
+// or ErrIndexType.
 func (c *Collection) Validate() (err error) {
 	var fields []*errors.FieldError
 	if err = ValidateName(c.Name); err != nil {
@@ -89,6 +91,18 @@ func (c *Collection) Validate() (err error) {
 			fields = append(fields, errors.InvalidField("name", errors.ErrDuplicateIndex).SubfieldArray("indexes", i))
 		}
 		names[idx.Name] = struct{}{}
+	}
+
+	if c.Encryption != nil {
+		for _, field := range c.Encryption.validate() {
+			fields = append(fields, field.Subfield("encryption"))
+		}
+	}
+
+	if c.Compression != nil {
+		for _, field := range c.Compression.validate() {
+			fields = append(fields, field.Subfield("compression"))
+		}
 	}
 
 	return errors.ValidationError(nil, fields...)

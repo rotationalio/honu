@@ -132,6 +132,17 @@ func TestBindJSON(t *testing.T) {
 		require.EqualError(t, err, "[400] request body contains an invalid value for field \"status\" at position 15")
 	})
 
+	// Regression: a value that the UnmarshalJSON method of a field's type rejected was
+	// returned without a status, so the server replied 500 rather than 400 (sc-42114).
+	t.Run("InvalidValue", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/test", bytes.NewBufferString(`{"encryption_algorithm": "ROT13"}`))
+		r.Header.Set("Content-Type", "application/json")
+
+		err := mime.BindJSON(w, r, &metadata.Encryption{})
+		require.EqualError(t, err, `[400] request body contains an invalid value: unknown encryption algorithm: "ROT13"`, "a rejected value must be a bad request that says why")
+	})
+
 	t.Run("UnknownField", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/test", bytes.NewBufferString(`{"status": "ok", "foo": "bar"}`))

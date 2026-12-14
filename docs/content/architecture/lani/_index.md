@@ -256,6 +256,8 @@ A lamport `Scalar` is a version number. In JSON it is the string `PID.VID`, such
 | 6 | EncryptionAlgorithm | `encryption_algorithm` | encryption algorithm |
 | 7 | SignatureAlgorithm | `signature_algorithm` | encryption algorithm |
 
+Each algorithm field holds an algorithm for its role, or `PLAINTEXT` for none. See [Encryption algorithms](#encryption-algorithms) for the code ranges of the roles.
+
 ### Compression
 
 | # | Field | JSON | Encoding |
@@ -264,6 +266,23 @@ A lamport `Scalar` is a version number. In JSON it is the string `PID.VID`, such
 | 2 | Level | `level` | int64 |
 
 In `types/Compression-full.bin`, GZIP with a level of −1 is `020101`: the frame size 2, the algorithm code 1, and −1 as the zig-zag varint 1.
+
+The level must be in the range of the algorithm, or the collection is rejected:
+
+| Algorithm | Format | Levels |
+| --- | --- | --- |
+| `NONE` | no compression | 0 |
+| `GZIP` | gzip (RFC 1952) | −2 to 9 |
+| `COMPRESS` | LZW, as used by Unix `compress` | 0 |
+| `DEFLATE` | raw DEFLATE (RFC 1951) | −2 to 9 |
+| `BROTLI` | Brotli (RFC 7932) | 0 to 11 |
+| `ZLIB` | DEFLATE with the zlib header and checksum (RFC 1950) | −2 to 9 |
+| `ZSTD` | Zstandard (RFC 8878) | 0 to 22 |
+| `LZ4` | LZ4 frame format | 0 to 9 |
+| `SNAPPY` | Snappy | 0 |
+| `XZ` | xz | 0 to 9 |
+
+For `GZIP`, `ZLIB`, and `DEFLATE`, −2 is Huffman coding only, −1 is the default level, and 0 is no compression. For the other algorithms with levels, 0 is the default level. A level that is left out of the JSON is 0.
 
 ### Collection
 
@@ -319,19 +338,51 @@ In `types/Field-full.bin`, the ULID field `employer` is:
 
 Each enumeration is a uint8 code in lani and a name in JSON.
 
-| Code | Encryption algorithm | Compression algorithm | Index type | Field type |
-| ---: | --- | --- | --- | --- |
-| 0 | `PLAINTEXT` | `NONE` | `UNKNOWN` | `UNKNOWN` |
-| 1 | `AES256_GCM` | `GZIP` | `UNIQUE` | `STRING` |
-| 2 | `AES192_GCM` | `COMPRESS` | `INDEX` | `BLOB` |
-| 3 | `AES128_GCM` | `DEFLATE` | `FOREIGN_KEY` | `ULID` |
-| 4 | `HMAC_SHA256` | `BROTLI` | `VECTOR` | `UUID` |
-| 5 | `RSA_OAEP_SHA512` | | `SEARCH` | `INT` |
-| 6 | | | `BLOOM` | `UINT` |
-| 7 | | | | `FLOAT` |
-| 8 | | | | `TIME` |
-| 9 | | | | `BOOL` |
-| 10 | | | | `VECTOR` |
+| Code | Compression algorithm | Index type | Field type |
+| ---: | --- | --- | --- |
+| 0 | `NONE` | `UNKNOWN` | `UNKNOWN` |
+| 1 | `GZIP` | `UNIQUE` | `STRING` |
+| 2 | `COMPRESS` | `INDEX` | `BLOB` |
+| 3 | `DEFLATE` | `FOREIGN_KEY` | `ULID` |
+| 4 | `BROTLI` | `VECTOR` | `UUID` |
+| 5 | `ZLIB` | `SEARCH` | `INT` |
+| 6 | `ZSTD` | `BLOOM` | `UINT` |
+| 7 | `LZ4` | | `FLOAT` |
+| 8 | `SNAPPY` | | `TIME` |
+| 9 | `XZ` | | `BOOL` |
+| 10 | | | `VECTOR` |
+
+#### Encryption algorithms
+
+The code of an encryption algorithm is in the range of its role, so a reader can tell the role from the code: sealing algorithms are 1–100, encryption algorithms are 101–200, and signature algorithms are 201–255. `PLAINTEXT` (0) means no algorithm and is valid in every field. A collection is rejected if a field holds an algorithm of another role or a code that is not listed here.
+
+| Code | Name | Role | Algorithm |
+| ---: | --- | --- | --- |
+| 0 | `PLAINTEXT` | any | none |
+| 1 | `RSA_OAEP_SHA256` | sealing | RSA-OAEP with SHA-256 |
+| 2 | `RSA_OAEP_SHA512` | sealing | RSA-OAEP with SHA-512 |
+| 3 | `HPKE_X25519` | sealing | HPKE, DHKEM(X25519), HKDF-SHA256, AES-256-GCM |
+| 4 | `HPKE_P256` | sealing | HPKE, DHKEM(P-256), HKDF-SHA256, AES-256-GCM |
+| 5 | `HPKE_P384` | sealing | HPKE, DHKEM(P-384), HKDF-SHA384, AES-256-GCM |
+| 6 | `HPKE_MLKEM768_X25519` | sealing | HPKE, hybrid ML-KEM-768 and X25519 (X-Wing), HKDF-SHA256, AES-256-GCM |
+| 7 | `HPKE_MLKEM768_P256` | sealing | HPKE, hybrid ML-KEM-768 and P-256, HKDF-SHA256, AES-256-GCM |
+| 8 | `HPKE_MLKEM1024_P384` | sealing | HPKE, hybrid ML-KEM-1024 and P-384, HKDF-SHA384, AES-256-GCM |
+| 9 | `HPKE_MLKEM768` | sealing | HPKE, ML-KEM-768, HKDF-SHA256, AES-256-GCM |
+| 10 | `HPKE_MLKEM1024` | sealing | HPKE, ML-KEM-1024, HKDF-SHA384, AES-256-GCM |
+| 101 | `AES256_GCM` | encryption | AES-256 in GCM mode |
+| 102 | `AES192_GCM` | encryption | AES-192 in GCM mode |
+| 103 | `AES128_GCM` | encryption | AES-128 in GCM mode |
+| 104 | `CHACHA20_POLY1305` | encryption | ChaCha20-Poly1305 (RFC 8439) |
+| 105 | `XCHACHA20_POLY1305` | encryption | XChaCha20-Poly1305, with a 192-bit nonce |
+| 201 | `HMAC_SHA256` | signature | HMAC with SHA-256 |
+| 202 | `HMAC_SHA512` | signature | HMAC with SHA-512 |
+| 203 | `ED25519` | signature | Ed25519 |
+| 204 | `ECDSA_P256_SHA256` | signature | ECDSA on P-256 with SHA-256 |
+| 205 | `ECDSA_P384_SHA384` | signature | ECDSA on P-384 with SHA-384 |
+| 206 | `RSA_PSS_SHA256` | signature | RSA-PSS with SHA-256 |
+| 207 | `ML_DSA_44` | signature | ML-DSA-44 (FIPS 204) |
+| 208 | `ML_DSA_65` | signature | ML-DSA-65 (FIPS 204) |
+| 209 | `ML_DSA_87` | signature | ML-DSA-87 (FIPS 204) |
 
 ## API types
 

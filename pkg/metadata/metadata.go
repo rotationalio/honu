@@ -31,8 +31,8 @@ type Metadata struct {
 	Encryption   *Encryption      `json:"encryption,omitempty" msg:"encryption,omitempty"`
 	Compression  *Compression     `json:"compression,omitempty" msg:"compression,omitempty"`
 	Flags        uint8            `json:"flags" msg:"flags"`
-	Created      time.Time        `json:"created" msg:"created"`
-	Modified     time.Time        `json:"modified" msg:"modified"`
+	Created      time.Time        `json:"created,omitzero" msg:"created,omitzero"`
+	Modified     time.Time        `json:"modified,omitzero" msg:"modified,omitzero"`
 	key          keys.Key         `json:"-" msg:"-"`
 }
 

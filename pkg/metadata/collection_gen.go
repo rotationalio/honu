@@ -301,6 +301,14 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x2000
 	}
+	if z.Created.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x4000
+	}
+	if z.Modified.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x8000
+	}
 	// variable map header, size zb0001Len
 	err = en.WriteMapHeader(zb0001Len)
 	if err != nil {
@@ -537,25 +545,29 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 				}
 			}
 		}
-		// write "created"
-		err = en.Append(0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
-		if err != nil {
-			return
+		if (zb0001Mask & 0x4000) == 0 { // if not omitted
+			// write "created"
+			err = en.Append(0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
+			if err != nil {
+				return
+			}
+			err = en.WriteTime(z.Created)
+			if err != nil {
+				err = msgp.WrapError(err, "Created")
+				return
+			}
 		}
-		err = en.WriteTime(z.Created)
-		if err != nil {
-			err = msgp.WrapError(err, "Created")
-			return
-		}
-		// write "modified"
-		err = en.Append(0xa8, 0x6d, 0x6f, 0x64, 0x69, 0x66, 0x69, 0x65, 0x64)
-		if err != nil {
-			return
-		}
-		err = en.WriteTime(z.Modified)
-		if err != nil {
-			err = msgp.WrapError(err, "Modified")
-			return
+		if (zb0001Mask & 0x8000) == 0 { // if not omitted
+			// write "modified"
+			err = en.Append(0xa8, 0x6d, 0x6f, 0x64, 0x69, 0x66, 0x69, 0x65, 0x64)
+			if err != nil {
+				return
+			}
+			err = en.WriteTime(z.Modified)
+			if err != nil {
+				err = msgp.WrapError(err, "Modified")
+				return
+			}
 		}
 	}
 	return
@@ -603,6 +615,14 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 	if z.Indexes == nil {
 		zb0001Len--
 		zb0001Mask |= 0x2000
+	}
+	if z.Created.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x4000
+	}
+	if z.Modified.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x8000
 	}
 	// variable map header, size zb0001Len
 	o = msgp.AppendMapHeader(o, zb0001Len)
@@ -734,12 +754,16 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 				}
 			}
 		}
-		// string "created"
-		o = append(o, 0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
-		o = msgp.AppendTime(o, z.Created)
-		// string "modified"
-		o = append(o, 0xa8, 0x6d, 0x6f, 0x64, 0x69, 0x66, 0x69, 0x65, 0x64)
-		o = msgp.AppendTime(o, z.Modified)
+		if (zb0001Mask & 0x4000) == 0 { // if not omitted
+			// string "created"
+			o = append(o, 0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
+			o = msgp.AppendTime(o, z.Created)
+		}
+		if (zb0001Mask & 0x8000) == 0 { // if not omitted
+			// string "modified"
+			o = append(o, 0xa8, 0x6d, 0x6f, 0x64, 0x69, 0x66, 0x69, 0x65, 0x64)
+			o = msgp.AppendTime(o, z.Modified)
+		}
 	}
 	return
 }

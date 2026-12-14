@@ -34,6 +34,11 @@ var (
 	ErrIDMismatch           = Status(http.StatusBadRequest, "specified ID does not match resource ID")
 	ErrNameImmutable        = Status(http.StatusBadRequest, "collection names cannot be changed")
 	ErrNotInitialized       = Status(http.StatusInternalServerError, "store has not been properly initialized with system state")
+	ErrSealingAlgorithm     = Status(http.StatusBadRequest, "sealing algorithm must be PLAINTEXT or a sealing algorithm such as RSA_OAEP_SHA256 or HPKE_X25519")
+	ErrEncryptionAlgorithm  = Status(http.StatusBadRequest, "encryption algorithm must be PLAINTEXT or an encryption algorithm such as AES256_GCM")
+	ErrSignatureAlgorithm   = Status(http.StatusBadRequest, "signature algorithm must be PLAINTEXT or a signature algorithm such as HMAC_SHA256 or ED25519")
+	ErrCompressionAlgorithm = Status(http.StatusBadRequest, "unknown compression algorithm")
+	ErrCompressionLevel     = Status(http.StatusBadRequest, "compression level is out of range")
 )
 
 // Index errors for collections whose indexes reject a write, an index definition, or a

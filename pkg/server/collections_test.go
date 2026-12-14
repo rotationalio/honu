@@ -310,3 +310,73 @@ func (c *collectionsClient) requireError(t *testing.T, rep *http.Response, err e
 	require.Contains(t, reply.Error, expected.Message, "expected the error reply to describe %v", err)
 	require.Equal(t, render.Reply(expected).ErrorDetail, reply.ErrorDetail, "expected the invalid fields of %v in the error details", err)
 }
+
+// Creates collections from the JSON requests that a replica rejected with 500 errors
+// (sc-42114), written as a client other than Go writes them.
+func TestCreateCollectionJSON(t *testing.T) {
+	srv, _ := newServer(t)
+	serve(t, srv)
+	header := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}}
+
+	// Regression: the encryption algorithms were parsed as compression algorithms.
+	t.Run("Encryption", func(t *testing.T) {
+		body := `{"name": "ducks", "encryption": {"encryption_algorithm": "AES256_GCM", "sealing_algorithm": "RSA_OAEP_SHA512", "signature_algorithm": "HMAC_SHA256"}}`
+		rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(body), header)
+		requireStatus(t, rep, http.StatusCreated)
+
+		created := &metadata.Collection{}
+		require.NoError(t, json.Unmarshal(readBody(t, rep), created), "could not decode the created collection")
+		require.Equal(t, &metadata.Encryption{EncryptionAlgorithm: metadata.AES256_GCM, SealingAlgorithm: metadata.RSA_OAEP_SHA512, SignatureAlgorithm: metadata.HMAC_SHA256}, created.Encryption, "expected the encryption of the request")
+	})
+
+	// Regression: every new index kept the zero ID, so the bucket of the second index
+	// clashed with the bucket of the first.
+	t.Run("TwoIndexes", func(t *testing.T) {
+		body := `{"name": "geese", "indexes": [
+			{"name": "email", "type": "UNIQUE", "field": {"name": "email", "type": "STRING"}},
+			{"name": "breed", "type": "INDEX", "field": {"name": "breed", "type": "STRING"}}
+		]}`
+		rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(body), header)
+		requireStatus(t, rep, http.StatusCreated)
+
+		created := &metadata.Collection{}
+		require.NoError(t, json.Unmarshal(readBody(t, rep), created), "could not decode the created collection")
+		require.Len(t, created.Indexes, 2, "expected both indexes of the request")
+		for _, idx := range created.Indexes {
+			require.Equal(t, store.IndexID(created.ID, idx.Name), idx.ID, "expected index %q to have the ID derived from its name", idx.Name)
+		}
+
+		// Each index has its own bucket, so each one answers queries.
+		objects := "/v1/collections/geese/objects"
+		doc := []byte(`{"email": "goose@example.com", "breed": "toulouse"}`)
+		requireStatus(t, doRequest(t, srv, http.MethodPost, objects, doc, http.Header{"Content-Type": {"application/json"}}), http.StatusCreated)
+		for _, query := range []string{"email/objects?value=goose@example.com", "breed/objects?value=toulouse"} {
+			rep := doRequest(t, srv, http.MethodGet, "/v1/collections/geese/indexes/"+query, nil, header)
+			requireStatus(t, rep, http.StatusOK)
+			require.Contains(t, string(readBody(t, rep)), `"count":1`, "expected the index of %s to hold the object", query)
+		}
+	})
+
+	// A value that the type of a field rejects is a bad request rather than an internal
+	// error.
+	t.Run("InvalidValues", func(t *testing.T) {
+		tests := []struct {
+			name string
+			body string
+		}{
+			{"encryption algorithm", `{"name": "swans", "encryption": {"encryption_algorithm": "ROT13"}}`},
+			{"misplaced algorithm", `{"name": "swans", "encryption": {"encryption_algorithm": "AES256_GCM", "signature_algorithm": "HPKE_X25519"}}`},
+			{"compression algorithm", `{"name": "swans", "compression": {"algorithm": "ZIP"}}`},
+			{"compression level", `{"name": "swans", "compression": {"algorithm": "ZSTD", "level": 23}}`},
+			{"index type", `{"name": "swans", "indexes": [{"name": "tag", "type": "HASH", "field": {"name": "tag", "type": "STRING"}}]}`},
+			{"field type", `{"name": "swans", "indexes": [{"name": "tag", "type": "INDEX", "field": {"name": "tag", "type": "TEXT"}}]}`},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(tc.body), header)
+				require.Equal(t, http.StatusBadRequest, rep.StatusCode, "expected an invalid %s to be a bad request", tc.name)
+			})
+		}
+	})
+}

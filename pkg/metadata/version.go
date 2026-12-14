@@ -28,7 +28,7 @@ type Version struct {
 	Parent    *lamport.Scalar `json:"parent,omitempty" msg:"parent,omitempty"`
 	Tombstone bool            `json:"tombstone,omitempty" msg:"tombstone,omitempty"`
 	Destroyed bool            `json:"destroyed,omitempty" msg:"destroyed,omitempty"`
-	Created   time.Time       `json:"created" msg:"created"`
+	Created   time.Time       `json:"created,omitzero" msg:"created,omitzero"`
 }
 
 var (
