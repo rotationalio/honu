@@ -34,6 +34,9 @@ func TestCollectionValidate(t *testing.T) {
 		{"valid encryption", &metadata.Collection{Name: "turtles", Encryption: &metadata.Encryption{SealingAlgorithm: metadata.HPKE_MLKEM768_X25519, EncryptionAlgorithm: metadata.AES256_GCM, SignatureAlgorithm: metadata.ML_DSA_44}}, nil, nil},
 		{"misplaced encryption", &metadata.Collection{Name: "turtles", Encryption: &metadata.Encryption{SealingAlgorithm: metadata.AES256_GCM, EncryptionAlgorithm: metadata.AES256_GCM}},
 			[]string{"encryption.sealing_algorithm"}, []error{errors.ErrSealingAlgorithm}},
+		{"valid compression", &metadata.Collection{Name: "turtles", Compression: &metadata.Compression{Algorithm: metadata.ZSTD, Level: 19}}, nil, nil},
+		{"compression level", &metadata.Collection{Name: "turtles", Compression: &metadata.Compression{Algorithm: metadata.BROTLI, Level: 12}},
+			[]string{"compression.level"}, []error{errors.ErrCompressionLevel}},
 		{"everything", &metadata.Collection{Name: "1turtle", Indexes: []*metadata.Index{nil, {Name: "tag", Type: metadata.INDEX, Field: field("a..b", metadata.StringField)}}},
 			[]string{"name", "indexes[0]", "indexes[1].field"},
 			[]error{errors.ErrNameDigitStart, errors.ErrIndexField}},
@@ -150,4 +153,61 @@ func TestEncryptionValidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Checks that a compression accepts the levels at the edges of its algorithm's range,
+// and rejects an unknown algorithm or a level just outside the range.
+func TestCompressionValidate(t *testing.T) {
+	tests := []struct {
+		alg      metadata.CompressionAlgorithm
+		min, max int64
+	}{
+		{metadata.None, 0, 0},
+		{metadata.GZIP, -2, 9},
+		{metadata.COMPRESS, 0, 0},
+		{metadata.DEFLATE, -2, 9},
+		{metadata.BROTLI, 0, 11},
+		{metadata.ZLIB, -2, 9},
+		{metadata.ZSTD, 0, 22},
+		{metadata.LZ4, 0, 9},
+		{metadata.SNAPPY, 0, 0},
+		{metadata.XZ, 0, 9},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.alg.String(), func(t *testing.T) {
+			for _, level := range []int64{tc.min, tc.max} {
+				err := (&metadata.Compression{Algorithm: tc.alg, Level: level}).Validate()
+				require.NoError(t, err, "level %d must be valid for %s", level, tc.alg)
+			}
+
+			for _, level := range []int64{tc.min - 1, tc.max + 1} {
+				err := (&metadata.Compression{Algorithm: tc.alg, Level: level}).Validate()
+				require.ErrorIs(t, err, errors.ErrCompressionLevel, "level %d must be out of range for %s", level, tc.alg)
+
+				var verrs errors.ValidationErrors
+				require.True(t, errors.As(err, &verrs), "an invalid level must return validation errors")
+				require.Len(t, verrs, 1, "only the level must be reported")
+				require.Equal(t, "level", verrs[0].Field, "the level field must be reported")
+			}
+		})
+	}
+
+	t.Run("Message", func(t *testing.T) {
+		err := (&metadata.Compression{Algorithm: metadata.GZIP, Level: 10}).Validate()
+		require.ErrorContains(t, err, "the level of GZIP must be from -2 to 9", "the error must tell the client the valid levels")
+
+		err = (&metadata.Compression{Algorithm: metadata.SNAPPY, Level: 1}).Validate()
+		require.ErrorContains(t, err, "the level of SNAPPY must be 0", "an algorithm without levels must say the level is 0")
+	})
+
+	t.Run("UnknownAlgorithm", func(t *testing.T) {
+		err := (&metadata.Compression{Algorithm: 10}).Validate()
+		require.ErrorIs(t, err, errors.ErrCompressionAlgorithm, "an unknown algorithm code must be rejected")
+
+		var verrs errors.ValidationErrors
+		require.True(t, errors.As(err, &verrs), "an unknown algorithm must return validation errors")
+		require.Len(t, verrs, 1, "the level of an unknown algorithm cannot be checked, so only the algorithm is reported")
+		require.Equal(t, "algorithm", verrs[0].Field, "the algorithm field must be reported")
+	})
 }

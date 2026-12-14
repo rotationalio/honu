@@ -2,6 +2,7 @@
   "version": "0.2",
   "language": "en",
   "words": [
+    "andybalholm",
     "asyncio",
     "bbolt",
     "bursty",
@@ -16,9 +17,11 @@
     "HPKE",
     "ICDCS",
     "inferencing",
+    "klauspost",
     "lani",
     "MLKEM",
     "OAEP",
+    "pierrec",
     "rtnl",
     "slugified",
     "softmax",
@@ -35,12 +38,15 @@
     "TRISA",
     "trtl",
     "ULID",
+    "ulikunitz",
     "unmarshal",
     "unpositioned",
     "VASP",
     "VASPs",
     "WCAG",
-    "xchacha"
+    "xchacha",
+    "Zstandard",
+    "ZSTD"
   ],
   "ignoreWords": [
     "berrors",

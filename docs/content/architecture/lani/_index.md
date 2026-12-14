@@ -267,6 +267,23 @@ Each algorithm field holds an algorithm for its role, or `PLAINTEXT` for none. S
 
 In `types/Compression-full.bin`, GZIP with a level of −1 is `020101`: the frame size 2, the algorithm code 1, and −1 as the zig-zag varint 1.
 
+The level must be in the range of the algorithm, or the collection is rejected:
+
+| Algorithm | Format | Levels |
+| --- | --- | --- |
+| `NONE` | no compression | 0 |
+| `GZIP` | gzip (RFC 1952) | −2 to 9 |
+| `COMPRESS` | LZW, as used by Unix `compress` | 0 |
+| `DEFLATE` | raw DEFLATE (RFC 1951) | −2 to 9 |
+| `BROTLI` | Brotli (RFC 7932) | 0 to 11 |
+| `ZLIB` | DEFLATE with the zlib header and checksum (RFC 1950) | −2 to 9 |
+| `ZSTD` | Zstandard (RFC 8878) | 0 to 22 |
+| `LZ4` | LZ4 frame format | 0 to 9 |
+| `SNAPPY` | Snappy | 0 |
+| `XZ` | xz | 0 to 9 |
+
+For `GZIP`, `ZLIB`, and `DEFLATE`, −2 is Huffman coding only, −1 is the default level, and 0 is no compression. For the other algorithms with levels, 0 is the default level. A level that is left out of the JSON is 0.
+
 ### Collection
 
 | # | Field | JSON | Encoding |
@@ -328,11 +345,11 @@ Each enumeration is a uint8 code in lani and a name in JSON.
 | 2 | `COMPRESS` | `INDEX` | `BLOB` |
 | 3 | `DEFLATE` | `FOREIGN_KEY` | `ULID` |
 | 4 | `BROTLI` | `VECTOR` | `UUID` |
-| 5 | | `SEARCH` | `INT` |
-| 6 | | `BLOOM` | `UINT` |
-| 7 | | | `FLOAT` |
-| 8 | | | `TIME` |
-| 9 | | | `BOOL` |
+| 5 | `ZLIB` | `SEARCH` | `INT` |
+| 6 | `ZSTD` | `BLOOM` | `UINT` |
+| 7 | `LZ4` | | `FLOAT` |
+| 8 | `SNAPPY` | | `TIME` |
+| 9 | `XZ` | | `BOOL` |
 | 10 | | | `VECTOR` |
 
 #### Encryption algorithms

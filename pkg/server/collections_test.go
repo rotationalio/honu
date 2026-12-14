@@ -367,6 +367,7 @@ func TestCreateCollectionJSON(t *testing.T) {
 			{"encryption algorithm", `{"name": "swans", "encryption": {"encryption_algorithm": "ROT13"}}`},
 			{"misplaced algorithm", `{"name": "swans", "encryption": {"encryption_algorithm": "AES256_GCM", "signature_algorithm": "HPKE_X25519"}}`},
 			{"compression algorithm", `{"name": "swans", "compression": {"algorithm": "ZIP"}}`},
+			{"compression level", `{"name": "swans", "compression": {"algorithm": "ZSTD", "level": 23}}`},
 			{"index type", `{"name": "swans", "indexes": [{"name": "tag", "type": "HASH", "field": {"name": "tag", "type": "STRING"}}]}`},
 			{"field type", `{"name": "swans", "indexes": [{"name": "tag", "type": "INDEX", "field": {"name": "tag", "type": "TEXT"}}]}`},
 		}
