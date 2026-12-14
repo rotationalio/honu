@@ -1,11 +1,11 @@
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>HonuDB – Storage</title><link>https://honudb.dev/architecture/storage/</link><description>Recent content in Storage on HonuDB</description><generator>Hugo -- gohugo.io</generator><language>en-US</language><atom:link href="https://honudb.dev/architecture/storage/index.xml" rel="self" type="application/rss+xml"/><item><title>Indexes</title><link>https://honudb.dev/architecture/storage/indexes/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://honudb.dev/architecture/storage/indexes/</guid><description>
-&lt;p&gt;An index finds the objects in a collection by the value of a field, such as every turtle sighted in a country, without reading every object. Indexes are defined when the collection is created, and the server keeps them up to date: clients store documents and never send index values.&lt;/p&gt;
+&lt;p&gt;An index finds the objects in a collection by the value of a field, such as every turtle sighted in a country, without reading every object. Indexes are defined when the collection is created or added to it later (see &lt;a href="#managing-indexes"&gt;Managing indexes&lt;/a&gt;), and the server keeps them up to date: clients store documents and never send index values.&lt;/p&gt;
 &lt;p&gt;Each index has a name, a type, and a field. The field is a dot path into the document, such as &lt;code&gt;sightings.country&lt;/code&gt;, and a field type that says how its values are compared. Two index types are supported:&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;UNIQUE&lt;/strong&gt; maps each value to one object. Storing a second object with a value that another object already has is rejected.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;INDEX&lt;/strong&gt; maps each value to every object that has it. Use it for values that many objects share, such as a country code.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same collection agree on the IDs of its indexes.&lt;/p&gt;
+&lt;p&gt;The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.&lt;/p&gt;
 &lt;h3 data-hextra-search-id="computing-entries"&gt;Computing entries&lt;span class="hx:absolute hx:-mt-20" id="computing-entries"&gt;&lt;/span&gt;
 &lt;a href="#computing-entries" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;The server computes the entries of every index from the document in the same transaction as each write, so the indexes always match the latest version of each object. Only JSON and msgpack documents can be stored in a collection with indexes.&lt;/p&gt;
 &lt;ul&gt;
@@ -85,6 +85,74 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
+&lt;h3 data-hextra-search-id="managing-indexes"&gt;Managing indexes&lt;span class="hx:absolute hx:-mt-20" id="managing-indexes"&gt;&lt;/span&gt;
+&lt;a href="#managing-indexes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;An index can be added to or dropped from a collection at any time. Each route names the collection and the index by their IDs or their names:&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Route&lt;/th&gt;
+&lt;th&gt;Action&lt;/th&gt;
+&lt;th&gt;Reply&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;GET /v1/collections/{collectionID}/indexes&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;List the indexes of the collection&lt;/td&gt;
+&lt;td&gt;200 with the indexes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Create an index and fill it from the stored objects&lt;/td&gt;
+&lt;td&gt;201 with the index&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;GET /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Retrieve an index&lt;/td&gt;
+&lt;td&gt;200 with the index&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;PUT /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Check an update to an index&lt;/td&gt;
+&lt;td&gt;200 with the index&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;DELETE /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Drop an index&lt;/td&gt;
+&lt;td&gt;204&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes/{indexID}/reindex&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Rebuild an index&lt;/td&gt;
+&lt;td&gt;204&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes/reindex&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;Rebuild every index of the collection&lt;/td&gt;
+&lt;td&gt;204&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;&lt;strong&gt;Create.&lt;/strong&gt; The request body is the index without an ID, since the server derives it from the collection ID and the name. For example, to find turtles by the country they were sighted in:&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-json" data-lang="json"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="p"&gt;{&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;name&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;country&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="nt"&gt;&amp;#34;type&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;INDEX&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="nt"&gt;&amp;#34;field&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="p"&gt;{&lt;/span&gt;&lt;span class="nt"&gt;&amp;#34;name&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;sightings.country&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="nt"&gt;&amp;#34;type&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="s2"&gt;&amp;#34;STRING&amp;#34;&lt;/span&gt;&lt;span class="p"&gt;}}&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="Copy code"
+aria-label="Copy code"
+data-copied-label="Copied!"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;Creating an index writes a new version of the collection metadata and backfills the index: it computes the entries of the latest live version of every object in the collection. If any object cannot be indexed, the index is not created and nothing of it remains. The reply names the index and the object, with the status of a &lt;a href="#rejected-writes"&gt;rejected write&lt;/a&gt;: 409 if two objects have the same value of a UNIQUE index, 415 if a document is not JSON or msgpack, or 422 if a value cannot be converted to the field type.&lt;/p&gt;
+&lt;p&gt;The backfill runs in the database&amp;rsquo;s single write transaction, so writes to every collection wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Update.&lt;/strong&gt; The ID, name, type, field, and ref of an index cannot be changed, and an index has no other attributes, so an update changes nothing. It replies with the stored index if the body matches it, and with 400 Bad Request listing each attribute that differs otherwise. Attributes left out of the body are not compared. To change an index, drop it and create a new one.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Drop.&lt;/strong&gt; Dropping an index writes a new version of the collection metadata without the index and deletes its entries. Later writes no longer maintain it, and a new index can be created with its name.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;Reindex.&lt;/strong&gt; Rebuilding an index empties it and backfills it again from the stored documents, without changing the collection metadata. It is for repair, such as an index whose entries were lost, and it holds the write transaction for as long as a backfill does.&lt;/p&gt;
+&lt;p&gt;Index changes are made on the replica that receives the request. Replicating them to other replicas is not built yet.&lt;/p&gt;
 &lt;h3 data-hextra-search-id="layout-and-lookups"&gt;Layout and lookups&lt;span class="hx:absolute hx:-mt-20" id="layout-and-lookups"&gt;&lt;/span&gt;
 &lt;a href="#layout-and-lookups" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;Each index is a bucket nested in the collection&amp;rsquo;s bucket, named by the index ID. Its keys encode values so that they sort in the same order as the values: negative numbers before positive ones, earlier times before later ones, and strings in byte order.&lt;/p&gt;
 &lt;ul&gt;
