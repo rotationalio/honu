@@ -6,12 +6,18 @@
     "bbolt",
     "bursty",
     "CASPs",
+    "chacha",
+    "DHKEM",
+    "FIPS",
+    "HKDF",
     "HMAC",
     "honu",
     "honudb",
+    "HPKE",
     "ICDCS",
     "inferencing",
     "lani",
+    "MLKEM",
     "OAEP",
     "rtnl",
     "slugified",
@@ -33,7 +39,8 @@
     "unpositioned",
     "VASP",
     "VASPs",
-    "WCAG"
+    "WCAG",
+    "xchacha"
   ],
   "ignoreWords": [
     "berrors",

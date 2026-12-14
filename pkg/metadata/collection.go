@@ -64,9 +64,10 @@ func (c *Collection) IsTombstone() bool {
 
 // Validate returns ValidationErrors that list every field of the collection that
 // prevents it from being created: a name that is not a valid identifier (see
-// ValidateName), an invalid index (see Index.Validate), or an index with the name of an
-// earlier index. errors.Is reports the error that each field was rejected with, such as
-// ErrEmptyName or ErrIndexType.
+// ValidateName), an invalid index (see Index.Validate), an index with the name of an
+// earlier index, or an encryption algorithm in the wrong field (see Encryption.Validate).
+// errors.Is reports the error that each field was rejected with, such as ErrEmptyName
+// or ErrIndexType.
 func (c *Collection) Validate() (err error) {
 	var fields []*errors.FieldError
 	if err = ValidateName(c.Name); err != nil {
@@ -89,6 +90,12 @@ func (c *Collection) Validate() (err error) {
 			fields = append(fields, errors.InvalidField("name", errors.ErrDuplicateIndex).SubfieldArray("indexes", i))
 		}
 		names[idx.Name] = struct{}{}
+	}
+
+	if c.Encryption != nil {
+		for _, field := range c.Encryption.validate() {
+			fields = append(fields, field.Subfield("encryption"))
+		}
 	}
 
 	return errors.ValidationError(nil, fields...)

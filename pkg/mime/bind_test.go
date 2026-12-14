@@ -140,7 +140,7 @@ func TestBindJSON(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 
 		err := mime.BindJSON(w, r, &metadata.Encryption{})
-		require.EqualError(t, err, `[400] request body contains an invalid value: "ROT13" is not a valid encryption algorithm`, "a rejected value must be a bad request that says why")
+		require.EqualError(t, err, `[400] request body contains an invalid value: unknown encryption algorithm: "ROT13"`, "a rejected value must be a bad request that says why")
 	})
 
 	t.Run("UnknownField", func(t *testing.T) {
