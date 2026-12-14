@@ -3,14 +3,14 @@ title: Indexes
 weight: 50
 ---
 
-An index finds the objects in a collection by the value of a field, such as every turtle sighted in a country, without reading every object. Indexes are defined when the collection is created, and the server keeps them up to date: clients store documents and never send index values.
+An index finds the objects in a collection by the value of a field, such as every turtle sighted in a country, without reading every object. Indexes are defined when the collection is created or added to it later (see [Managing indexes](#managing-indexes)), and the server keeps them up to date: clients store documents and never send index values.
 
 Each index has a name, a type, and a field. The field is a dot path into the document, such as `sightings.country`, and a field type that says how its values are compared. Two index types are supported:
 
 - **UNIQUE** maps each value to one object. Storing a second object with a value that another object already has is rejected.
 - **INDEX** maps each value to every object that has it. Use it for values that many objects share, such as a country code.
 
-The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same collection agree on the IDs of its indexes.
+The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.
 
 ### Computing entries
 
@@ -42,6 +42,38 @@ The server checks every index before it changes anything, so a rejected write st
 | 409 Conflict | Another object already has the value of a UNIQUE index. |
 | 415 Unsupported Media Type | The document is not JSON or msgpack. |
 | 422 Unprocessable Entity | The document cannot be parsed, or a value of the field cannot be converted to the field type, such as a string in an INT field. |
+
+### Managing indexes
+
+An index can be added to or dropped from a collection at any time. Each route names the collection and the index by their IDs or their names:
+
+| Route | Action | Reply |
+| ----- | ------ | ----- |
+| `GET /v1/collections/{collectionID}/indexes` | List the indexes of the collection | 200 with the indexes |
+| `POST /v1/collections/{collectionID}/indexes` | Create an index and fill it from the stored objects | 201 with the index |
+| `GET /v1/collections/{collectionID}/indexes/{indexID}` | Retrieve an index | 200 with the index |
+| `PUT /v1/collections/{collectionID}/indexes/{indexID}` | Check an update to an index | 200 with the index |
+| `DELETE /v1/collections/{collectionID}/indexes/{indexID}` | Drop an index | 204 |
+| `POST /v1/collections/{collectionID}/indexes/{indexID}/reindex` | Rebuild an index | 204 |
+| `POST /v1/collections/{collectionID}/indexes/reindex` | Rebuild every index of the collection | 204 |
+
+**Create.** The request body is the index without an ID, since the server derives it from the collection ID and the name. For example, to find turtles by the country they were sighted in:
+
+```json
+{"name": "country", "type": "INDEX", "field": {"name": "sightings.country", "type": "STRING"}}
+```
+
+Creating an index writes a new version of the collection metadata and backfills the index: it computes the entries of the latest live version of every object in the collection. If any object cannot be indexed, the index is not created and nothing of it remains. The reply names the index and the object, with the status of a [rejected write](#rejected-writes): 409 if two objects have the same value of a UNIQUE index, 415 if a document is not JSON or msgpack, or 422 if a value cannot be converted to the field type.
+
+The backfill runs in the database's single write transaction, so writes to every collection wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.
+
+**Update.** The ID, name, type, field, and ref of an index cannot be changed, and an index has no other attributes, so an update changes nothing. It replies with the stored index if the body matches it, and with 400 Bad Request listing each attribute that differs otherwise. Attributes left out of the body are not compared. To change an index, drop it and create a new one.
+
+**Drop.** Dropping an index writes a new version of the collection metadata without the index and deletes its entries. Later writes no longer maintain it, and a new index can be created with its name.
+
+**Reindex.** Rebuilding an index empties it and backfills it again from the stored documents, without changing the collection metadata. It is for repair, such as an index whose entries were lost, and it holds the write transaction for as long as a backfill does.
+
+Index changes are made on the replica that receives the request. Replicating them to other replicas is not built yet.
 
 ### Layout and lookups
 

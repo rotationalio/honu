@@ -43,6 +43,8 @@ These requests are validated this way:
 | Request | Fields |
 | ------- | ------ |
 | Create a collection | `name`, and the `name`, `type`, and `field` of each index; index names must be unique |
+| Create an index | `name`, `type`, and `field`; the name must not be used by another index of the collection |
+| Update an index | `id`, `name`, `type`, `field`, and `ref`, none of which can be changed |
 | Restore an object version | `version`, which must be in the PID.VID format |
 | List objects | the `start`, `tombstones`, and `destroyed` parameters |
 | Query an index | the `value`, `prefix`, `start`, and `end` parameters, at most one kind of match, and the `data` parameter |

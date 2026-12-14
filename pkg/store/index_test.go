@@ -79,6 +79,44 @@ func TestCreateIndexSameID(t *testing.T) {
 	}
 }
 
+// Checks that collections can have indexes with the same name, and that the indexes are
+// independent: each has its own ID and entries, a unique index only rejects duplicates
+// within its own collection, and dropping one leaves the other.
+func TestCreateIndexSameNameInCollections(t *testing.T) {
+	db := openCollectionsStore(t)
+	turtles := &metadata.Collection{Name: "turtles"}
+	require.NoError(t, db.New(turtles), "could not create the turtles collection")
+	tortoises := &metadata.Collection{Name: "tortoises"}
+	require.NoError(t, db.New(tortoises), "could not create the tortoises collection")
+
+	// Both collections hold an object with the same tag before the index is created.
+	create(t, db, turtles.ID, oid(1), `{"tag": "a"}`)
+	create(t, db, tortoises.ID, oid(2), `{"tag": "a"}`)
+
+	indexes := make(map[ulid.ULID]*metadata.Index, 2)
+	for _, collection := range []*metadata.Collection{turtles, tortoises} {
+		idx := &metadata.Index{Name: "tag", Type: metadata.UNIQUE, Field: &metadata.Field{Name: "tag", Type: metadata.StringField}}
+		require.NoError(t, db.CreateIndex(collection.ID, idx), "an index must be created with a name used by another collection's index")
+		require.Equal(t, store.IndexID(collection.ID, "tag"), idx.ID, "the ID must be derived from the collection that holds the index")
+		indexes[collection.ID] = idx
+	}
+	require.NotEqual(t, indexes[turtles.ID].ID, indexes[tortoises.ID].ID, "indexes with the same name in different collections must have different IDs")
+
+	require.Equal(t, ids(oid(1)), lookup(t, db, turtles.ID, "tag", "a"), "each index must hold only the objects of its own collection")
+	require.Equal(t, ids(oid(2)), lookup(t, db, tortoises.ID, "tag", "a"), "each index must hold only the objects of its own collection")
+
+	// A unique value is scoped to the collection: each collection holds the value once,
+	// and a second object with it in the same collection is rejected.
+	err := writeObject(t, db, tortoises.ID, func(col *store.Collection) error {
+		return col.Create(&metadata.Metadata{ObjectID: oid(3), MIME: "application/json"}, []byte(`{"tag": "a"}`))
+	})
+	require.ErrorIs(t, err, errors.ErrUniqueConflict, "a unique index must reject a duplicate within its own collection")
+
+	require.NoError(t, db.DropIndex(turtles.ID, "tag"), "could not drop the turtles index")
+	requireNoIndexBucket(t, db, turtles.ID, indexes[turtles.ID].ID)
+	require.Equal(t, ids(oid(2)), lookup(t, db, tortoises.ID, "tag", "a"), "dropping an index must not affect an index with the same name in another collection")
+}
+
 // Checks that an index is not created if any object cannot be indexed, and that
 // nothing of it remains: no index in the collection metadata and no bucket.
 func TestCreateIndexBackfillErrors(t *testing.T) {
