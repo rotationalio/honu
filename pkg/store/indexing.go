@@ -205,33 +205,43 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte) (err er
 // the object has no stored version or its latest version is a tombstone, since a
 // tombstone has no index entries.
 func (c *Collection) latestDocument(id ulid.ULID) (doc *index.Document, err error) {
-	key, value := latestVersion(c.bkt, id)
-	if key == nil {
-		return nil, nil
-	}
-
-	obj := object.Object(value)
-	if obj.Tombstone() {
-		return nil, nil
-	}
-
 	var (
 		meta *metadata.Metadata
 		data []byte
 	)
 
-	if meta, err = obj.Metadata(); err != nil {
-		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
-	}
-
-	if data, err = obj.Data(); err != nil {
-		return nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	if meta, data, err = c.latestData(id); err != nil || meta == nil {
+		return nil, err
 	}
 
 	if doc, err = index.ParseDocument(meta.MIME, data); err != nil {
 		return nil, errors.Fmt("%w: object %s: %w", errors.ErrRepairCollection, id, err)
 	}
 	return doc, nil
+}
+
+// Returns the metadata and document of the latest stored version of the object, or
+// nil metadata if the object has no stored version or its latest version is a
+// tombstone.
+func (c *Collection) latestData(id ulid.ULID) (meta *metadata.Metadata, data []byte, err error) {
+	key, value := latestVersion(c.bkt, id)
+	if key == nil {
+		return nil, nil, nil
+	}
+
+	obj := object.Object(value)
+	if obj.Tombstone() {
+		return nil, nil, nil
+	}
+
+	if meta, err = obj.Metadata(); err != nil {
+		return nil, nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	}
+
+	if data, err = obj.Data(); err != nil {
+		return nil, nil, fmt.Errorf("could not decode object %s: %w", id, err)
+	}
+	return meta, data, nil
 }
 
 // Returns the keys in next that are not in prev and the keys in prev that are not in
@@ -268,6 +278,71 @@ func setIndexIDs(collectionID ulid.ULID, indexes []*metadata.Index) {
 	for _, idx := range indexes {
 		idx.ID = IndexID(collectionID, idx.Name)
 	}
+}
+
+// Adds the entries of every live object in the collection to the bucket of the index,
+// which must be empty, from the latest version of each object. The whole collection is
+// checked as it is read, so the caller must discard the bucket if an error is returned
+// (by rolling back the transaction).
+//
+// An IndexError names the index and the object that cannot be indexed: one wrapping
+// ErrUnindexableMIME or ErrUnindexableDocument if the document is not JSON or msgpack
+// or a value cannot be indexed as the field type, and one wrapping ErrUniqueConflict if
+// two objects have the same value of a unique index.
+func (c *Collection) backfill(idx *metadata.Index) (err error) {
+	var entries *index.Bucket
+	if entries, err = c.indexBucket(idx); err != nil {
+		return err
+	}
+
+	// The IDs are read before any entry is written, so that the index bucket is never
+	// written while a cursor moves over its parent collection bucket.
+	var oids []ulid.ULID
+	iter := c.List(nil)
+	for iter.Next() {
+		oids = append(oids, iter.Key().ObjectID())
+	}
+
+	err = iter.Error()
+	iter.Release()
+	if err != nil {
+		return fmt.Errorf("could not list the objects of collection %s: %w", c.Name, err)
+	}
+
+	for _, oid := range oids {
+		var (
+			meta *metadata.Metadata
+			data []byte
+			doc  *index.Document
+			keys [][]byte
+		)
+
+		if meta, data, err = c.latestData(oid); err != nil {
+			return err
+		}
+
+		if doc, err = index.ParseDocument(meta.MIME, data); err != nil {
+			if errors.Is(err, index.ErrUnindexableMIME) {
+				return errors.Index(idx.Name, errors.ErrUnindexableMIME, errors.Fmt("object %s: %w", oid, err))
+			}
+			return errors.Index(idx.Name, errors.ErrUnindexableDocument, errors.Fmt("object %s: %w", oid, err))
+		}
+
+		if keys, err = doc.Keys(idx.Field); err != nil {
+			return errors.Index(idx.Name, errors.ErrUnindexableDocument, errors.Fmt("object %s: %w", oid, err))
+		}
+
+		for _, key := range keys {
+			if entries.Conflicts(key, oid) {
+				return errors.Index(idx.Name, errors.ErrUniqueConflict, errors.Fmt("object %s: %w", oid, index.ErrUniqueViolation))
+			}
+
+			if err = entries.Put(key, oid); err != nil {
+				return fmt.Errorf("could not add index entry of object %s: %w", oid, err)
+			}
+		}
+	}
+	return nil
 }
 
 // Creates the buckets of the collection's indexes in the collection bucket.

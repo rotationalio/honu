@@ -65,7 +65,12 @@ func (c *Collection) Query(identifier any, match *options.Match) iterator.Iterat
 // ErrNoIndex is returned if the collection has no such index or the identifier is
 // neither an ID nor a name.
 func (c *Collection) Index(identifier any) (*metadata.Index, error) {
-	for _, idx := range c.Indexes {
+	return findIndex(c.Indexes, identifier)
+}
+
+// Returns the index with the ID (a ulid.ULID) or the name (a string), or ErrNoIndex.
+func findIndex(indexes []*metadata.Index, identifier any) (*metadata.Index, error) {
+	for _, idx := range indexes {
 		switch v := identifier.(type) {
 		case ulid.ULID:
 			if idx.ID == v {
