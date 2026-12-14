@@ -1,0 +1,85 @@
+---
+title: Connecting to Honu
+weight: -10
+---
+
+A client connects to a Honu replica with a DSN (data source name), a URL that gives the address of the replica and how to connect to it. The Go client (`go.rtnl.ai/honu/pkg/client`) and the Python client (pyhonu) accept the same DSNs, options, and environment variables, so a program is configured the same way whichever client it uses.
+
+```text
+honu://host[:port][?option=value&...]
+```
+
+The scheme is `honu`, or its alias `honudb`, and is not case sensitive. The port defaults to 3264, the default port of a Honu replica. A username, password, and database can be given in the DSN, as in `honu://user:password@host/db` for authenticating with the Honu database.
+
+In Go, pass the DSN to `client.New`:
+
+```go
+cli, err := client.New("honu://honu.example.com?tlsmode=mutual&tlschain=/etc/honu/client.pem")
+```
+
+In Python, pass the same DSN to `honu.Client`, or to `honu.AsyncClient` in asyncio code:
+
+```python
+import honu
+
+with honu.Client("honu://honu.example.com?tlsmode=mutual&tlschain=/etc/honu/client.pem") as client:
+    client.wait_for_ready()
+    print(client.status())
+```
+
+## Options
+
+| Option | Value |
+| ------ | ----- |
+| `tlsmode` | How the client uses TLS: `disable`, `prefer` (the default), `require`, `verify`, or `mutual` (see [TLS modes](#tls-modes)). |
+| `timeout` | A duration, such as `30s`, that limits each request. By default requests have no timeout, because a timeout would also cut off a long stream. |
+| `tlschain` | A certificate chain file to connect with (see [Certificates](#certificates)). |
+| `tlscert`, `tlskey` | A client certificate and its private key, as separate PEM files. |
+| `tlscacert` | A PEM bundle of the certificate authorities that verify the replica. |
+
+## TLS modes
+
+Every connection over TLS uses TLS 1.3 or later.
+
+| Mode | Behavior |
+| ---- | -------- |
+| `disable` | Connects in cleartext, without TLS. |
+| `prefer` | Connects with TLS if the replica supports it, and in cleartext if it does not. The replica's certificate is not verified. |
+| `require` | Connects with TLS and fails if the replica does not support it. The connection is encrypted, but the replica's certificate is not verified, so it does not protect against an attacker who impersonates the replica. |
+| `verify` | Connects with TLS and verifies that the replica's certificate is issued by a trusted certificate authority for its hostname. |
+| `mutual` | Connects as `verify` does and also presents a client certificate, for a replica that verifies its clients (mutual TLS). |
+
+## Certificates
+
+The `verify` and `mutual` modes need certificate authorities to trust, and `mutual` also needs a client certificate. Supply them in one of these ways:
+
+- **A certificate chain file** (`tlschain`). This is the preferred way to supply a client certificate. The file has the format a replica uses for its own certificate: the leaf certificate, any intermediate CA certificates, the root CA certificate, and the leaf's private key, in that order, in one PEM file. The client presents the leaf certificate and trusts the certificate authorities of the chain.
+- **A certificate and key** (`tlscert` and `tlskey`), as separate PEM files. They must be given together, and cannot be combined with `tlschain` in the same DSN or environment.
+- **A CA bundle** (`tlscacert`), a PEM file of the certificate authorities that verify the replica. Without one, the client trusts the system's certificate authorities. Given with `tlschain`, the bundle takes the place of the chain's certificate authorities.
+
+For example, a client that verifies its replica against a private CA and presents its own certificate:
+
+```text
+honu://honu.example.com?tlsmode=mutual&tlscacert=/etc/honu/ca.pem&tlscert=/etc/honu/client.crt&tlskey=/etc/honu/client.key
+```
+
+A DSN with certificate options and `tlsmode=disable` is rejected.
+
+### Environment variables
+
+The certificate paths can also be set in the environment, so that a deployed program can change its certificates without changing its DSN:
+
+| Environment variable | DSN option |
+| -------------------- | ---------- |
+| `HONU_CLIENT_TLS_CHAIN` | `tlschain` |
+| `HONU_CLIENT_TLS_CERT` | `tlscert` |
+| `HONU_CLIENT_TLS_KEY` | `tlskey` |
+| `HONU_CLIENT_TLS_CA_CERT` | `tlscacert` |
+
+The client ignores these variables when `tlsmode` is `disable`. The `CLIENT` in their names keeps them apart from the replica's own settings, such as `HONU_TLS_CHAIN_PATH`, so a client run on a replica's host does not use the replica's certificate by accident.
+
+### Precedence
+
+Settings in code take precedence over DSN options, which take precedence over environment variables. In Go, the settings in code are `ClientOption`s such as `WithRootCAs`, `WithClientCertificate`, `WithCertificateChain`, and `WithTLSConfig`; in Python, they are keyword arguments.
+
+The certificate authorities and the client certificate are decided separately: each comes from the first of these that sets it. For example, with `HONU_CLIENT_TLS_CA_CERT` in the environment and `tlschain` in the DSN, the client presents the chain's leaf certificate and trusts the chain's certificate authorities, because the DSN sets both. With `tlscert` and `tlskey` in the DSN instead, the client presents that certificate and trusts the CA bundle from the environment, because the DSN does not set certificate authorities.
