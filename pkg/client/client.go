@@ -44,6 +44,14 @@ type Client interface {
 	UpdateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
 	DeleteCollection(ctx context.Context, collectionID string) error
 
+	// Indexes
+	ListIndexes(ctx context.Context, collectionID string) ([]*metadata.Index, error)
+	CreateIndex(ctx context.Context, collectionID string, idx *metadata.Index) (*metadata.Index, error)
+	RetrieveIndex(ctx context.Context, collectionID, indexID string) (*metadata.Index, error)
+	UpdateIndex(ctx context.Context, collectionID string, idx *metadata.Index) (*metadata.Index, error)
+	DeleteIndex(ctx context.Context, collectionID, indexID string) error
+	Reindex(ctx context.Context, collectionID, indexID string) error
+
 	// Objects
 	CreateObject(ctx context.Context, collectionID string, obj *Object) (*metadata.Metadata, error)
 	ObjectExists(ctx context.Context, collectionID string, objectID ulid.ULID) (ObjectState, error)
