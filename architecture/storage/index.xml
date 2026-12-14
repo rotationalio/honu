@@ -86,7 +86,7 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h3 data-hextra-search-id="managing-indexes"&gt;Managing indexes&lt;span class="hx:absolute hx:-mt-20" id="managing-indexes"&gt;&lt;/span&gt;
-&lt;a href="#managing-indexes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;An index can be added to or dropped from a collection at any time. Each route names the collection and the index by their IDs or their names:&lt;/p&gt;
+&lt;a href="#managing-indexes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;An index can be added to or dropped from a collection at any time; the Go client&amp;rsquo;s methods for these routes are described in &lt;a href="https://honudb.dev/client/indexes/"&gt;Indexes and Queries&lt;/a&gt;. Each route names the collection and the index by their IDs or their names:&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
 &lt;tr&gt;
