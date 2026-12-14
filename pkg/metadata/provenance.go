@@ -9,6 +9,10 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
+//go:generate msgp
+//msgp:replace ulid.ULID with:[16]byte
+//msgp:replace net.IP with:[]byte
+
 //===========================================================================
 // Provenance
 //===========================================================================

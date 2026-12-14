@@ -118,7 +118,8 @@ func TestNegotiateLani(t *testing.T) {
 			decode func(io.Reader, *api.Reply) error
 		}{
 			{"lani", "application/honu+lani", &struct{ Name string }{"ducks"}, decodeLaniReply},
-			{"msgpack", "application/msgpack", collections[0], decodeMsgPackReply},
+			{"msgpack", "application/msgpack", &metadata.Metadata{ObjectID: ulid.MakeSecure()}, decodeMsgPackReply},
+			{"msgpack list", "application/msgpack", Frames[*metadata.Metadata](nil), decodeMsgPackReply},
 		}
 
 		for _, tc := range tests {

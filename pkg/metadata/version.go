@@ -10,6 +10,10 @@ import (
 	"go.rtnl.ai/x/region"
 )
 
+//go:generate msgp
+//msgp:timezone utc
+//msgp:replace region.Region with:uint32
+
 //===========================================================================
 // Metadata Version
 //===========================================================================

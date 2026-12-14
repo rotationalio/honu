@@ -13,6 +13,11 @@ import (
 	"go.rtnl.ai/x/region"
 )
 
+//go:generate msgp
+//msgp:timezone utc
+//msgp:replace ulid.ULID with:[16]byte
+//msgp:replace region.Region with:uint32
+
 // Collections are subsets of the Store that allow access to related objects. Each
 // object in a collection is prefixed by the collection ID, ensuring that the objects
 // are grouped together and can be accessed efficiently.
@@ -24,7 +29,7 @@ type Collection struct {
 	Group        ulid.ULID        `json:"group" msg:"group"`
 	Permissions  uint8            `json:"permissions,omitempty" msg:"permissions,omitempty"`
 	ACL          []*AccessControl `json:"acl,omitempty" msg:"acl,omitempty"`
-	WriteRegions region.Regions   `json:"write_regions,omitempty" msg:"write_regions,omitempty"`
+	WriteRegions []region.Region  `json:"write_regions,omitempty" msg:"write_regions,omitempty"`
 	Publisher    *Publisher       `json:"publisher,omitempty" msg:"publisher,omitempty"`
 	Schema       *SchemaVersion   `json:"schema,omitempty" msg:"schema,omitempty"`
 	Encryption   *Encryption      `json:"encryption,omitempty" msg:"encryption,omitempty"`

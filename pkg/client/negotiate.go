@@ -20,8 +20,8 @@ import (
 // WithFormat) if the value can be encoded or decoded in that format, and in JSON
 // otherwise, which every value supports. Since the server negotiates every request
 // from its Content-Type and Accept headers, the client can use a binary format for the
-// values that support it, such as collections in lani, and JSON for the rest, such as
-// collections when the format is msgpack.
+// values that support it, such as collections and indexes in lani or msgpack, and JSON
+// for the rest, such as object metadata when the format is msgpack.
 
 // Returns the format to send v in: the client's format if v can be encoded in it,
 // otherwise JSON.
@@ -54,7 +54,12 @@ func (s *APIv1) decodeFormat(v any) mime.MIME {
 			return mime.HONU
 		}
 	case mime.MSGPACK:
-		if _, ok := v.(msgp.Decodable); ok {
+		switch v := v.(type) {
+		case frameDecoder:
+			if v.msgpackable() {
+				return mime.MSGPACK
+			}
+		case msgp.Decodable:
 			return mime.MSGPACK
 		}
 	}
@@ -119,6 +124,14 @@ func decode(rep *http.Response, v any) (err error) {
 		}
 
 	case mime.MSGPACK:
+		// A list is a msgpack array of its items.
+		if frames, ok := v.(frameDecoder); ok && frames.msgpackable() {
+			if err = frames.decodeMsgpack(rep.Body); err != nil {
+				return fmt.Errorf("could not decode msgpack reply: %w", err)
+			}
+			return nil
+		}
+
 		decodable, ok := v.(msgp.Decodable)
 		if !ok {
 			return fmt.Errorf("%w: %s", ErrUnexpectedContentType, format)
@@ -139,14 +152,18 @@ func decode(rep *http.Response, v any) (err error) {
 	return nil
 }
 
-// A frameDecoder decodes a lani reply that is a sequence of frames rather than one.
+// A frameDecoder decodes a list reply: a sequence of lani frames rather than one, or a
+// msgpack array if the items can be decoded from msgpack.
 type frameDecoder interface {
 	decodeFrames(body io.Reader) error
+	decodeMsgpack(body io.Reader) error
+	msgpackable() bool
 }
 
 // frameList is a list reply, such as the list of collections, which the server sends
-// as a JSON array or as a sequence of lani frames, one per item, until the end of the
-// body (see render.Frames). T is the type of the items and P is a pointer to it.
+// as a JSON or msgpack array or as a sequence of lani frames, one per item, until the
+// end of the body (see render.Frames). T is the type of the items and P is a pointer to
+// it; the list can be decoded from msgpack only if P is msgp.Decodable.
 type frameList[T any, P interface {
 	*T
 	lani.Decodable
@@ -167,6 +184,32 @@ func (f *frameList[T, P]) decodeFrames(body io.Reader) (err error) {
 		}
 		*f = append(*f, item)
 	}
+}
+
+// Reports whether the items of the list can be decoded from msgpack.
+func (f *frameList[T, P]) msgpackable() bool {
+	_, ok := any(P(nil)).(msgp.Decodable)
+	return ok
+}
+
+// Decodes a msgpack array into the list, which must be msgpackable.
+func (f *frameList[T, P]) decodeMsgpack(body io.Reader) (err error) {
+	reader := msgp.NewReader(body)
+
+	var size uint32
+	if size, err = reader.ReadArrayHeader(); err != nil {
+		return err
+	}
+
+	*f = make([]P, 0, size)
+	for range size {
+		item := P(new(T))
+		if err = any(item).(msgp.Decodable).DecodeMsg(reader); err != nil {
+			return err
+		}
+		*f = append(*f, item)
+	}
+	return nil
 }
 
 // Returns the error of a reply whose status is not 2xx as an *errors.StatusError, with the

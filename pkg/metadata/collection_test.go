@@ -3,6 +3,9 @@ package metadata_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"github.com/tinylib/msgp/msgp"
+	"go.rtnl.ai/honu/pkg/lani/golden"
 	"go.rtnl.ai/honu/pkg/metadata"
 )
 
@@ -34,4 +37,33 @@ func TestCollection(t *testing.T) {
 	t.Run("Binary", testCase.TestBinary)
 	t.Run("Stream", testCase.TestStream)
 	t.Run("Reuse", testCase.TestReuse)
+}
+
+// Every collection and index golden vector round trips through msgpack without loss,
+// so a msgpack client receives the same values as a lani or JSON client.
+func TestMsgpackGoldenVectors(t *testing.T) {
+	tests := 0
+	for _, vector := range golden.Vectors() {
+		var in, out msgp.Marshaler
+		switch vector.Type {
+		case golden.TypeCollection:
+			in, out = vector.Value.(*metadata.Collection), &metadata.Collection{}
+		case golden.TypeIndex:
+			in, out = vector.Value.(*metadata.Index), &metadata.Index{}
+		default:
+			continue
+		}
+
+		tests++
+		t.Run(vector.Name, func(t *testing.T) {
+			data, err := in.MarshalMsg(nil)
+			require.NoError(t, err, "the vector must encode as msgpack")
+
+			rest, err := out.(msgp.Unmarshaler).UnmarshalMsg(data)
+			require.NoError(t, err, "the msgpack encoding must decode")
+			require.Empty(t, rest, "the decoding must consume the whole encoding")
+			require.Equal(t, in, out, "the vector must round trip through msgpack without loss")
+		})
+	}
+	require.NotZero(t, tests, "expected collection and index golden vectors to test")
 }
