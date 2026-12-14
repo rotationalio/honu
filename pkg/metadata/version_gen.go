@@ -107,6 +107,10 @@ func (z *Version) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x10
 	}
+	if z.Created.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x20
+	}
 	// variable map header, size zb0001Len
 	err = en.Append(0x80 | uint8(zb0001Len))
 	if err != nil {
@@ -178,15 +182,17 @@ func (z *Version) EncodeMsg(en *msgp.Writer) (err error) {
 				return
 			}
 		}
-		// write "created"
-		err = en.Append(0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
-		if err != nil {
-			return
-		}
-		err = en.WriteTime(z.Created)
-		if err != nil {
-			err = msgp.WrapError(err, "Created")
-			return
+		if (zb0001Mask & 0x20) == 0 { // if not omitted
+			// write "created"
+			err = en.Append(0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
+			if err != nil {
+				return
+			}
+			err = en.WriteTime(z.Created)
+			if err != nil {
+				err = msgp.WrapError(err, "Created")
+				return
+			}
 		}
 	}
 	return
@@ -210,6 +216,10 @@ func (z *Version) MarshalMsg(b []byte) (o []byte, err error) {
 	if z.Destroyed == false {
 		zb0001Len--
 		zb0001Mask |= 0x10
+	}
+	if z.Created.IsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x20
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -249,9 +259,11 @@ func (z *Version) MarshalMsg(b []byte) (o []byte, err error) {
 			o = append(o, 0xa9, 0x64, 0x65, 0x73, 0x74, 0x72, 0x6f, 0x79, 0x65, 0x64)
 			o = msgp.AppendBool(o, z.Destroyed)
 		}
-		// string "created"
-		o = append(o, 0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
-		o = msgp.AppendTime(o, z.Created)
+		if (zb0001Mask & 0x20) == 0 { // if not omitted
+			// string "created"
+			o = append(o, 0xa7, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64)
+			o = msgp.AppendTime(o, z.Created)
+		}
 	}
 	return
 }

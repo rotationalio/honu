@@ -36,8 +36,8 @@ type Collection struct {
 	Compression  *Compression     `json:"compression,omitempty" msg:"compression,omitempty"`
 	Flags        uint8            `json:"flags,omitempty" msg:"flags,omitempty"`
 	Indexes      []*Index         `json:"indexes,omitempty" msg:"indexes,omitempty"`
-	Created      time.Time        `json:"created" msg:"created"`
-	Modified     time.Time        `json:"modified" msg:"modified"`
+	Created      time.Time        `json:"created,omitzero" msg:"created,omitzero"`
+	Modified     time.Time        `json:"modified,omitzero" msg:"modified,omitzero"`
 }
 
 var (

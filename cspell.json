@@ -58,6 +58,7 @@
     "msgp",
     "msgpackable",
     "oids",
+    "omitzero",
     "Println",
     "protodelim",
     "pyhonu",
