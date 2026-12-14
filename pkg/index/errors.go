@@ -9,6 +9,7 @@ import (
 
 var (
 	ErrCorruptEntry         = errors.New("index entry does not hold an object id")
+	ErrFormatValue          = errors.New("only string, []byte, ulid.ULID, uuid.UUID, int64, uint64, float64, time.Time, and bool values can be written as index values")
 	ErrInvalidFloat         = errors.New("NaN cannot be indexed")
 	ErrMalformedDocument    = errors.New("document cannot be parsed for indexing")
 	ErrNoPrefix             = errors.New("prefix lookups are only supported on string and blob fields")

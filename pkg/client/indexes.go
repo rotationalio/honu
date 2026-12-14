@@ -2,11 +2,32 @@ package client
 
 import (
 	"context"
+	"iter"
 	"net/http"
 	"net/url"
 
+	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
 )
+
+// IndexQuery selects the objects that QueryIndex yields by the value of the index's
+// field. Set one kind of match: Value for an exact match, Prefix for a prefix match on
+// a STRING or BLOB field, or Start and End for a range, which includes Start and
+// excludes End; leaving either nil leaves that end of the range open. A nil or zero
+// valued query yields every object in the index.
+//
+// Values must have the Go type of the index's field type: string, []byte, ulid.ULID,
+// uuid.UUID, int64, uint64, float64, time.Time, or bool (see index.FormatValue).
+type IndexQuery struct {
+	Value  any
+	Prefix any
+	Start  any
+	End    any
+
+	// NoData yields the metadata of each object without its document.
+	NoData bool
+}
 
 // Indexes are identified by their ID (a ULID string) or by their name, which the server
 // tells apart, in the same way as collections.
@@ -91,6 +112,71 @@ func (s *APIv1) Reindex(ctx context.Context, collectionID, indexID string) (err 
 		return err
 	}
 	return nil
+}
+
+// QueryIndex returns an iterator over the objects that match the query in the index
+// with the ID or name of the collection, in index order: by value, then by object ID
+// for objects that share a value. The iteration is the same as for ListObjects: the
+// request is sent when it begins, the stream is closed when it ends or the caller stops
+// early, and it ends with an error, yielded with a nil object, if the request fails or
+// the stream does not end with its status frame.
+//
+// A value whose Go type cannot be written as an index value ends the iteration with
+// index.ErrFormatValue before the request is sent. A value that cannot be used with the
+// index, such as a string in an INT index, or a query that sets more than one kind of
+// match, is a 400 *errors.StatusError.
+func (s *APIv1) QueryIndex(ctx context.Context, collectionID, indexID string, query *IndexQuery) iter.Seq2[*Object, error] {
+	params, err := query.params()
+	if err != nil {
+		return func(yield func(*Object, error) bool) {
+			yield(nil, err)
+		}
+	}
+	return s.streamObjects(ctx, indexPath(collectionID, indexID)+"/objects", &params)
+}
+
+// LookupUnique returns the object that has the value in the UNIQUE index with the ID or
+// name of the collection, or a 404 *errors.StatusError (errors.ErrNotFound) if no live
+// object has the value. On an index that is not UNIQUE, it returns the first of the
+// objects that have the value, in object ID order.
+func (s *APIv1) LookupUnique(ctx context.Context, collectionID, indexID string, value any) (_ *Object, err error) {
+	for obj, err := range s.QueryIndex(ctx, collectionID, indexID, &IndexQuery{Value: value}) {
+		// Returning stops the iteration, which closes the stream.
+		return obj, err
+	}
+	return nil, errors.ErrNotFound
+}
+
+// Returns the query parameters of the index query.
+func (q *IndexQuery) params() (params url.Values, err error) {
+	params = url.Values{}
+	if q == nil {
+		return params, nil
+	}
+
+	values := []struct {
+		name  string
+		value any
+	}{
+		{"value", q.Value}, {"prefix", q.Prefix}, {"start", q.Start}, {"end", q.End},
+	}
+
+	for _, v := range values {
+		if v.value == nil {
+			continue
+		}
+
+		var text string
+		if text, err = index.FormatValue(v.value); err != nil {
+			return nil, errors.Fmt("%s: %w", v.name, err)
+		}
+		params.Set(v.name, text)
+	}
+
+	if q.NoData {
+		params.Set("data", "false")
+	}
+	return params, nil
 }
 
 // Returns the path of the indexes of the collection with the ID or name.

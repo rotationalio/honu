@@ -51,6 +51,8 @@ type Client interface {
 	UpdateIndex(ctx context.Context, collectionID string, idx *metadata.Index) (*metadata.Index, error)
 	DeleteIndex(ctx context.Context, collectionID, indexID string) error
 	Reindex(ctx context.Context, collectionID, indexID string) error
+	QueryIndex(ctx context.Context, collectionID, indexID string, query *IndexQuery) iter.Seq2[*Object, error]
+	LookupUnique(ctx context.Context, collectionID, indexID string, value any) (*Object, error)
 
 	// Objects
 	CreateObject(ctx context.Context, collectionID string, obj *Object) (*metadata.Metadata, error)
