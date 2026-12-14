@@ -64,17 +64,8 @@ func (s *Store) CreateIndex(collection any, idx *metadata.Index) (err error) {
 		return err
 	}
 
-	// A bucket left by an index that was dropped without removing it is replaced, so
-	// that the backfill starts from an empty bucket.
-	if err = c.bkt.DeleteBucket(idx.ID[:]); err != nil && !errors.Is(err, berrors.ErrBucketNotFound) {
-		return fmt.Errorf("could not delete stale bucket of index %s: %w", idx.Name, err)
-	}
-
-	if _, err = c.bkt.CreateBucket(idx.ID[:]); err != nil {
-		return fmt.Errorf("could not create index %s in %s: %w", idx.Name, prev.Name, err)
-	}
-
-	if err = c.backfill(idx); err != nil {
+	// A bucket left by an index that was dropped without removing it is replaced.
+	if err = c.rebuild(idx); err != nil {
 		return err
 	}
 
@@ -132,6 +123,125 @@ func (s *Store) DropIndex(collection, index any) (err error) {
 		return err
 	}
 	return tx.Commit()
+}
+
+// UpdateIndex checks an update to an index, identified by its ID or name, of an
+// existing collection, identified by its ID or name. The ID, name, type, field, and
+// ref of an index cannot be changed, and an index has no other attributes, so nothing
+// is written: idx is replaced by the stored index. Attributes left at their zero value
+// in idx are not compared, and ValidationErrors wrapping ErrIndexImmutable list every
+// attribute that differs from the stored index. ErrNoIndex is returned if the
+// collection has no such index.
+func (s *Store) UpdateIndex(collection, identifier any, index *metadata.Index) (err error) {
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	if index == nil {
+		return errors.ValidationError(nil, errors.MissingField("index"))
+	}
+
+	return s.db.View(func(tx *bbolt.Tx) (err error) {
+		var info *metadata.Collection
+		if info, err = lookupCollection(tx.Bucket(SystemCollections[:]), collection); err != nil {
+			return err
+		}
+
+		var stored *metadata.Index
+		if stored, err = findIndex(info.Indexes, identifier); err != nil {
+			return err
+		}
+
+		var fields []*errors.FieldError
+		if !index.ID.IsZero() && index.ID != stored.ID {
+			fields = append(fields, errors.InvalidField("id", errors.ErrIndexImmutable))
+		}
+		if index.Name != "" && index.Name != stored.Name {
+			fields = append(fields, errors.InvalidField("name", errors.ErrIndexImmutable))
+		}
+		if index.Type != metadata.IndexTypeUnknown && index.Type != stored.Type {
+			fields = append(fields, errors.InvalidField("type", errors.ErrIndexImmutable))
+		}
+		if index.Field != nil && !sameField(index.Field, stored.Field) {
+			fields = append(fields, errors.InvalidField("field", errors.ErrIndexImmutable))
+		}
+		if index.Ref != nil && !sameField(index.Ref, stored.Ref) {
+			fields = append(fields, errors.InvalidField("ref", errors.ErrIndexImmutable))
+		}
+
+		if len(fields) > 0 {
+			return errors.ValidationError(nil, fields...)
+		}
+
+		*index = *stored
+		return nil
+	})
+}
+
+// Reindex rebuilds an index, identified by its ID or name, of an existing collection,
+// identified by its ID or name, or every index of the collection if index is nil. Each
+// index bucket is emptied and backfilled from the live objects of the collection, which
+// repairs an index whose entries were lost or corrupted. The collection metadata is
+// not changed. Like CreateIndex, the rebuild holds the database's single write
+// transaction until it finishes, and if any object cannot be indexed its IndexError is
+// returned and no index is changed.
+func (s *Store) Reindex(collection, index any) (err error) {
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.db.Begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var info *metadata.Collection
+	if info, err = lookupCollection(tx.Bucket(SystemCollections[:]), collection); err != nil {
+		return err
+	}
+
+	indexes := info.Indexes
+	if index != nil {
+		var idx *metadata.Index
+		if idx, err = findIndex(info.Indexes, index); err != nil {
+			return err
+		}
+		indexes = []*metadata.Index{idx}
+	}
+
+	var c *Collection
+	if c, err = s.openBucket(tx, info); err != nil {
+		return err
+	}
+
+	for _, idx := range indexes {
+		if err = c.rebuild(idx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Replaces the bucket of the index, if there is one, with an empty bucket and backfills
+// it from the live objects of the collection.
+func (c *Collection) rebuild(idx *metadata.Index) (err error) {
+	if err = c.bkt.DeleteBucket(idx.ID[:]); err != nil && !errors.Is(err, berrors.ErrBucketNotFound) {
+		return fmt.Errorf("could not delete bucket of index %s: %w", idx.Name, err)
+	}
+
+	if _, err = c.bkt.CreateBucket(idx.ID[:]); err != nil {
+		return fmt.Errorf("could not create index %s in %s: %w", idx.Name, c.Name, err)
+	}
+	return c.backfill(idx)
+}
+
+// Reports whether two fields are both nil or have the same name, type, and collection.
+func sameField(a, b *metadata.Field) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Opens the bucket of the collection in a write transaction of the store.

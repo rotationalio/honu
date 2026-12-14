@@ -45,6 +45,7 @@ var (
 	ErrIndexType           = Status(http.StatusBadRequest, "only UNIQUE and INDEX indexes can be created")
 	ErrIndexField          = Status(http.StatusBadRequest, "an index requires a field with a dot path name and a type that can be indexed")
 	ErrDuplicateIndex      = Status(http.StatusBadRequest, "index names must be unique in a collection")
+	ErrIndexImmutable      = Status(http.StatusBadRequest, "the ID, name, type, field, and ref of an index cannot be changed")
 	ErrNoIndex             = Status(http.StatusNotFound, "collection does not have an index with the specified name")
 	ErrIndexLookup         = Status(http.StatusBadRequest, "lookup value cannot be used with the index")
 )

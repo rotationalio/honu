@@ -230,7 +230,116 @@ func TestDropIndex(t *testing.T) {
 	require.ErrorIs(t, db.DropIndex("tortoises", "tag"), errors.ErrNoCollection, "an index of an unknown collection cannot be dropped")
 }
 
-// Checks that a read-only store cannot create or drop indexes.
+// Checks that an update to an index is accepted only if it changes nothing, and that
+// the index is replaced by the stored index.
+func TestUpdateIndex(t *testing.T) {
+	db, turtles := openIndexedCollection(t)
+	tagID := store.IndexID(turtles, "tag")
+	field := &metadata.Field{Name: "tag", Type: metadata.StringField}
+
+	prev, err := db.Collection(turtles)
+	require.NoError(t, err, "could not read the collection")
+
+	t.Run("Unchanged", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			index any
+			idx   *metadata.Index
+		}{
+			{"Empty", "tag", &metadata.Index{}},
+			{"Same", "tag", &metadata.Index{ID: tagID, Name: "tag", Type: metadata.UNIQUE, Field: field}},
+			{"ByID", tagID, &metadata.Index{Name: "tag"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				require.NoError(t, db.UpdateIndex("turtles", tc.index, tc.idx), "an update that changes nothing must be accepted")
+				require.Equal(t, &metadata.Index{ID: tagID, Name: "tag", Type: metadata.UNIQUE, Field: field}, tc.idx, "the index must be replaced by the stored index")
+			})
+		}
+	})
+
+	t.Run("Immutable", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			idx    *metadata.Index
+			fields []string
+		}{
+			{"ID", &metadata.Index{ID: ulid.MakeSecure()}, []string{"id"}},
+			{"Name", &metadata.Index{Name: "label"}, []string{"name"}},
+			{"Type", &metadata.Index{Type: metadata.INDEX}, []string{"type"}},
+			{"FieldName", &metadata.Index{Field: &metadata.Field{Name: "label", Type: metadata.StringField}}, []string{"field"}},
+			{"FieldType", &metadata.Index{Field: &metadata.Field{Name: "tag", Type: metadata.IntField}}, []string{"field"}},
+			{"Ref", &metadata.Index{Ref: &metadata.Field{Name: "tag", Type: metadata.StringField}}, []string{"ref"}},
+			{"All", &metadata.Index{Name: "label", Type: metadata.INDEX, Field: &metadata.Field{Name: "label", Type: metadata.StringField}}, []string{"name", "type", "field"}},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				err := db.UpdateIndex(turtles, "tag", tc.idx)
+				require.ErrorIs(t, err, errors.ErrIndexImmutable, "changing an attribute of an index must be rejected")
+				requireStatus(t, err, http.StatusBadRequest)
+
+				var verrs errors.ValidationErrors
+				require.True(t, errors.As(err, &verrs), "the changed attributes must be reported as validation errors")
+				names := make([]string, 0, len(verrs))
+				for _, verr := range verrs {
+					names = append(names, verr.Field)
+				}
+				require.Equal(t, tc.fields, names, "every changed attribute must be reported")
+			})
+		}
+	})
+
+	var verrs errors.ValidationErrors
+	require.True(t, errors.As(db.UpdateIndex(turtles, "tag", nil), &verrs), "a nil index must be rejected as a validation error")
+	require.ErrorIs(t, db.UpdateIndex(turtles, "species", &metadata.Index{}), errors.ErrNoIndex, "an unknown index cannot be updated")
+	require.ErrorIs(t, db.UpdateIndex("tortoises", "tag", &metadata.Index{}), errors.ErrNoCollection, "an index of an unknown collection cannot be updated")
+
+	info, err := db.Collection(turtles)
+	require.NoError(t, err, "could not read the collection")
+	require.Equal(t, prev, info, "updating an index must not write a new version of the collection")
+}
+
+// Checks that reindexing restores the entries of index buckets that were emptied or
+// lost, for one index and for every index of the collection.
+func TestReindex(t *testing.T) {
+	db, turtles := openIndexedCollection(t)
+	create(t, db, turtles, oid(1), `{"tag": "a", "length": 40}`)
+	create(t, db, turtles, oid(2), `{"tag": "b", "length": 40}`)
+	create(t, db, turtles, oid(3), `{"tag": "c", "length": 12}`)
+	requireWrite(t, db, turtles, func(col *store.Collection) error { return col.Delete(oid(3)) })
+
+	prev, err := db.Collection(turtles)
+	require.NoError(t, err, "could not read the collection")
+
+	// Emptying the tag bucket loses its entries, which reindexing the one index restores.
+	emptyIndexBucket(t, db, turtles, store.IndexID(turtles, "tag"))
+	require.Empty(t, lookup(t, db, turtles, "tag", "a"), "an emptied index must not answer lookups")
+	require.NoError(t, db.Reindex("turtles", "tag"), "the index must be rebuilt by name")
+	require.Equal(t, ids(oid(1)), lookup(t, db, turtles, "tag", "a"), "reindexing must restore the entries of the index")
+	require.Equal(t, ids(oid(2)), lookup(t, db, turtles, "tag", "b"), "reindexing must restore every entry of the index")
+	require.Empty(t, lookup(t, db, turtles, "tag", "c"), "reindexing must not index a deleted object")
+
+	// A stale entry left in the bucket is removed by reindexing, which starts empty.
+	create(t, db, turtles, oid(4), `{"tag": "d", "length": 12}`)
+	requireWrite(t, db, turtles, func(col *store.Collection) error { return col.Destroy(oid(4)) })
+	emptyIndexBucket(t, db, turtles, store.IndexID(turtles, "length"))
+	deleteIndexBucket(t, db, turtles, store.IndexID(turtles, "tag"))
+	require.NoError(t, db.Reindex(turtles, nil), "every index must be rebuilt")
+	require.Equal(t, ids(oid(1)), lookup(t, db, turtles, "tag", "a"), "reindexing must recreate a missing bucket")
+	require.Equal(t, ids(oid(1), oid(2)), lookup(t, db, turtles, "length", int64(40)), "reindexing every index must restore each of them")
+	require.Empty(t, lookup(t, db, turtles, "length", int64(12)), "reindexing must not index destroyed or deleted objects")
+
+	info, err := db.Collection(turtles)
+	require.NoError(t, err, "could not read the collection")
+	require.Equal(t, prev.Version, info.Version, "reindexing must not write a new version of the collection")
+
+	require.ErrorIs(t, db.Reindex(turtles, "species"), errors.ErrNoIndex, "an unknown index cannot be rebuilt")
+	require.ErrorIs(t, db.Reindex("tortoises", nil), errors.ErrNoCollection, "the indexes of an unknown collection cannot be rebuilt")
+}
+
+// Checks that a read-only store cannot create, update, drop, or rebuild indexes.
 func TestIndexManagementReadOnly(t *testing.T) {
 	conf := config.Config{
 		PID:    uint32(testPID),
@@ -250,7 +359,29 @@ func TestIndexManagementReadOnly(t *testing.T) {
 
 	idx := &metadata.Index{Name: "tag", Type: metadata.INDEX, Field: &metadata.Field{Name: "tag", Type: metadata.StringField}}
 	require.ErrorIs(t, readOnly.CreateIndex("turtles", idx), errors.ErrReadOnlyDB, "a read-only store must not create an index")
+	require.ErrorIs(t, readOnly.UpdateIndex("turtles", "tag", idx), errors.ErrReadOnlyDB, "a read-only store must not update an index")
 	require.ErrorIs(t, readOnly.DropIndex("turtles", "tag"), errors.ErrReadOnlyDB, "a read-only store must not drop an index")
+	require.ErrorIs(t, readOnly.Reindex("turtles", nil), errors.ErrReadOnlyDB, "a read-only store must not rebuild indexes")
+}
+
+// Deletes every entry of the index bucket, simulating an index whose entries were lost.
+func emptyIndexBucket(t *testing.T, db *store.Store, collectionID, indexID ulid.ULID) {
+	t.Helper()
+	deleteIndexBucket(t, db, collectionID, indexID)
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(collectionID[:]).CreateBucket(indexID[:])
+		return err
+	})
+	require.NoError(t, err, "could not recreate the index bucket")
+}
+
+// Deletes the index bucket, simulating an index whose bucket was lost.
+func deleteIndexBucket(t *testing.T, db *store.Store, collectionID, indexID ulid.ULID) {
+	t.Helper()
+	err := db.DB().Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(collectionID[:]).DeleteBucket(indexID[:])
+	})
+	require.NoError(t, err, "could not delete the index bucket")
 }
 
 // Requires that the collection bucket has no bucket for the index ID.
