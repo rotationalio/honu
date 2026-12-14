@@ -21,8 +21,6 @@ func Status(code int, err any) *StatusError {
 	return &StatusError{Code: code, Message: message(err)}
 }
 
-// cSpell:ignore Statusf
-
 // Statusf returns a StatusError with the code and a formatted message.
 func Statusf(code int, format string, args ...any) *StatusError {
 	return &StatusError{Code: code, Message: fmt.Sprintf(format, args...)}

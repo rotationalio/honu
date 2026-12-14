@@ -123,7 +123,9 @@ func bindJSON(body io.Reader, dst any) error {
 			return ErrBodyTooLarge
 
 		default:
-			return err
+			// Any other error comes from the UnmarshalJSON method of a field's type that
+			// rejects a value, such as an unknown algorithm or index type (sc-42114).
+			return errors.Statusf(http.StatusBadRequest, "request body contains an invalid value: %s", err)
 		}
 	}
 
