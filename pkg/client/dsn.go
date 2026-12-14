@@ -18,8 +18,10 @@ import (
 // sc-42038); a DSN with a driver is rejected so that drivers can be added without
 // changing the meaning of an existing DSN.
 //
-// The tlsmode option (see TLSMode) configures TLS, and defaults to prefer. The timeout
-// option, a duration such as 30s, limits the time of each request (see WithTimeout).
+// The tlsmode option (see TLSMode) configures TLS, and defaults to prefer. The
+// tlschain, tlscert, tlskey, and tlscacert options locate the certificates of the
+// client (see OptionTLSChain). The timeout option, a duration such as 30s, limits the
+// time of each request (see WithTimeout).
 const (
 	DefaultPort    uint16 = 3264
 	OptionTLSMode         = "tlsmode"
@@ -73,8 +75,18 @@ func checkDSN(d *dsn.DSN) (err error) {
 		return fmt.Errorf("%w: %q", ErrUnknownDriver, d.Driver)
 	}
 
-	if _, err = tlsMode(d); err != nil {
+	var mode TLSMode
+	if mode, err = tlsMode(d); err != nil {
 		return err
+	}
+
+	files := dsnCertFiles(d)
+	if err = files.check(); err != nil {
+		return err
+	}
+
+	if mode == TLSDisable && !files.empty() {
+		return ErrTLSDisabled
 	}
 
 	if _, err = timeout(d); err != nil {

@@ -105,11 +105,20 @@ func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
 
 	// A client supplied with WithClient already has its transport and timeout, and its
 	// transport must support the scheme of the TLS mode (https unless TLS is disabled).
+	// The certificate environment variables do not apply to it.
 	if c.client != nil {
-		if c.transport.set() || c.timeout != nil {
+		if c.transport.set() || c.timeout != nil || !dsnCertFiles(d).empty() {
 			return nil, ErrClientTransport
 		}
 		return c, nil
+	}
+
+	// Certificates located by the DSN or the environment fill in what the options did
+	// not set (see OptionTLSChain). Without TLS, the environment is ignored.
+	if c.tlsMode != TLSDisable {
+		if err = c.transport.applyCertFiles(dsnCertFiles(d), envCertFiles()); err != nil {
+			return nil, err
+		}
 	}
 
 	// Otherwise create a client with a transport for the TLS mode (see transport).

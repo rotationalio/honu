@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 	"crypto/tls"
-
+	"crypto/x509"
 	"net"
 	"net/http"
 	"sync"
@@ -30,6 +30,41 @@ func (t *transportConfig) tlsConfig() *tls.Config {
 // Returns true if any transport option was applied.
 func (t *transportConfig) set() bool {
 	return t.tls != nil || t.http1
+}
+
+// Sets the certificate authorities and the client certificate that the ClientOptions
+// did not set, from the DSN and then from the environment.
+func (t *transportConfig) applyCertFiles(sources ...certFiles) (err error) {
+	for _, files := range sources {
+		if files.empty() {
+			continue
+		}
+
+		// Only the settings that no option or earlier source has set are loaded.
+		roots := t.tls == nil || t.tls.RootCAs == nil
+		cert := t.tls == nil || (len(t.tls.Certificates) == 0 && t.tls.GetClientCertificate == nil)
+		if !roots && !cert {
+			return nil
+		}
+
+		var (
+			pool        *x509.CertPool
+			certificate *tls.Certificate
+		)
+
+		if pool, certificate, err = files.load(roots, cert); err != nil {
+			return err
+		}
+
+		if pool != nil {
+			t.tlsConfig().RootCAs = pool
+		}
+
+		if certificate != nil {
+			t.tlsConfig().Certificates = []tls.Certificate{*certificate}
+		}
+	}
+	return nil
 }
 
 // Returns the scheme of the requests that the client sends in the TLS mode. Requests
