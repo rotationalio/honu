@@ -45,7 +45,7 @@ The server checks every index before it changes anything, so a rejected write st
 
 ### Managing indexes
 
-An index can be added to or dropped from a collection at any time. Each route names the collection and the index by their IDs or their names:
+An index can be added to or dropped from a collection at any time; the Go client's methods for these routes are described in [Indexes and Queries](/client/indexes/). Each route names the collection and the index by their IDs or their names:
 
 | Route | Action | Reply |
 | ----- | ------ | ----- |

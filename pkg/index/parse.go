@@ -53,3 +53,33 @@ func ParseValue(fieldType metadata.FieldType, text string) (value any, err error
 	}
 	return value, nil
 }
+
+// FormatValue writes a value as the text that ParseValue parses, such as a query
+// parameter of an index query. The value must have one of the Go types that EncodeKey
+// expects: string, []byte, ulid.ULID, uuid.UUID, int64, uint64, float64, time.Time, or
+// bool. ErrFormatValue is returned for any other type, since the text of a value
+// depends on the field type that its Go type stands for.
+func FormatValue(value any) (string, error) {
+	switch v := value.(type) {
+	case string:
+		return v, nil
+	case []byte:
+		return base64.StdEncoding.EncodeToString(v), nil
+	case ulid.ULID:
+		return v.String(), nil
+	case uuid.UUID:
+		return v.String(), nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
+	case uint64:
+		return strconv.FormatUint(v, 10), nil
+	case float64:
+		return strconv.FormatFloat(v, 'g', -1, 64), nil
+	case time.Time:
+		return v.Format(time.RFC3339Nano), nil
+	case bool:
+		return strconv.FormatBool(v), nil
+	default:
+		return "", errors.Fmt("%w: %T", ErrFormatValue, value)
+	}
+}

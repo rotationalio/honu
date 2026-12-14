@@ -11,6 +11,9 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
+//go:generate msgp
+//msgp:replace ulid.ULID with:[16]byte
+
 // Indexes are nested btree buckets inside of collections that allow for efficient
 // lookups of objects based on specific attributes and aid in querying and retrieval.
 // Index metadata defines how the index is structured and what it contains.

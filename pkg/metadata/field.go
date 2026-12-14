@@ -11,6 +11,9 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
+//go:generate msgp
+//msgp:replace ulid.ULID with:[16]byte
+
 // Field identifies a field of the documents in a collection: the field that an index
 // is computed from, or the field of another collection that a foreign key refers to.
 type Field struct {

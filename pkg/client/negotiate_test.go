@@ -20,6 +20,9 @@ import (
 func TestNegotiate(t *testing.T) {
 	status := func() any { return &api.StatusReply{Status: "ok", Uptime: "5s", Version: "1.0.0"} }
 	collection := func() any { return &metadata.Collection{Name: "ducks", Permissions: 6, Flags: 1} }
+	index := func() any {
+		return &metadata.Index{Name: "band", Type: metadata.UNIQUE, Field: &metadata.Field{Name: "band", Type: metadata.StringField}}
+	}
 	generic := func() any { return &map[string]string{"color": "green"} }
 
 	tests := []struct {
@@ -30,9 +33,12 @@ func TestNegotiate(t *testing.T) {
 	}{
 		{name: "LaniStatus", format: mime.HONU, value: status, expected: mime.HONU},
 		{name: "LaniCollection", format: mime.HONU, value: collection, expected: mime.HONU},
+		{name: "LaniIndex", format: mime.HONU, value: index, expected: mime.HONU},
 		{name: "LaniFallback", format: mime.HONU, value: generic, expected: mime.JSON},
 		{name: "MsgPackStatus", format: mime.MSGPACK, value: status, expected: mime.MSGPACK},
-		{name: "MsgPackFallback", format: mime.MSGPACK, value: collection, expected: mime.JSON},
+		{name: "MsgPackCollection", format: mime.MSGPACK, value: collection, expected: mime.MSGPACK},
+		{name: "MsgPackIndex", format: mime.MSGPACK, value: index, expected: mime.MSGPACK},
+		{name: "MsgPackFallback", format: mime.MSGPACK, value: generic, expected: mime.JSON},
 		{name: "JSONStatus", format: mime.JSON, value: status, expected: mime.JSON},
 		{name: "JSONCollection", format: mime.JSON, value: collection, expected: mime.JSON},
 	}
@@ -122,11 +128,12 @@ func TestUnexpectedContentType(t *testing.T) {
 	tests := []struct {
 		name        string
 		contentType string
+		value       any
 	}{
-		{name: "Text", contentType: "text/plain"},
-		{name: "Unknown", contentType: "application/xml"},
-		{name: "Malformed", contentType: "application/"},
-		{name: "MsgPackIntoCollection", contentType: "application/msgpack"},
+		{name: "Text", contentType: "text/plain", value: &metadata.Collection{}},
+		{name: "Unknown", contentType: "application/xml", value: &metadata.Collection{}},
+		{name: "Malformed", contentType: "application/", value: &metadata.Collection{}},
+		{name: "MsgPackIntoGeneric", contentType: "application/msgpack", value: &map[string]string{}},
 	}
 
 	for _, tc := range tests {
@@ -139,7 +146,7 @@ func TestUnexpectedContentType(t *testing.T) {
 			cli, err := client.New(dsnFor(srv, client.TLSDisable))
 			require.NoError(t, err, "could not create the client")
 
-			err = cli.(*client.APIv1).Retrieve(t.Context(), "/v1/collections/ducks", &metadata.Collection{})
+			err = cli.(*client.APIv1).Retrieve(t.Context(), "/v1/collections/ducks", tc.value)
 			require.ErrorIs(t, err, client.ErrUnexpectedContentType, "expected the content type to be rejected")
 		})
 	}
@@ -172,6 +179,8 @@ func newEmpty(v any) any {
 		return &api.StatusReply{}
 	case *metadata.Collection:
 		return &metadata.Collection{}
+	case *metadata.Index:
+		return &metadata.Index{}
 	case *map[string]string:
 		return &map[string]string{}
 	default:

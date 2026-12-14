@@ -143,8 +143,8 @@ func (s *clientSuite) TestDeleteCollection() {
 	})
 }
 
-// The list of collections is received as lani frames by default and as a JSON array
-// otherwise, rendered as the server renders it.
+// The list of collections is received as lani frames by default, as a msgpack array
+// in msgpack, and as a JSON array in JSON, rendered as the server renders it.
 func TestListCollectionsFormats(t *testing.T) {
 	collections := []*metadata.Collection{
 		{ID: ulid.MakeSecure(), Name: "ducks", Permissions: 6},
@@ -160,7 +160,8 @@ func TestListCollectionsFormats(t *testing.T) {
 	}{
 		{name: "Lani", format: mime.HONU, accept: mime.HONU, list: collections, expected: collections},
 		{name: "LaniEmpty", format: mime.HONU, accept: mime.HONU, list: []*metadata.Collection{}, expected: []*metadata.Collection{}},
-		{name: "MsgPack", format: mime.MSGPACK, accept: mime.JSON, list: collections, expected: collections},
+		{name: "MsgPack", format: mime.MSGPACK, accept: mime.MSGPACK, list: collections, expected: collections},
+		{name: "MsgPackEmpty", format: mime.MSGPACK, accept: mime.MSGPACK, list: []*metadata.Collection{}, expected: []*metadata.Collection{}},
 		{name: "JSON", format: mime.JSON, accept: mime.JSON, list: collections, expected: collections},
 		{name: "JSONEmpty", format: mime.JSON, accept: mime.JSON, list: []*metadata.Collection{}, expected: []*metadata.Collection{}},
 	}

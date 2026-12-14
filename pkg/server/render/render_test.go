@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tinylib/msgp/msgp"
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/lani/golden"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/ulid"
 )
 
 func TestText(t *testing.T) {
@@ -107,5 +109,46 @@ func TestFramesGoldenVectors(t *testing.T) {
 				tc.check(t, vector, rec.Body.Bytes())
 			})
 		}
+	}
+}
+
+// A list whose items are msgpack encodable is rendered as a msgpack array in the
+// order of the list, including an empty list.
+func TestNegotiateMsgPackFrames(t *testing.T) {
+	tests := []struct {
+		name  string
+		items []*metadata.Index
+	}{
+		{"Indexes", []*metadata.Index{
+			{ID: ulid.MakeSecure(), Name: "band", Type: metadata.UNIQUE, Field: &metadata.Field{Name: "band", Type: metadata.StringField}},
+			{ID: ulid.MakeSecure(), Name: "species", Type: metadata.INDEX, Field: &metadata.Field{Name: "species", Type: metadata.StringField}},
+		}},
+		{"Empty", nil},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set(Accept, mime.MSGPACK.String())
+
+			rec := httptest.NewRecorder()
+			require.NoError(t, Negotiate(req).Render(http.StatusOK, rec, Frames[*metadata.Index](tc.items)), "the list must render as msgpack")
+			require.Equal(t, http.StatusOK, rec.Code, "expected the status code to be written")
+			require.Equal(t, mime.MSGPACK.ContentType(), rec.Header().Get(ContentType), "expected the msgpack content type")
+
+			reader := msgp.NewReader(rec.Body)
+			size, err := reader.ReadArrayHeader()
+			require.NoError(t, err, "expected the body to be a msgpack array")
+			require.Equal(t, uint32(len(tc.items)), size, "expected one array element per item")
+
+			for _, expected := range tc.items {
+				idx := &metadata.Index{}
+				require.NoError(t, idx.DecodeMsg(reader), "expected each element to be an index")
+				require.Equal(t, expected, idx, "expected the indexes in the order of the list")
+			}
+
+			_, err = reader.ReadByte()
+			require.ErrorIs(t, err, io.EOF, "expected nothing after the array")
+		})
 	}
 }

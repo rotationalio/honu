@@ -87,9 +87,9 @@ func Lani(code int, w http.ResponseWriter, obj lani.Encodable) error {
 	return err
 }
 
-// Frames is a list that is rendered as an array in JSON and as a stream of lani
-// frames, one frame per item, in lani. Clients read the frames until the end of the
-// response body.
+// Frames is a list that is rendered as an array in JSON and msgpack and as a stream of
+// lani frames, one frame per item, in lani. Clients read the frames until the end of
+// the response body. The list can be rendered in msgpack only if T is a msgp.Marshaler.
 type Frames[T lani.Encodable] []T
 
 // Writes each item of the list as a lani frame. The status code is written before the
@@ -107,8 +107,35 @@ func (f Frames[T]) writeFrames(code int, w http.ResponseWriter) error {
 	return nil
 }
 
+// Reports whether the items of the list can be encoded in msgpack. The check uses the
+// item type rather than the items, so that an empty list has the same answer.
+func (f Frames[T]) msgpackable() bool {
+	var item T
+	_, ok := any(item).(msgp.Marshaler)
+	return ok
+}
+
+// Writes the list as a msgpack array, which must be msgpackable. The array is encoded
+// before anything is written, so that if an item cannot be encoded the caller can
+// still write an error.
+func (f Frames[T]) writeMsgpack(code int, w http.ResponseWriter) (err error) {
+	data := msgp.AppendArrayHeader(nil, uint32(len(f)))
+	for _, item := range f {
+		if data, err = any(item).(msgp.Marshaler).MarshalMsg(data); err != nil {
+			return err
+		}
+	}
+
+	w.Header().Set(ContentType, msgpackContentType)
+	w.WriteHeader(code)
+	_, err = w.Write(data)
+	return err
+}
+
 // frameWriter is implemented by every Frames type, so that a Frames of any item type
 // can be rendered by Negotiate.
 type frameWriter interface {
 	writeFrames(code int, w http.ResponseWriter) error
+	writeMsgpack(code int, w http.ResponseWriter) error
+	msgpackable() bool
 }

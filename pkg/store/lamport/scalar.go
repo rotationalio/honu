@@ -12,6 +12,8 @@ import (
 	"go.rtnl.ai/honu/pkg/lani"
 )
 
+//go:generate msgp
+
 // A lamport scalar indicates a timestamp or version in a vector clock that provides a
 // "happens before" relationship between two scalars and is used to create distributed
 // version numbers for eventually consistent systems and uses a "latest writer wins"
@@ -23,8 +25,8 @@ import (
 // scalar with the smaller PID happens before the scalar with the larger PID (e.g.
 // newer processes, processes with bigger PIDs, win ties).
 type Scalar struct {
-	PID uint32
-	VID uint64
+	PID uint32 `msg:"pid"`
+	VID uint64 `msg:"vid"`
 }
 
 var (

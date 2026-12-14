@@ -51,8 +51,13 @@ type negotiate struct {
 func (n *negotiate) Render(code int, w http.ResponseWriter, obj any) error {
 	switch n.contentType {
 	case mime.MSGPACK, mime.OCTET_STREAM:
-		if msg, ok := obj.(msgp.Encodable); ok {
-			return MsgPack(code, w, msg)
+		switch v := obj.(type) {
+		case frameWriter:
+			if v.msgpackable() {
+				return v.writeMsgpack(code, w)
+			}
+		case msgp.Encodable:
+			return MsgPack(code, w, v)
 		}
 		return notAcceptable(w, n.contentType, obj)
 	case mime.HONU:
