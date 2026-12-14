@@ -427,6 +427,16 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	info.Name = prev.Name
 	info.Indexes = prev.Indexes
 	info.Created = prev.Created
+	if err = s.putCollection(collections, prev, info); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// Stores info as the next version of the collection after prev, setting its version
+// and modification time. The other fields of info must already be set.
+func (s *Store) putCollection(collections *bbolt.Bucket, prev, info *metadata.Collection) (err error) {
 	info.Version = &metadata.Version{
 		Scalar:    s.pid.Next(&prev.Version.Scalar),
 		Region:    s.region,
@@ -445,8 +455,7 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	if err = collections.Put(key, data); err != nil {
 		return fmt.Errorf("could not store collection metadata %s: %w", info.Name, err)
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 // Drop a collection, removing it from the store and deleting all of its contained

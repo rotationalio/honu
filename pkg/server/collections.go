@@ -11,6 +11,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/ulid"
 )
 
@@ -132,25 +133,118 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err e
 	return nil
 }
 
-// TODO(sc-42040): implement the index handlers.
-func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request) error {
-	return errors.ErrNotImplemented
+// ListIndexes writes the indexes of the collection: a JSON array, or a stream of lani
+// frames.
+func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request) (err error) {
+	var collection *metadata.Collection
+	if collection, err = s.db.Collection(parseIdentifier(r.PathValue("collectionID"))); err != nil {
+		return err
+	}
+
+	// An empty list is rendered as an empty JSON array rather than null.
+	indexes := collection.Indexes
+	if indexes == nil {
+		indexes = make([]*metadata.Index, 0)
+	}
+	return render.Negotiate(r).Render(http.StatusOK, w, render.Frames[*metadata.Index](indexes))
 }
 
-func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) error {
-	return errors.ErrNotImplemented
+// CreateIndex adds the index in the request body to the collection and backfills it
+// from the objects that the collection already holds. The store derives the index ID,
+// so the body must not set one. The reply is 201 with the created index; an object
+// that cannot be indexed fails the request (409 for a unique violation) and leaves no
+// index behind.
+func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	idx := &metadata.Index{}
+	if err = mime.Bind(w, r, idx); err != nil {
+		return err
+	}
+
+	if !idx.ID.IsZero() {
+		return errors.ErrCreateID
+	}
+
+	// The store validates the index again; validating it here reports every invalid
+	// field before the store is involved.
+	if err = idx.Validate(); err != nil {
+		return err
+	}
+
+	if err = s.db.CreateIndex(parseIdentifier(r.PathValue("collectionID")), idx); err != nil {
+		return err
+	}
+
+	return render.Negotiate(r).Render(http.StatusCreated, w, idx)
 }
 
-func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request) error {
-	return errors.ErrNotImplemented
+// RetrieveIndex writes the index of the collection, identified by its ID or name.
+func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var idx *metadata.Index
+	err = s.db.View(func(tx *store.Tx) (err error) {
+		var c *store.Collection
+		if c, err = s.collection(tx, r); err != nil {
+			return err
+		}
+
+		idx, err = c.Index(parseIdentifier(r.PathValue("indexID")))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	return render.Negotiate(r).Render(http.StatusOK, w, idx)
 }
 
-func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request) error {
-	return errors.ErrNotImplemented
+// UpdateIndex checks the index in the request body against the stored index, which
+// is identified by its ID or name, and writes the stored index. The ID, name, type,
+// field, and ref of an index cannot be changed (400), and attributes left out of the
+// body are not compared.
+func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	idx := &metadata.Index{}
+	if err = mime.Bind(w, r, idx); err != nil {
+		return err
+	}
+
+	identifier := parseIdentifier(r.PathValue("indexID"))
+	if id, ok := identifier.(ulid.ULID); ok && !idx.ID.IsZero() && !idx.ID.Equals(id) {
+		return errors.ErrIDMismatch
+	}
+
+	if err = s.db.UpdateIndex(parseIdentifier(r.PathValue("collectionID")), identifier, idx); err != nil {
+		return err
+	}
+
+	return render.Negotiate(r).Render(http.StatusOK, w, idx)
 }
 
-func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request) error {
-	return errors.ErrNotImplemented
+// DeleteIndex drops the index of the collection, identified by its ID or name, and
+// deletes its entries. The reply is 204 with no body.
+func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	collection := parseIdentifier(r.PathValue("collectionID"))
+	if err = s.db.DropIndex(collection, parseIdentifier(r.PathValue("indexID"))); err != nil {
+		return err
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// Reindex rebuilds the index of the collection named by the indexID path value, or
+// every index of the collection if the route has no indexID, from the stored
+// documents. It is for repairing index entries. The reply is 204 with no body.
+func (s *Server) Reindex(w http.ResponseWriter, r *http.Request) (err error) {
+	var index any
+	if value := r.PathValue("indexID"); value != "" {
+		index = parseIdentifier(value)
+	}
+
+	if err = s.db.Reindex(parseIdentifier(r.PathValue("collectionID")), index); err != nil {
+		return err
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // Returns a ULID from the path value, otherwise simply returns the path value string.
