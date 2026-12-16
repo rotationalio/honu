@@ -23,7 +23,7 @@ tag, err := cli.CreateIndex(ctx, "turtles", &metadata.Index{
 })
 ```
 
-If an object cannot be indexed, such as two turtles with the same tag in a UNIQUE index, `CreateIndex` returns the replica's error (409 for a duplicate value) and the index is not created. Creating an index on a large collection holds the replica's write transaction until it is filled, so writes wait for it.
+If an object cannot be indexed, such as two turtles with the same tag in a UNIQUE index, `CreateIndex` returns the replica's error (409 for a duplicate value) and the index is not created. Creating an index on a large collection holds the database's write transaction until it is filled, so writes to the database wait for it.
 
 Every method names the collection and the index by their IDs or their names:
 

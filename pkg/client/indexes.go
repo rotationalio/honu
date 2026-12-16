@@ -123,8 +123,8 @@ func (s *APIv1) DeleteIndex(ctx context.Context, collectionID, indexID string) e
 
 // Reindex rebuilds the index with the ID or name of the collection from the stored
 // documents, or every index of the collection if indexID is empty. It is for repairing
-// lost or corrupted index entries; the replica holds its write transaction until the
-// rebuild finishes, so writes to every collection wait for it.
+// lost or corrupted index entries; the replica holds the database's write transaction
+// until the rebuild finishes, so writes to every collection of the database wait for it.
 func (s *APIv1) Reindex(ctx context.Context, collectionID, indexID string) (err error) {
 	var path string
 	if indexID == "" {

@@ -6,15 +6,17 @@ weight: -10
 A client connects to a Honu replica with a DSN (data source name), a URL that gives the address of the replica and how to connect to it. The Go client (`go.rtnl.ai/honu/pkg/client`) and the Python client (pyhonu) accept the same DSNs, options, and environment variables, so a program is configured the same way whichever client it uses.
 
 ```text
-honu://host[:port][?option=value&...]
+honu://host[:port][/database][?option=value&...]
 ```
 
-The scheme is `honu`, or its alias `honudb`, and is not case sensitive. The port defaults to 3264, the default port of a Honu replica. A username, password, and database can be given in the DSN, as in `honu://user:password@host/db` for authenticating with the Honu database.
+The scheme is `honu`, or its alias `honudb`, and is not case sensitive. The port defaults to 3264, the default port of a Honu replica. A username and password can be given in the DSN, as in `honu://user:password@host/reef`, for authenticating with the replica.
+
+The path of the DSN names the [database](/architecture/databases/) that the client works in: every collection, object, and index that the client reads or writes belongs to that database. Database names are not case sensitive. There is no default database, so a client whose DSN has no path can manage databases but returns `ErrNoDatabase` for anything inside one. Any client can list, create, retrieve, and drop databases, including databases other than its own; to work with the collections of another database, create a client whose DSN names it.
 
 In Go, pass the DSN to `client.New`:
 
 ```go
-cli, err := client.New("honu://honu.example.com?tlsmode=mutual&tlschain=/etc/honu/client.pem")
+cli, err := client.New("honu://honu.example.com/reef?tlsmode=mutual&tlschain=/etc/honu/client.pem")
 ```
 
 In Python, pass the same DSN to `honu.Client`, or to `honu.AsyncClient` in asyncio code:
@@ -22,9 +24,32 @@ In Python, pass the same DSN to `honu.Client`, or to `honu.AsyncClient` in async
 ```python
 import honu
 
-with honu.Client("honu://honu.example.com?tlsmode=mutual&tlschain=/etc/honu/client.pem") as client:
+with honu.Client("honu://honu.example.com/reef?tlsmode=mutual&tlschain=/etc/honu/client.pem") as client:
     client.wait_for_ready()
     print(client.status())
+```
+
+## Databases
+
+The Go client manages databases with these methods, whether or not its DSN names a database. Names are matched without regard to case, and the system database `honu` cannot be listed, created, retrieved, or dropped.
+
+| Method | Does |
+| ------ | ---- |
+| `ListDatabases(ctx)` | Lists the databases on the replica. |
+| `CreateDatabase(ctx, db)` | Creates a database with no collections; 409 if the name is in use. |
+| `RetrieveDatabase(ctx, name)` | Retrieves the metadata of a database. |
+| `DropDatabase(ctx, name)` | Drops a database and all of its collections. |
+
+For example, a client without a database creates the `reef` database, and a second client works in it:
+
+```go
+admin, err := client.New("honu://honu.example.com?tlsmode=verify")
+if _, err = admin.CreateDatabase(ctx, &metadata.Database{Name: "reef"}); err != nil {
+	return err
+}
+
+reef, err := client.New("honu://honu.example.com/reef?tlsmode=verify")
+turtles, err := reef.CreateCollection(ctx, &metadata.Collection{Name: "turtles"})
 ```
 
 ## Options
@@ -60,7 +85,7 @@ The `verify` and `mutual` modes need certificate authorities to trust, and `mutu
 For example, a client that verifies its replica against a private CA and presents its own certificate:
 
 ```text
-honu://honu.example.com?tlsmode=mutual&tlscacert=/etc/honu/ca.pem&tlscert=/etc/honu/client.crt&tlskey=/etc/honu/client.key
+honu://honu.example.com/reef?tlsmode=mutual&tlscacert=/etc/honu/ca.pem&tlscert=/etc/honu/client.crt&tlskey=/etc/honu/client.key
 ```
 
 A DSN with certificate options and `tlsmode=disable` is rejected.

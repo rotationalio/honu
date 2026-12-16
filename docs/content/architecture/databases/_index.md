@@ -101,6 +101,8 @@ Each record in `databases` is a versioned system object, like the metadata of a 
 
 Creating a database writes its first version. Dropping a database writes a tombstone, removes its files, and keeps the tombstone so that the drop replicates. Creating a database again with the same name writes the next version after the tombstone and starts with no collections.
 
+The catalog keeps every version of a database's record, including its tombstone. How a replica removes old records once a drop has replicated widely enough, without causing data to replicate again, is being designed in sc-42330.
+
 When the replica starts, it opens every database that the catalog lists and that is not dropped.
 
 ## Replication
@@ -125,7 +127,7 @@ $HONU_DATA_DIR/
 
 Since every name is stored in its canonical form, two databases can never have names that differ only in case or in Unicode normalization, so their directories cannot collide on a file system that ignores either one, as macOS does. A directory for each database leaves room to move collections into their own files, also named by their canonical names, later. Until then, collections are buckets in the database's file, keyed by their IDs.
 
-Dropping a database waits for the transactions that are open on it to finish, closes its file, and removes its directory. Requests that arrive after the drop return 404.
+Dropping a database waits for the transactions that are open on it to finish, closes its file, and removes its directory. Requests that arrive after the drop return 404. A request that was already being served when the database was dropped returns 410 if it tries to start another transaction.
 
 A data file written before databases were added is not converted. Since Honu is in alpha, a replica that upgrades starts with an empty data directory.
 
