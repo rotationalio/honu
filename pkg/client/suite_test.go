@@ -50,20 +50,30 @@ func (s *clientSuite) SetupSuite() {
 	s.admin = s.srv.Client(s.T())
 }
 
-// Drops every collection after each test.
+// Resets the server after each test (see reset).
 func (s *clientSuite) TearDownTest() {
 	s.reset()
 }
 
-// Drops every collection after each subtest.
+// Resets the server after each subtest (see reset).
 func (s *clientSuite) TearDownSubTest() {
 	s.reset()
 }
 
-// Drops every collection on the server, with its objects and indexes.
+// Drops every database other than the test database, and every collection in the test
+// database, with its objects and indexes.
 func (s *clientSuite) reset() {
 	require := s.Require()
 	ctx := s.T().Context()
+
+	databases, err := s.admin.ListDatabases(ctx)
+	require.NoError(err, "could not list the databases to drop them after the test")
+
+	for _, db := range databases {
+		if db.Name != honutest.Database {
+			require.NoError(s.admin.DropDatabase(ctx, db.Name), "could not drop database %q after the test", db.Name)
+		}
+	}
 
 	collections, err := s.admin.ListCollections(ctx)
 	require.NoError(err, "could not list the collections to drop them after the test")

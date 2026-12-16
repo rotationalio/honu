@@ -195,6 +195,24 @@ func New(t testing.TB, opts ...Option) *Server {
 // client cannot be created.
 func (s *Server) Client(t testing.TB, opts ...client.ClientOption) client.Client {
 	t.Helper()
+	return s.newClient(t, s.DSN, opts...)
+}
+
+// DatabaseClient returns a client of the server like Client, whose DSN names the
+// database instead of the test database, or names no database if it is empty.
+func (s *Server) DatabaseClient(t testing.TB, database string, opts ...client.ClientOption) client.Client {
+	t.Helper()
+	u, err := url.Parse(s.DSN)
+	if err != nil {
+		t.Fatalf("could not parse the DSN of the honu server: %s", err)
+	}
+	u.Path = "/" + database
+	return s.newClient(t, u.String(), opts...)
+}
+
+// Returns a client of the server with the DSN; see Client.
+func (s *Server) newClient(t testing.TB, dsn string, opts ...client.ClientOption) client.Client {
+	t.Helper()
 
 	var defaults []client.ClientOption
 	if s.Chain != nil {
@@ -204,7 +222,7 @@ func (s *Server) Client(t testing.TB, opts ...client.ClientOption) client.Client
 		}
 	}
 
-	cli, err := client.New(s.DSN, append(defaults, opts...)...)
+	cli, err := client.New(dsn, append(defaults, opts...)...)
 	if err != nil {
 		t.Fatalf("could not create a client of the honu server: %s", err)
 	}

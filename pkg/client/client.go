@@ -37,6 +37,12 @@ type Client interface {
 	Status(context.Context) (*api.StatusReply, error)
 	WaitForReady(context.Context) error
 
+	// Databases
+	ListDatabases(context.Context) ([]*metadata.Database, error)
+	CreateDatabase(context.Context, *metadata.Database) (*metadata.Database, error)
+	RetrieveDatabase(ctx context.Context, name string) (*metadata.Database, error)
+	DropDatabase(ctx context.Context, name string) error
+
 	// Collections
 	ListCollections(context.Context) ([]*metadata.Collection, error)
 	CreateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)

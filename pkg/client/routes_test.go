@@ -144,3 +144,54 @@ func TestNoDatabase(t *testing.T) {
 		})
 	}
 }
+
+// The database methods send their requests to the database routes, whether or not the
+// DSN of the client names a database.
+func TestDatabaseManagementRoutes(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		received []string
+	)
+	srv := newServer(t, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		received = append(received, r.Method+" "+r.URL.EscapedPath())
+		mu.Unlock()
+		w.WriteHeader(http.StatusTeapot)
+	}))
+
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err, "could not parse the url of the test server")
+
+	calls := []routeCall{
+		{"ListDatabases", http.MethodGet, "/v1/db", func(c client.Client) error { _, err := c.ListDatabases(ctx); return err }},
+		{"CreateDatabase", http.MethodPost, "/v1/db", func(c client.Client) error {
+			_, err := c.CreateDatabase(ctx, &metadata.Database{Name: "lagoon"})
+			return err
+		}},
+		{"RetrieveDatabase", http.MethodGet, "/v1/db/Lagoon", func(c client.Client) error { _, err := c.RetrieveDatabase(ctx, "Lagoon"); return err }},
+		{"RetrieveDatabaseEscaped", http.MethodGet, "/v1/db/two%20words", func(c client.Client) error {
+			_, err := c.RetrieveDatabase(ctx, "two words")
+			return err
+		}},
+		{"DropDatabase", http.MethodDelete, "/v1/db/Lagoon", func(c client.Client) error { return c.DropDatabase(ctx, "Lagoon") }},
+	}
+
+	for _, path := range []string{"", "/reef"} {
+		cli, err := client.New("honu://" + u.Host + path + "?tlsmode=disable")
+		require.NoError(t, err, "could not create the client")
+
+		for _, tc := range calls {
+			t.Run(tc.name+path, func(t *testing.T) {
+				mu.Lock()
+				received = nil
+				mu.Unlock()
+
+				require.Error(t, tc.call(cli), "expected the error reply of the test server")
+
+				mu.Lock()
+				defer mu.Unlock()
+				require.Equal(t, []string{tc.method + " " + tc.path}, received, "expected one request to the database route")
+			})
+		}
+	}
+}

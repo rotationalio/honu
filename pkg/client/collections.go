@@ -107,7 +107,7 @@ func (s *APIv1) collectionsPath() (string, error) {
 	if s.database == "" {
 		return "", ErrNoDatabase
 	}
-	return "/v1/db/" + url.PathEscape(s.database) + "/clct", nil
+	return databasePath(s.database) + "/clct", nil
 }
 
 // Returns the path of the collection with the ID or name.
