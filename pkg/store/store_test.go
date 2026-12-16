@@ -19,6 +19,7 @@ import (
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
+	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -55,7 +56,7 @@ func TestWriteableStore(t *testing.T) {
 	}
 
 	var err error
-	tests.store, err = store.Open(&tests.conf)
+	tests.store, err = store.Open(&tests.conf, tests.conf.Store.DataPath)
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -88,7 +89,7 @@ func TestReadonlyStore(t *testing.T) {
 	fmt.Println(tests.conf.Store.DataPath)
 
 	var err error
-	tests.store, err = store.Open(&tests.conf)
+	tests.store, err = store.Open(&tests.conf, tests.conf.Store.DataPath)
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -107,7 +108,6 @@ func (s *honuTestSuite) TestInitialized() {
 
 	collections := []ulid.ULID{
 		store.SystemCollections,
-		store.SystemReplicas,
 		store.SystemAccessControl,
 	}
 
@@ -119,6 +119,11 @@ func (s *honuTestSuite) TestInitialized() {
 	for _, collection := range collections {
 		bucket := tx.Bucket(collection[:])
 		require.NotNil(bucket, "collection bucket %s should exist", collection)
+	}
+
+	// The collections of the whole replica are only held by the system store.
+	for _, collection := range []ulid.ULID{store.SystemReplicas, store.SystemUsers, store.SystemDatabases} {
+		require.Nil(tx.Bucket(collection[:]), "collection bucket %s should only exist in the system store", collection)
 	}
 }
 
@@ -133,11 +138,17 @@ func TestSystemCollections(t *testing.T) {
 		store.SystemCollections,
 		store.SystemReplicas,
 		store.SystemAccessControl,
+		store.SystemUsers,
+		store.SystemDatabases,
 	}
 
 	require.True(t, sort.SliceIsSorted(collections, func(i, j int) bool {
 		return bytes.Compare(collections[i][:], collections[j][:]) < 0
-	}))
+	}), "expected the system collection IDs to be sorted")
+
+	for _, collection := range collections {
+		require.True(t, bytes.HasPrefix(collection[:], store.SystemPrefix[:]), "expected system collection %s to have the system prefix", collection)
+	}
 
 	// All collection ULID timestamps must be less than 1984-04-07T09:21:07-06:00
 	epoch, _ := time.Parse(time.RFC3339, "1984-04-07T09:21:07-06:00")
@@ -169,6 +180,8 @@ func Example_system_names() {
 		store.SystemCollections,
 		store.SystemReplicas,
 		store.SystemAccessControl,
+		store.SystemUsers,
+		store.SystemDatabases,
 	}
 
 	for _, sysid := range systemIDs {
@@ -183,6 +196,8 @@ func Example_system_names() {
 	// honu collection (1984-03-19T12:08:28Z)
 	// honu accesslist (1984-03-19T12:08:28Z)
 	// honu networking (1984-03-19T12:08:28Z)
+	// honu identities (1984-03-19T12:08:28Z)
+	// honu databases  (1984-03-19T12:08:28Z)
 }
 
 func TestOpenInvalidIdentity(t *testing.T) {
@@ -208,7 +223,7 @@ func TestOpenInvalidIdentity(t *testing.T) {
 				},
 			}
 
-			db, err := store.Open(&conf)
+			db, err := store.Open(&conf, conf.Store.DataPath)
 			require.ErrorContains(t, err, tc.issue, "expected the store to reject an invalid identity")
 			require.Nil(t, db, "expected no store to be returned when the identity is invalid")
 
@@ -233,11 +248,10 @@ func TestInitializedEmpty(t *testing.T) {
 	version := lamport.Scalar{PID: 0, VID: 1}
 	collections := []ulid.ULID{
 		store.SystemCollections,
-		store.SystemReplicas,
 		store.SystemAccessControl,
 	}
 
-	// Ensure the store is intialized when the database is empty.
+	// Ensure the store is initialized when the database is empty.
 	bdb, err := bbolt.Open(conf.Store.DataPath, 0600, nil)
 	require.NoError(t, err, "could not open bbolt for testing")
 
@@ -268,7 +282,7 @@ func TestInitializedEmpty(t *testing.T) {
 	// Open the store to initialize the database.
 	require.NoError(t, bdb.Close(), "could not close bbolt")
 
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, conf.Store.DataPath)
 	require.NoError(t, err, "could not open store")
 
 	// Ensure the collections now exist.
@@ -278,6 +292,77 @@ func TestInitializedEmpty(t *testing.T) {
 		require.NoError(t, err, "failed to check if collection exists")
 		require.True(t, exists, "collection %s should exist", collection)
 	}
+}
+
+func TestOpenSystem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "honu.db")
+	conf := config.Config{PID: uint32(testPID), Region: testRegion}
+
+	// The collections of the system store, by ID and name.
+	collections := map[ulid.ULID]string{
+		store.SystemCollections:   "honu_collections",
+		store.SystemAccessControl: "honu_access_control",
+		store.SystemReplicas:      "replicas",
+		store.SystemUsers:         "users",
+		store.SystemDatabases:     "databases",
+	}
+
+	// Requires that the system store holds the metadata and the bucket of every one of
+	// its collections, at the first system version.
+	requireSystemCollections := func(t *testing.T, db *store.Store) {
+		t.Helper()
+		err := db.DB().View(func(tx *bbolt.Tx) error {
+			meta := tx.Bucket(store.SystemCollections[:])
+			require.NotNil(t, meta, "expected the system store to have the collections bucket")
+
+			for id, name := range collections {
+				require.NotNil(t, tx.Bucket(id[:]), "expected the system store to have a bucket for %s", name)
+
+				data := meta.Get(keys.New(id, &lamport.Scalar{PID: 0, VID: 1}))
+				require.NotNil(t, data, "expected the system store to have metadata for %s", name)
+
+				info := &metadata.Collection{}
+				require.NoError(t, object.UnmarshalSystem(object.Object(data), info), "could not decode the metadata of %s", name)
+				require.Equal(t, name, info.Name, "expected the system collection %s to have its name", id)
+				require.Equal(t, store.SystemHonuAgent, info.Owner, "expected the honu agent to own %s", name)
+			}
+			return nil
+		})
+		require.NoError(t, err, "could not read the system store")
+	}
+
+	db, err := store.OpenSystem(&conf, path)
+	require.NoError(t, err, "could not open the system store")
+	requireSystemCollections(t, db)
+
+	// System collections are not listed with the collections of the database.
+	listed, err := db.Collections()
+	require.NoError(t, err, "could not list the collections of the system store")
+	require.Empty(t, listed, "expected the system collections not to be listed")
+	require.NoError(t, db.Close(), "could not close the system store")
+
+	// Opening the system store again keeps its collections and passes its checks.
+	db, err = store.OpenSystem(&conf, path)
+	require.NoError(t, err, "could not open the system store again")
+	requireSystemCollections(t, db)
+	require.NoError(t, db.Close(), "could not close the reopened system store")
+}
+
+// Regression: a database file that was first opened as a user store does not have the
+// collections of the whole replica, so it fails the checks of the system store rather
+// than being used without them when it is opened read-only.
+func TestOpenSystemReadOnlyUserStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reef.db")
+	conf := config.Config{PID: uint32(testPID), Region: testRegion}
+
+	db, err := store.Open(&conf, path)
+	require.NoError(t, err, "could not open the user store")
+	require.NoError(t, db.Close(), "could not close the user store")
+
+	conf.Store.ReadOnly = true
+	db, err = store.OpenSystem(&conf, path)
+	require.ErrorContains(t, err, "missing metadata for collection replicas", "expected a user store to fail the system store checks")
+	require.Nil(t, db, "expected no store when the checks fail")
 }
 
 //===========================================================================
@@ -396,7 +481,7 @@ func TestStoreViewUpdateRejected(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "honu-test.db")
 	conf := config.Config{PID: uint32(testPID), Region: testRegion, Store: config.StoreConfig{DataPath: path}}
 
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, conf.Store.DataPath)
 	require.NoError(t, err, "could not open the writable store")
 	require.NoError(t, db.Close(), "could not close the writable store")
 
@@ -409,7 +494,7 @@ func TestStoreViewUpdateRejected(t *testing.T) {
 		roconf := conf
 		roconf.Store.ReadOnly = true
 
-		rodb, err := store.Open(&roconf)
+		rodb, err := store.Open(&roconf, roconf.Store.DataPath)
 		require.NoError(t, err, "could not open the store in read-only mode")
 		defer rodb.Close()
 

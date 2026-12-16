@@ -55,7 +55,7 @@ func New(conf *config.Config) (s *Server, err error) {
 	}
 
 	// Initialize the underlying store
-	if s.db, err = store.Open(conf); err != nil {
+	if s.db, err = store.Open(conf, conf.Store.DataPath); err != nil {
 		return nil, err
 	}
 

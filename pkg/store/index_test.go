@@ -385,13 +385,13 @@ func TestIndexManagementReadOnly(t *testing.T) {
 		Store:  config.StoreConfig{DataPath: filepath.Join(t.TempDir(), "honu-test.db")},
 	}
 
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, conf.Store.DataPath)
 	require.NoError(t, err, "could not open the store")
 	require.NoError(t, db.New(&metadata.Collection{Name: "turtles"}), "could not create the collection")
 	require.NoError(t, db.Close(), "could not close the store")
 
 	conf.Store.ReadOnly = true
-	readOnly, err := store.Open(&conf)
+	readOnly, err := store.Open(&conf, conf.Store.DataPath)
 	require.NoError(t, err, "could not open the store in read-only mode")
 	defer readOnly.Close()
 

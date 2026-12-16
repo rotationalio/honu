@@ -21,12 +21,18 @@ import (
 // generated since they are before March 20, 1984 (and all ULIDs should be generated
 // after September, 2025). These IDs are hardcoded to ensure that they are always
 // available and do not change between database instances.
+//
+// Every store holds SystemCollections and SystemAccessControl. Only the system store
+// (see OpenSystem) holds the collections that belong to the whole replica:
+// SystemReplicas, SystemUsers, and SystemDatabases.
 var (
 	SystemPrefix        = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
 	SystemHonuAgent     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
 	SystemCollections   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
 	SystemReplicas      = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
 	SystemAccessControl = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
+	SystemUsers         = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x03, 0x69, 0x64, 0x65, 0x6e, 0x74, 0x69, 0x74, 0x69, 0x65, 0x73})
+	SystemDatabases     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x04, 0x64, 0x61, 0x74, 0x61, 0x62, 0x61, 0x73, 0x65, 0x73, 0x00})
 )
 
 // Store implements local database functionality for interaction with objects and their
@@ -44,33 +50,45 @@ var (
 type Store struct {
 	conf   config.StoreConfig
 	db     *bbolt.DB
+	system bool          // true if the store holds the replica-wide system collections
 	pid    lamport.PID   // the process ID stamped on every version the store writes
 	region region.Region // the region stamped on every version the store writes
 }
 
-// Open a new Store with the provided configuration. Only one Store can be opened for a
-// single configuration (database path), which locks the files on disk to prevent other
-// processes from opening the same database. If the database already exists, it will be
-// opened and the existing data will be used. If the database does not exist, it will
-// be created. The Store can then be used by multiple goroutines, to sequence access
-// to disk.
+// Open the store of a database from the bbolt file at path, which is created if it
+// does not exist; its directory must already exist. The file is locked while the
+// store is open, so no other Store or process can open it. The Store can be used by
+// multiple goroutines, and sequences their access to disk.
 //
 // The PID and region in the configuration identify the replica; the store stamps them
-// on every version that it writes. The configuration is validated before the database
-// is opened so that a store cannot be opened without a valid identity.
-func Open(conf *config.Config) (s *Store, err error) {
+// on every version that it writes. The configuration is validated before the file is
+// opened, so that a store cannot be opened without a valid identity. If the store is
+// read-only (see config.StoreConfig), the file must already be initialized.
+func Open(conf *config.Config, path string) (s *Store, err error) {
+	return open(conf, path, false)
+}
+
+// OpenSystem opens the store of the honu system database, like Open. The system store
+// also holds the collections that belong to the whole replica: SystemReplicas,
+// SystemUsers, and SystemDatabases.
+func OpenSystem(conf *config.Config, path string) (s *Store, err error) {
+	return open(conf, path, true)
+}
+
+func open(conf *config.Config, path string, system bool) (s *Store, err error) {
 	if err = conf.Validate(); err != nil {
 		return nil, err
 	}
 
 	s = &Store{
 		conf:   conf.Store,
+		system: system,
 		pid:    lamport.PID(conf.PID),
 		region: conf.Region,
 	}
 
 	// TODO: better open with options.
-	if s.db, err = bbolt.Open(conf.Store.DataPath, 0600, nil); err != nil {
+	if s.db, err = bbolt.Open(path, 0600, nil); err != nil {
 		return nil, err
 	}
 
@@ -571,45 +589,40 @@ func (s *Store) DB() *bbolt.DB {
 // Initialization
 //===========================================================================
 
-func defaultCollections() []*metadata.Collection {
+// Returns the system collections that the store holds: SystemCollections and
+// SystemAccessControl in every store, and SystemReplicas, SystemUsers, and
+// SystemDatabases in the system store as well.
+func (s *Store) defaultCollections() []*metadata.Collection {
 	now := time.Now()
-	return []*metadata.Collection{
-		{
-			ID:   SystemCollections,
-			Name: "honu_collections",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
+	collections := []*metadata.Collection{
+		systemCollection(SystemCollections, "honu_collections", now),
+		systemCollection(SystemAccessControl, "honu_access_control", now),
+	}
+
+	if s.system {
+		collections = append(collections,
+			systemCollection(SystemReplicas, "replicas", now),
+			systemCollection(SystemUsers, "users", now),
+			systemCollection(SystemDatabases, "databases", now),
+		)
+	}
+	return collections
+}
+
+// Returns the metadata of a system collection, which is owned by the honu agent and
+// written at the default first version for system collections.
+func systemCollection(id ulid.ULID, name string, now time.Time) *metadata.Collection {
+	return &metadata.Collection{
+		ID:   id,
+		Name: name,
+		Version: &metadata.Version{
+			Scalar:  lamport.Scalar{PID: 0, VID: 1},
+			Created: now,
 		},
-		{
-			ID:   SystemReplicas,
-			Name: "honu_replicas",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
-		},
-		{
-			ID:   SystemAccessControl,
-			Name: "honu_access_control",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
-		},
+		Owner:    SystemHonuAgent,
+		Group:    SystemHonuAgent,
+		Created:  now,
+		Modified: now,
 	}
 }
 
@@ -621,7 +634,7 @@ func (s *Store) initialize() (err error) {
 
 	// Ensures that the system collections are created and initialized in the store and
 	// that the system user is created with the correct permissions.
-	defaultCollections := defaultCollections()
+	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(true); err != nil {
@@ -679,7 +692,7 @@ func (s *Store) initialize() (err error) {
 
 func (s *Store) check() (err error) {
 	// Ensure that the system collections and indexes exist in the database.
-	defaultCollections := defaultCollections()
+	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
 	if tx, err = s.db.Begin(false); err != nil {
