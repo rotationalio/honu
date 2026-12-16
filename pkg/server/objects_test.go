@@ -204,9 +204,9 @@ func TestObjectRoutes(t *testing.T) {
 	serve(t, srv)
 
 	ducks := &metadata.Collection{Name: "ducks"}
-	require.NoError(t, srv.db.New(ducks), "could not create the ducks collection")
+	require.NoError(t, testStore(t, srv).New(ducks), "could not create the ducks collection")
 
-	objects := "/v1/collections/ducks/objects"
+	objects := clctPath + "/ducks/obj"
 	green := []byte(`{"color":"green"}`)
 	jsonDoc := http.Header{"Content-Type": {"application/json"}}
 
@@ -320,7 +320,7 @@ func TestObjectRoutes(t *testing.T) {
 				{name: "InvalidOwner", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderOwner: {"owner"}}, err: errors.ErrInvalidOwner},
 				{name: "InvalidGroup", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderGroup: {"group"}}, err: errors.ErrInvalidGroup},
 				{name: "TooLarge", path: objects, data: bytes.Repeat([]byte{'a'}, 1<<10+1), header: http.Header{"Content-Type": {"text/plain"}}, err: errors.ErrDocumentTooLarge},
-				{name: "NoCollection", path: "/v1/collections/geese/objects", data: green, header: jsonDoc, err: errors.ErrNoCollection},
+				{name: "NoCollection", path: clctPath + "/geese/obj", data: green, header: jsonDoc, err: errors.ErrNoCollection},
 				{name: "AlreadyExists", path: objects, data: green, header: http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {live.ObjectID.String()}}, err: errors.ErrAlreadyExists},
 			}
 
@@ -439,7 +439,7 @@ func TestObjectRoutes(t *testing.T) {
 
 		t.Run("Failed", func(t *testing.T) {
 			requireError(t, doRequest(t, srv, http.MethodGet, objects+"/duck", nil, nil), errors.ErrInvalidObjectID)
-			requireError(t, doRequest(t, srv, http.MethodGet, "/v1/collections/geese/objects/"+live.ObjectID.String(), nil, nil), errors.ErrNoCollection)
+			requireError(t, doRequest(t, srv, http.MethodGet, clctPath+"/geese/obj/"+live.ObjectID.String(), nil, nil), errors.ErrNoCollection)
 		})
 	})
 
@@ -449,7 +449,7 @@ func TestObjectRoutes(t *testing.T) {
 		requireStatus(t, doRequest(t, srv, http.MethodDelete, path(deleted.ObjectID), nil, nil), http.StatusNoContent)
 
 		t.Run("JSON", func(t *testing.T) {
-			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "metadata"), nil, nil)
+			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "meta"), nil, nil)
 			requireStatus(t, rep, http.StatusOK)
 			require.Equal(t, mime.JSON.ContentType(), rep.Header.Get("Content-Type"), "expected the metadata as JSON by default")
 			require.Equal(t, `"8.1"`, rep.Header.Get(headerETag), "expected the object headers with the metadata")
@@ -458,7 +458,7 @@ func TestObjectRoutes(t *testing.T) {
 		})
 
 		t.Run("Lani", func(t *testing.T) {
-			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "metadata"), nil, http.Header{"Accept": {"application/honu+lani"}})
+			rep := doRequest(t, srv, http.MethodGet, path(live.ObjectID, "meta"), nil, http.Header{"Accept": {"application/honu+lani"}})
 			requireStatus(t, rep, http.StatusOK)
 			require.Equal(t, "application/honu+lani", rep.Header.Get("Content-Type"), "expected the metadata as lani")
 
@@ -468,11 +468,11 @@ func TestObjectRoutes(t *testing.T) {
 		})
 
 		t.Run("Failed", func(t *testing.T) {
-			rep := doRequest(t, srv, http.MethodGet, path(deleted.ObjectID, "metadata"), nil, nil)
+			rep := doRequest(t, srv, http.MethodGet, path(deleted.ObjectID, "meta"), nil, nil)
 			requireError(t, rep, errors.ErrDeleted)
 			require.Equal(t, `"8.2"`, rep.Header.Get(headerETag), "expected the headers of the tombstone")
 
-			requireError(t, doRequest(t, srv, http.MethodGet, path(ulid.MakeSecure(), "metadata"), nil, nil), errors.ErrNotFound)
+			requireError(t, doRequest(t, srv, http.MethodGet, path(ulid.MakeSecure(), "meta"), nil, nil), errors.ErrNotFound)
 		})
 	})
 
@@ -615,7 +615,7 @@ func TestObjectRoutes(t *testing.T) {
 
 			for _, tc := range tests {
 				t.Run(tc.version, func(t *testing.T) {
-					get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "versions", tc.version), nil, nil)
+					get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "ver", tc.version), nil, nil)
 					requireStatus(t, get, http.StatusOK)
 					require.Equal(t, strconv.Quote(tc.version), get.Header.Get(headerETag), "expected the ETag of the requested version")
 					require.Equal(t, tc.data, string(readBody(t, get)), "expected the document of the requested version")
@@ -623,12 +623,12 @@ func TestObjectRoutes(t *testing.T) {
 						require.Equal(t, tc.mime, get.Header.Get("Content-Type"), "expected the content type of the requested version")
 					}
 
-					head := doRequest(t, srv, http.MethodHead, path(meta.ObjectID, "versions", tc.version), nil, nil)
+					head := doRequest(t, srv, http.MethodHead, path(meta.ObjectID, "ver", tc.version), nil, nil)
 					requireStatus(t, head, http.StatusOK)
 					require.Empty(t, readBody(t, head), "expected HEAD to return no body")
 					requireSameHeaders(t, get, head)
 
-					rep := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "versions", tc.version, "metadata"), nil, nil)
+					rep := doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "ver", tc.version, "meta"), nil, nil)
 					requireStatus(t, rep, http.StatusOK)
 					require.Equal(t, strconv.Quote(tc.version), rep.Header.Get(headerETag), "expected the ETag of the requested version")
 					version := decodeMetadata(t, rep)
@@ -643,13 +643,13 @@ func TestObjectRoutes(t *testing.T) {
 					path string
 					err  error
 				}{
-					{name: "VersionNotFound", path: path(meta.ObjectID, "versions", "8.4"), err: errors.ErrVersionNotFound},
-					{name: "OtherPID", path: path(meta.ObjectID, "versions", "9.1"), err: errors.ErrVersionNotFound},
-					{name: "NeverStored", path: path(ulid.MakeSecure(), "versions", "8.1"), err: errors.ErrNotFound},
-					{name: "InvalidVersion", path: path(meta.ObjectID, "versions", "8"), err: errors.ErrInvalidVersion},
-					{name: "InvalidObjectID", path: objects + "/duck/versions/8.1", err: errors.ErrInvalidObjectID},
-					{name: "MetadataVersionNotFound", path: path(meta.ObjectID, "versions", "8.4", "metadata"), err: errors.ErrVersionNotFound},
-					{name: "MetadataInvalidVersion", path: path(meta.ObjectID, "versions", "eight", "metadata"), err: errors.ErrInvalidVersion},
+					{name: "VersionNotFound", path: path(meta.ObjectID, "ver", "8.4"), err: errors.ErrVersionNotFound},
+					{name: "OtherPID", path: path(meta.ObjectID, "ver", "9.1"), err: errors.ErrVersionNotFound},
+					{name: "NeverStored", path: path(ulid.MakeSecure(), "ver", "8.1"), err: errors.ErrNotFound},
+					{name: "InvalidVersion", path: path(meta.ObjectID, "ver", "8"), err: errors.ErrInvalidVersion},
+					{name: "InvalidObjectID", path: objects + "/duck/ver/8.1", err: errors.ErrInvalidObjectID},
+					{name: "MetadataVersionNotFound", path: path(meta.ObjectID, "ver", "8.4", "meta"), err: errors.ErrVersionNotFound},
+					{name: "MetadataInvalidVersion", path: path(meta.ObjectID, "ver", "eight", "meta"), err: errors.ErrInvalidVersion},
 				}
 
 				for _, tc := range tests {
@@ -667,7 +667,7 @@ func TestObjectRoutes(t *testing.T) {
 				t.Helper()
 				body, err := json.Marshal(&api.RestoreRequest{Version: version})
 				require.NoError(t, err, "could not encode the restore request")
-				return doRequest(t, srv, http.MethodPost, path(id, "versions"), body, jsonDoc)
+				return doRequest(t, srv, http.MethodPost, path(id, "ver"), body, jsonDoc)
 			}
 
 			// Restoring a version of a deleted object brings it back as a new version.
@@ -678,7 +678,7 @@ func TestObjectRoutes(t *testing.T) {
 				restored := decodeMetadata(t, rep)
 				require.Equal(t, lamport.Scalar{PID: 8, VID: 4}, restored.Version.Scalar, "expected the version after the tombstone")
 				require.Equal(t, "application/json", restored.MIME, "expected the MIME type of the restored version")
-				require.Equal(t, path(meta.ObjectID, "versions", "8.4"), rep.Header.Get("Location"), "expected the Location of the new version")
+				require.Equal(t, path(meta.ObjectID, "ver", "8.4"), rep.Header.Get("Location"), "expected the Location of the new version")
 				require.Equal(t, `"8.4"`, rep.Header.Get(headerETag), "expected the ETag of the new version")
 
 				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)
@@ -724,7 +724,7 @@ func TestObjectRoutes(t *testing.T) {
 					})
 				}
 
-				requireError(t, doRequest(t, srv, http.MethodPost, objects+"/duck/versions", []byte(`{"version":"8.1"}`), jsonDoc), errors.ErrInvalidObjectID)
+				requireError(t, doRequest(t, srv, http.MethodPost, objects+"/duck/ver", []byte(`{"version":"8.1"}`), jsonDoc), errors.ErrInvalidObjectID)
 
 				// The failed restores did not write a version.
 				get := doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, nil)

@@ -31,14 +31,14 @@ func TestIndexes(t *testing.T) {
 			c := &collectionsClient{srv: srv, codec: codec}
 
 			turtles := &metadata.Collection{Name: "turtles"}
-			require.NoError(t, srv.db.New(turtles), "could not create the turtles collection")
+			require.NoError(t, testStore(t, srv).New(turtles), "could not create the turtles collection")
 
 			// Objects that the created index must be backfilled with; b has no tag.
 			a, b := ulid.MakeSecure(), ulid.MakeSecure()
 			createDocument(t, srv, "turtles", a, `{"tag": "leatherback", "length": 180}`)
 			createDocument(t, srv, "turtles", b, `{"length": 95}`)
 
-			base := "/v1/collections/turtles/indexes"
+			base := clctPath + "/turtles/idx"
 			tagID := store.IndexID(turtles.ID, "tag")
 			tagField := &metadata.Field{Name: "tag", Type: metadata.StringField}
 			tag := &metadata.Index{ID: tagID, Name: "tag", Type: metadata.UNIQUE, Field: tagField}
@@ -60,7 +60,7 @@ func TestIndexes(t *testing.T) {
 			})
 
 			t.Run("Retrieve", func(t *testing.T) {
-				for _, path := range []string{base + "/tag", base + "/" + tagID.String(), "/v1/collections/" + turtles.ID.String() + "/indexes/tag"} {
+				for _, path := range []string{base + "/tag", base + "/" + tagID.String(), clctPath + "/" + turtles.ID.String() + "/idx/tag"} {
 					rep := c.do(t, http.MethodGet, path, nil)
 					c.requireStatus(t, rep, http.StatusOK)
 
@@ -158,7 +158,7 @@ func TestIndexes(t *testing.T) {
 					body   *metadata.Index
 					err    error
 				}{
-					{"list unknown collection", http.MethodGet, "/v1/collections/tortoises/indexes", nil, errors.ErrNoCollection},
+					{"list unknown collection", http.MethodGet, clctPath + "/tortoises/idx", nil, errors.ErrNoCollection},
 					{"create with ID", http.MethodPost, base, &metadata.Index{ID: ulid.MakeSecure(), Name: "size", Type: metadata.INDEX, Field: length}, errors.ErrCreateID},
 					{"create duplicate", http.MethodPost, base, &metadata.Index{Name: "length", Type: metadata.INDEX, Field: length}, errors.ValidationError(nil, errors.InvalidField("name", errors.ErrDuplicateIndex))},
 					{"create invalid fields", http.MethodPost, base, &metadata.Index{Name: "by size", Type: metadata.BLOOM}, errors.ValidationError(nil,
@@ -166,7 +166,7 @@ func TestIndexes(t *testing.T) {
 						errors.InvalidField("type", errors.ErrIndexType),
 						errors.InvalidField("field", errors.ErrIndexField),
 					)},
-					{"create unknown collection", http.MethodPost, "/v1/collections/tortoises/indexes", &metadata.Index{Name: "size", Type: metadata.INDEX, Field: length}, errors.ErrNoCollection},
+					{"create unknown collection", http.MethodPost, clctPath + "/tortoises/idx", &metadata.Index{Name: "size", Type: metadata.INDEX, Field: length}, errors.ErrNoCollection},
 					{"retrieve unknown name", http.MethodGet, base + "/species", nil, errors.ErrNoIndex},
 					{"retrieve unknown ID", http.MethodGet, base + "/" + ulid.MakeSecure().String(), nil, errors.ErrNoIndex},
 					{"rename", http.MethodPut, base + "/length", &metadata.Index{Name: "size"}, errors.ValidationError(nil, errors.InvalidField("name", errors.ErrIndexImmutable))},
@@ -178,7 +178,7 @@ func TestIndexes(t *testing.T) {
 					{"update unknown", http.MethodPut, base + "/species", &metadata.Index{}, errors.ErrNoIndex},
 					{"delete unknown", http.MethodDelete, base + "/species", nil, errors.ErrNoIndex},
 					{"reindex unknown", http.MethodPost, base + "/species/reindex", nil, errors.ErrNoIndex},
-					{"reindex unknown collection", http.MethodPost, "/v1/collections/tortoises/indexes/reindex", nil, errors.ErrNoCollection},
+					{"reindex unknown collection", http.MethodPost, clctPath + "/tortoises/idx/reindex", nil, errors.ErrNoCollection},
 				}
 
 				for _, tc := range tests {
@@ -228,13 +228,13 @@ func decodeIndexes(t *testing.T, codec codec, body io.Reader) (out []*metadata.I
 func createDocument(t *testing.T, srv *Server, collection string, id ulid.ULID, doc string) {
 	t.Helper()
 	header := http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {id.String()}}
-	requireStatus(t, doRequest(t, srv, http.MethodPost, "/v1/collections/"+collection+"/objects", []byte(doc), header), http.StatusCreated)
+	requireStatus(t, doRequest(t, srv, http.MethodPost, clctPath+"/"+collection+"/obj", []byte(doc), header), http.StatusCreated)
 }
 
 // Returns the IDs of the objects that the index of the collection maps the value to.
 func lookupIndex(t *testing.T, srv *Server, collectionID ulid.ULID, index string, value any) (found []ulid.ULID) {
 	t.Helper()
-	err := srv.db.View(func(tx *store.Tx) (err error) {
+	err := testStore(t, srv).View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = tx.Collection(collectionID); err != nil {
 			return err
@@ -249,7 +249,7 @@ func lookupIndex(t *testing.T, srv *Server, collectionID ulid.ULID, index string
 // Replaces the bucket of the index with an empty one, simulating lost index entries.
 func emptyIndex(t *testing.T, srv *Server, collectionID, indexID ulid.ULID) {
 	t.Helper()
-	err := srv.db.DB().Update(func(tx *bbolt.Tx) (err error) {
+	err := testStore(t, srv).DB().Update(func(tx *bbolt.Tx) (err error) {
 		bkt := tx.Bucket(collectionID[:])
 		if err = bkt.DeleteBucket(indexID[:]); err != nil {
 			return err

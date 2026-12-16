@@ -17,6 +17,7 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/x/region"
 )
 
@@ -44,6 +45,7 @@ func TestServeFromEnvironment(t *testing.T) {
 
 	srv, err := New(nil)
 	require.NoError(t, err, "could not create the server from environment config")
+	require.NoError(t, srv.dbs.Create(&metadata.Database{Name: testDatabase}), "could not create the test database")
 
 	// The test uses its own client so that it can close every connection that the
 	// client opened before the server shuts down (see below).
@@ -56,7 +58,7 @@ func TestServeFromEnvironment(t *testing.T) {
 	body, err := json.Marshal(&metadata.Collection{Name: "ducks"})
 	require.NoError(t, err, "could not marshal the collection request")
 
-	rep, err := client.Post(srv.URL()+"/v1/collections", "application/json", bytes.NewReader(body))
+	rep, err := client.Post(srv.URL()+clctPath, "application/json", bytes.NewReader(body))
 	require.NoError(t, err, "expected the server to respond to the create collection request")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the collection to be created")
@@ -118,6 +120,12 @@ func TestShutdownSignal(t *testing.T) {
 	}
 }
 
+// The database that newServer creates for the tests, and the path of its collections.
+const (
+	testDatabase = "reef"
+	clctPath     = "/v1/db/" + testDatabase + "/clct"
+)
+
 // Creates a server that listens on a random local port and stores its data in a
 // temporary directory. The server is shut down when the test ends if it is still
 // running. Options modify the configuration before the server is created.
@@ -127,6 +135,9 @@ func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Conf
 
 	srv, err := New(&conf)
 	require.NoError(t, err, "could not create the server")
+	if !conf.Store.ReadOnly {
+		require.NoError(t, srv.dbs.Create(&metadata.Database{Name: testDatabase}), "could not create the test database")
+	}
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
@@ -193,6 +204,14 @@ func requireServeReturns(t *testing.T, served <-chan error) {
 	case <-time.After(waitTimeout):
 		require.Fail(t, "expected Serve to return after the server shut down")
 	}
+}
+
+// Returns the store of the test database of the server.
+func testStore(t *testing.T, srv *Server) *store.Store {
+	t.Helper()
+	db, err := srv.dbs.Get(testDatabase)
+	require.NoError(t, err, "could not get the store of the test database")
+	return db
 }
 
 // Returns the path of the system database's file in the data directory.

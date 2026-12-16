@@ -17,6 +17,7 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/response"
@@ -43,10 +44,10 @@ func TestUnmatchedRoutes(t *testing.T) {
 		{"NotFoundJSON", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
 		{"NotFoundLani", http.MethodGet, "/v1/geese", "application/honu+lani", mime.HONU.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
 		{"NotFoundDefault", http.MethodGet, "/nope", "", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
-		{"NotFoundNested", http.MethodGet, "/v1/collections/ducks/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
-		{"NotAllowedJSON", http.MethodDelete, "/v1/collections", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
-		{"NotAllowedLani", http.MethodDelete, "/v1/collections", "application/honu+lani", mime.HONU.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
-		{"NotAllowedCollection", http.MethodPost, "/v1/collections/ducks", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "DELETE, GET, HEAD, PUT"},
+		{"NotFoundNested", http.MethodGet, clctPath + "/ducks/geese", "application/json", mime.JSON.ContentType(), http.StatusNotFound, errors.ErrRouteNotFound.Message, ""},
+		{"NotAllowedJSON", http.MethodDelete, clctPath, "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
+		{"NotAllowedLani", http.MethodDelete, clctPath, "application/honu+lani", mime.HONU.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD, POST"},
+		{"NotAllowedCollection", http.MethodPost, clctPath + "/ducks", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "DELETE, GET, HEAD, PUT"},
 		{"NotAllowedStatus", http.MethodPost, "/v1/status", "application/json", mime.JSON.ContentType(), http.StatusMethodNotAllowed, errors.ErrMethodNotAllowed.Message, "GET, HEAD"},
 	}
 
@@ -95,11 +96,11 @@ func TestTrailingSlash(t *testing.T) {
 
 	// Without following, the redirect is permanent and keeps the query.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	rep, err = client.Get(srv.URL() + "/v1/collections/?q=ducks")
+	rep, err = client.Get(srv.URL() + clctPath + "/?q=ducks")
 	require.NoError(t, err, "expected the server to respond to a path with a trailing slash")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusMovedPermanently, rep.StatusCode, "expected a permanent redirect for a GET request")
-	require.Equal(t, "/v1/collections?q=ducks", rep.Header.Get("Location"), "expected the redirect to keep the query")
+	require.Equal(t, clctPath+"?q=ducks", rep.Header.Get("Location"), "expected the redirect to keep the query")
 }
 
 // What a middleware observed about a request after the handler returned.
@@ -150,7 +151,7 @@ func TestMiddlewareObservesRequest(t *testing.T) {
 	}{
 		{"Status", http.MethodGet, "/v1/status", http.StatusOK, "GET /v1/status"},
 		{"Probe", http.MethodGet, "/readyz", http.StatusOK, "GET /readyz"},
-		{"StatusError", http.MethodGet, "/v1/collections/ducks", http.StatusNotFound, "GET /v1/collections/{collectionID}"},
+		{"StatusError", http.MethodGet, clctPath + "/ducks", http.StatusNotFound, "GET /v1/db/{db}/clct/{clct}"},
 		{"NotFound", http.MethodGet, "/v1/geese", http.StatusNotFound, ""},
 		{"NotAllowed", http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, ""},
 		{"Redirect", http.MethodGet, "/v1/status/", http.StatusMovedPermanently, ""},
@@ -192,7 +193,7 @@ func TestRequestIDHeader(t *testing.T) {
 	}{
 		{"Status", s, http.MethodGet, "/v1/status", http.StatusOK},
 		{"Probe", s, http.MethodGet, "/readyz", http.StatusOK},
-		{"StatusError", s, http.MethodGet, "/v1/collections/ducks", http.StatusNotFound},
+		{"StatusError", s, http.MethodGet, clctPath + "/ducks", http.StatusNotFound},
 		{"NotFound", s, http.MethodGet, "/v1/geese", http.StatusNotFound},
 		{"NotAllowed", s, http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed},
 		{"Redirect", s, http.MethodGet, "/v1/status/", http.StatusMovedPermanently},
@@ -240,7 +241,7 @@ func TestAccessLogOneLinePerRequest(t *testing.T) {
 		{"Healthz", s, http.MethodGet, "/healthz", http.StatusOK, "GET /healthz", logger.TraceLevelName},
 		{"Livez", s, http.MethodGet, "/livez", http.StatusOK, "GET /livez", logger.TraceLevelName},
 		{"Readyz", s, http.MethodGet, "/readyz", http.StatusOK, "GET /readyz", logger.TraceLevelName},
-		{"StatusError", s, http.MethodGet, "/v1/collections/ducks", http.StatusNotFound, "GET /v1/collections/{collectionID}", logger.WarnLevelName},
+		{"StatusError", s, http.MethodGet, clctPath + "/ducks", http.StatusNotFound, "GET /v1/db/{db}/clct/{clct}", logger.WarnLevelName},
 		{"NotFound", s, http.MethodGet, "/v1/geese", http.StatusNotFound, "", logger.WarnLevelName},
 		{"NotAllowed", s, http.MethodDelete, "/v1/status", http.StatusMethodNotAllowed, "", logger.WarnLevelName},
 		{"Redirect", s, http.MethodGet, "/v1/status/", http.StatusMovedPermanently, "", logger.InfoLevelName},
@@ -286,4 +287,68 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	slog.SetDefault(logger.New(buf, logger.Config{LogLevel: logger.LevelDecoder(logger.LevelTrace)}))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	return buf
+}
+
+// Requests are served by the database named in the route, which is matched by its
+// canonical name. An unknown database and the system database are not found, and
+// databases with collections of the same name keep them apart.
+func TestDatabaseRoutes(t *testing.T) {
+	srv, _ := newServer(t)
+	serve(t, srv)
+	require.NoError(t, srv.dbs.Create(&metadata.Database{Name: "lagoon"}), "could not create the lagoon database")
+
+	// Both databases get a ducks collection, with an object only in reef.
+	jsonDoc := http.Header{"Content-Type": {"application/json"}}
+	for _, db := range []string{"reef", "LAGOON"} {
+		body := []byte(`{"name":"ducks"}`)
+		requireStatus(t, doRequest(t, srv, http.MethodPost, "/v1/db/"+db+"/clct", body, jsonDoc), http.StatusCreated)
+	}
+
+	rep := doRequest(t, srv, http.MethodPost, "/v1/db/REEF/clct/Ducks/obj", []byte(`{"duck":1}`), jsonDoc)
+	requireStatus(t, rep, http.StatusCreated)
+	created := decodeMetadata(t, rep)
+
+	t.Run("Independent", func(t *testing.T) {
+		rep := doRequest(t, srv, http.MethodGet, "/v1/db/reef/clct/ducks/obj/"+created.ObjectID.String(), nil, nil)
+		requireStatus(t, rep, http.StatusOK)
+		require.JSONEq(t, `{"duck":1}`, string(readBody(t, rep)), "expected the object in the reef database")
+
+		rep = doRequest(t, srv, http.MethodGet, "/v1/db/lagoon/clct/ducks/obj/"+created.ObjectID.String(), nil, nil)
+		requireError(t, rep, errors.ErrNotFound)
+
+		rep = doRequest(t, srv, http.MethodGet, "/v1/db/lagoon/clct/ducks/count", nil, nil)
+		requireStatus(t, rep, http.StatusOK)
+		require.JSONEq(t, `{"count":0}`, string(readBody(t, rep)), "expected no objects in the lagoon collection")
+	})
+
+	t.Run("NotFound", func(t *testing.T) {
+		id := created.ObjectID.String()
+		for _, db := range []string{"kelp", "honu", "HONU"} {
+			paths := []string{
+				"/v1/db/" + db + "/clct",
+				"/v1/db/" + db + "/clct/ducks",
+				"/v1/db/" + db + "/clct/ducks/count",
+				"/v1/db/" + db + "/clct/ducks/obj",
+				"/v1/db/" + db + "/clct/ducks/obj/" + id,
+				"/v1/db/" + db + "/clct/ducks/obj/" + id + "/meta",
+				"/v1/db/" + db + "/clct/ducks/obj/" + id + "/ver",
+				"/v1/db/" + db + "/clct/ducks/obj/" + id + "/ver/8.1",
+				"/v1/db/" + db + "/clct/ducks/idx",
+				"/v1/db/" + db + "/clct/ducks/idx/tag",
+				"/v1/db/" + db + "/clct/ducks/idx/tag/obj",
+			}
+			for _, path := range paths {
+				requireError(t, doRequest(t, srv, http.MethodGet, path, nil, nil), errors.ErrDatabaseNotFound)
+			}
+
+			// A write to a missing database is not found before its body is read.
+			requireError(t, doRequest(t, srv, http.MethodPost, "/v1/db/"+db+"/clct", []byte(`{"name":"ducks"}`), jsonDoc), errors.ErrDatabaseNotFound)
+		}
+	})
+
+	t.Run("Dropped", func(t *testing.T) {
+		require.NoError(t, srv.dbs.Drop("lagoon"), "could not drop the lagoon database")
+		requireError(t, doRequest(t, srv, http.MethodGet, "/v1/db/lagoon/clct", nil, nil), errors.ErrDatabaseNotFound)
+		requireStatus(t, doRequest(t, srv, http.MethodGet, "/v1/db/reef/clct/ducks", nil, nil), http.StatusOK)
+	})
 }

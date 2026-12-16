@@ -108,7 +108,7 @@ func (rec *Recorder) Written() int64 {
 }
 
 // SetPattern records the route pattern that the request matched, such as
-// "GET /v1/collections/{collectionID}". It is called by the server when the router
+// "GET /v1/db/{db}/clct/{clct}". It is called by the server when the router
 // matches a route.
 func (rec *Recorder) SetPattern(pattern string) {
 	rec.pattern = pattern

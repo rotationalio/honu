@@ -6,6 +6,9 @@
 //	srv := honutest.New(t)
 //	cli := srv.Client(t)
 //
+// The server holds a database named Database, which the DSN of the server names, so
+// that a client of the server reads and writes its collections there.
+//
 // The server serves cleartext HTTP/1.1 and HTTP/2 by default, or TLS with a
 // certificate issued by a test certificate authority (see WithTLS and WithMutualTLS),
 // in which case Client returns a client that trusts that authority.
@@ -22,7 +25,9 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/server"
+	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/x/region"
 )
 
@@ -30,6 +35,10 @@ const (
 	// PID is the process ID of a test server, which writes its versions in the
 	// DEVELOPMENT region unless WithConfig changes them.
 	PID = 8
+
+	// Database is the name of the database that a test server is created with and that
+	// its DSN names.
+	Database = "honutest"
 
 	// ShutdownTimeout is how long a test server waits for requests to finish when it
 	// is shut down at the end of a test.
@@ -134,6 +143,10 @@ func New(t testing.TB, opts ...Option) *Server {
 		fn(&s.Config)
 	}
 
+	// The database is created before the server opens the data directory, since the
+	// registry holds its files open. A read-only server can open it but not create it.
+	createDatabase(t, s.Config)
+
 	var err error
 	if s.Server, err = server.New(&s.Config); err != nil {
 		t.Fatalf("could not create the honu server: %s", err)
@@ -172,7 +185,7 @@ func New(t testing.TB, opts ...Option) *Server {
 	if err != nil {
 		t.Fatalf("could not parse the url of the honu server: %s", err)
 	}
-	s.DSN = "honu://" + u.Host + "?tlsmode=" + string(s.mode)
+	s.DSN = "honu://" + u.Host + "/" + Database + "?tlsmode=" + string(s.mode)
 	return s
 }
 
@@ -196,4 +209,27 @@ func (s *Server) Client(t testing.TB, opts ...client.ClientOption) client.Client
 		t.Fatalf("could not create a client of the honu server: %s", err)
 	}
 	return cli
+}
+
+// Creates the test database in the data directory of the configuration. The registry
+// needs only the identity and the data directory of the server, so the server's other
+// settings, such as TLS, are left for the server to report.
+func createDatabase(t testing.TB, conf config.Config) {
+	t.Helper()
+	conf.Store.ReadOnly = false
+	conf.TLS = config.TLSConfig{}
+
+	dbs, err := store.OpenDatabases(&conf)
+	if err != nil {
+		t.Fatalf("could not open the databases of the honu server: %s", err)
+	}
+
+	if err = dbs.Create(&metadata.Database{Name: Database}); err != nil {
+		dbs.Close()
+		t.Fatalf("could not create the %s database: %s", Database, err)
+	}
+
+	if err = dbs.Close(); err != nil {
+		t.Fatalf("could not close the databases of the honu server: %s", err)
+	}
 }

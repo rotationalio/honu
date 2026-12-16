@@ -35,12 +35,12 @@ func TestStreamRoutes(t *testing.T) {
 	serve(t, srv)
 
 	geese := &metadata.Collection{Name: "geese"}
-	require.NoError(t, srv.db.New(geese), "could not create the geese collection")
+	require.NoError(t, testStore(t, srv).New(geese), "could not create the geese collection")
 
 	empty := &metadata.Collection{Name: "swans"}
-	require.NoError(t, srv.db.New(empty), "could not create the swans collection")
+	require.NoError(t, testStore(t, srv).New(empty), "could not create the swans collection")
 
-	objects := "/v1/collections/geese/objects"
+	objects := clctPath + "/geese/obj"
 	jsonDoc := http.Header{"Content-Type": {"application/json"}}
 
 	// Five objects in ID order: a, b, and c are live (b has two versions), d is deleted,
@@ -118,7 +118,7 @@ func TestStreamRoutes(t *testing.T) {
 		})
 
 		t.Run("EmptyCollection", func(t *testing.T) {
-			rep := doRequest(t, srv, http.MethodGet, "/v1/collections/swans/objects", nil, nil)
+			rep := doRequest(t, srv, http.MethodGet, clctPath+"/swans/obj", nil, nil)
 			requireStatus(t, rep, http.StatusOK)
 
 			stream := readStream(t, rep)
@@ -136,7 +136,8 @@ func TestStreamRoutes(t *testing.T) {
 			// to check that it does not iterate the collection; a GET writes the stream.
 			for _, method := range []string{http.MethodHead, http.MethodGet} {
 				req := httptest.NewRequest(method, objects, nil)
-				req.SetPathValue("collectionID", "geese")
+				req.SetPathValue("db", testDatabase)
+				req.SetPathValue("clct", "geese")
 				rec := httptest.NewRecorder()
 
 				require.NoError(t, srv.ListObjects(rec, req), "expected the stream to be written (%s)", method)
@@ -161,7 +162,7 @@ func TestStreamRoutes(t *testing.T) {
 					errors.InvalidField("tombstones", errors.ErrInvalidListFlag),
 					errors.InvalidField("destroyed", errors.ErrInvalidListFlag),
 				)},
-				{name: "NoCollection", path: "/v1/collections/ducklings/objects", err: errors.ErrNoCollection},
+				{name: "NoCollection", path: clctPath + "/ducklings/obj", err: errors.ErrNoCollection},
 			}
 
 			for _, tc := range tests {
@@ -193,7 +194,7 @@ func TestStreamRoutes(t *testing.T) {
 		for _, tc := range tests {
 			for _, format := range formats {
 				t.Run(tc.name+"/"+format.name, func(t *testing.T) {
-					rep := doRequest(t, srv, http.MethodGet, objects+"/"+tc.id.String()+"/versions", nil, http.Header{"Accept": format.accept})
+					rep := doRequest(t, srv, http.MethodGet, objects+"/"+tc.id.String()+"/ver", nil, http.Header{"Accept": format.accept})
 					requireStatus(t, rep, http.StatusOK)
 					require.Equal(t, format.contentType, rep.Header.Get("Content-Type"), "expected the content type of the stream format")
 
@@ -208,7 +209,7 @@ func TestStreamRoutes(t *testing.T) {
 		}
 
 		t.Run("Tombstone", func(t *testing.T) {
-			rep := doRequest(t, srv, http.MethodGet, objects+"/"+d.String()+"/versions", nil, nil)
+			rep := doRequest(t, srv, http.MethodGet, objects+"/"+d.String()+"/ver", nil, nil)
 			requireStatus(t, rep, http.StatusOK)
 
 			stream := readStream(t, rep)
@@ -223,10 +224,10 @@ func TestStreamRoutes(t *testing.T) {
 				accept string
 				err    error
 			}{
-				{name: "NeverStored", path: objects + "/" + ulid.MakeSecure().String() + "/versions", err: errors.ErrNotFound},
-				{name: "InvalidObjectID", path: objects + "/duck/versions", err: errors.ErrInvalidObjectID},
-				{name: "NoCollection", path: "/v1/collections/ducklings/objects/" + a.String() + "/versions", err: errors.ErrNoCollection},
-				{name: "NotAcceptable", path: objects + "/" + a.String() + "/versions", accept: "application/msgpack", err: errors.ErrStreamNotAcceptable},
+				{name: "NeverStored", path: objects + "/" + ulid.MakeSecure().String() + "/ver", err: errors.ErrNotFound},
+				{name: "InvalidObjectID", path: objects + "/duck/ver", err: errors.ErrInvalidObjectID},
+				{name: "NoCollection", path: clctPath + "/ducklings/obj/" + a.String() + "/ver", err: errors.ErrNoCollection},
+				{name: "NotAcceptable", path: objects + "/" + a.String() + "/ver", accept: "application/msgpack", err: errors.ErrStreamNotAcceptable},
 			}
 
 			for _, tc := range tests {
@@ -256,34 +257,34 @@ func TestStreamRoutes(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				rep := doRequest(t, srv, http.MethodGet, "/v1/collections/"+tc.collection+"/count", nil, nil)
+				rep := doRequest(t, srv, http.MethodGet, clctPath+"/"+tc.collection+"/count", nil, nil)
 				requireStatus(t, rep, http.StatusOK)
 
 				reply := &api.CountReply{}
 				require.NoError(t, json.Unmarshal(readBody(t, rep), reply), "could not decode the count reply")
 				require.Equal(t, tc.count, reply.Count, "expected the number of live objects")
 
-				rep = doRequest(t, srv, http.MethodGet, "/v1/collections/"+tc.collection+"/count", nil, http.Header{"Accept": {"application/honu+lani"}})
+				rep = doRequest(t, srv, http.MethodGet, clctPath+"/"+tc.collection+"/count", nil, http.Header{"Accept": {"application/honu+lani"}})
 				requireStatus(t, rep, http.StatusOK)
 				reply = &api.CountReply{}
 				require.NoError(t, lani.Unmarshal(readBody(t, rep), reply), "could not decode the lani count reply")
 				require.Equal(t, tc.count, reply.Count, "expected the number of live objects in lani")
 
-				head := doRequest(t, srv, http.MethodHead, "/v1/collections/"+tc.collection, nil, nil)
+				head := doRequest(t, srv, http.MethodHead, clctPath+"/"+tc.collection, nil, nil)
 				requireStatus(t, head, http.StatusOK)
 				require.Equal(t, strconv.FormatUint(tc.count, 10), head.Header.Get(api.HeaderCount), "expected the count header on HEAD of the collection")
 				require.Empty(t, readBody(t, head), "expected HEAD to return no body")
 
-				get := doRequest(t, srv, http.MethodGet, "/v1/collections/"+tc.collection, nil, nil)
+				get := doRequest(t, srv, http.MethodGet, clctPath+"/"+tc.collection, nil, nil)
 				requireStatus(t, get, http.StatusOK)
 				require.Empty(t, get.Header.Get(api.HeaderCount), "expected GET of the collection not to count its objects")
 			})
 		}
 
 		t.Run("Failed", func(t *testing.T) {
-			requireError(t, doRequest(t, srv, http.MethodGet, "/v1/collections/ducklings/count", nil, nil), errors.ErrNoCollection)
+			requireError(t, doRequest(t, srv, http.MethodGet, clctPath+"/ducklings/count", nil, nil), errors.ErrNoCollection)
 
-			head := doRequest(t, srv, http.MethodHead, "/v1/collections/ducklings", nil, nil)
+			head := doRequest(t, srv, http.MethodHead, clctPath+"/ducklings", nil, nil)
 			require.Equal(t, http.StatusNotFound, head.StatusCode, "expected HEAD of a missing collection to be 404")
 			require.Empty(t, head.Header.Get(api.HeaderCount), "expected no count header for a missing collection")
 		})
@@ -441,12 +442,12 @@ func TestStreamHTTP2(t *testing.T) {
 			client := newClient(t, tc.tls, 2)
 
 			// Returns the number of open read transactions in the database of the server.
-			openTx := func() int { return srv.db.DB().Stats().OpenTxN }
+			openTx := func() int { return testStore(t, srv).DB().Stats().OpenTxN }
 
 			// Starts a lani stream of the list and reads its first frame.
 			start := func(t *testing.T) (*http.Response, *bufio.Reader) {
 				t.Helper()
-				req, err := http.NewRequest(http.MethodGet, srv.URL()+"/v1/collections/herons/objects", nil)
+				req, err := http.NewRequest(http.MethodGet, srv.URL()+clctPath+"/herons/obj", nil)
 				require.NoError(t, err, "could not create the request")
 				req.Header.Set("Accept", "application/honu+lani")
 
@@ -515,12 +516,12 @@ func TestStreamHTTP2(t *testing.T) {
 func createBigObjects(t *testing.T, srv *Server) []ulid.ULID {
 	t.Helper()
 	herons := &metadata.Collection{Name: "herons"}
-	require.NoError(t, srv.db.New(herons), "could not create the herons collection")
+	require.NoError(t, testStore(t, srv).New(herons), "could not create the herons collection")
 
 	ids := make([]ulid.ULID, bigStreamObjects)
 	doc := bytes.Repeat([]byte{'h'}, bigStreamDocSize)
 
-	err := srv.db.Update(func(tx *store.Tx) error {
+	err := testStore(t, srv).Update(func(tx *store.Tx) error {
 		c, err := tx.Collection(herons.ID)
 		if err != nil {
 			return err
@@ -565,7 +566,7 @@ func TestStreamFailure(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/v1/collections/herons/objects", nil)
+			req := httptest.NewRequest(http.MethodGet, clctPath+"/herons/obj", nil)
 			req.Header.Set("Accept", tc.accept)
 			rec := httptest.NewRecorder()
 

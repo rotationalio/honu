@@ -16,8 +16,13 @@ import (
 )
 
 func (s *Server) ListCollections(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var collections []*metadata.Collection
-	if collections, err = s.db.Collections(); err != nil {
+	if collections, err = db.Collections(); err != nil {
 		return err
 	}
 
@@ -30,6 +35,11 @@ func (s *Server) ListCollections(w http.ResponseWriter, r *http.Request) (err er
 }
 
 func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	collection := &metadata.Collection{}
 	if err = mime.Bind(w, r, collection); err != nil {
 		return err
@@ -41,7 +51,7 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err e
 		return err
 	}
 
-	if err = s.db.New(collection); err != nil {
+	if err = db.New(collection); err != nil {
 		return err
 	}
 
@@ -52,6 +62,11 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err e
 // receives the number of live objects in the collection in the Honu-Count header; GET
 // does not, so that it does not have to scan the collection to count its objects.
 func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	if r.Method == http.MethodHead {
 		var count uint64
 		if count, err = s.countObjects(r); err != nil {
@@ -62,7 +77,7 @@ func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err
 
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
 	var collection *metadata.Collection
-	if collection, err = s.db.Collection(parseIdentifier(r.PathValue("collectionID"))); err != nil {
+	if collection, err = db.Collection(parseIdentifier(r.PathValue("clct"))); err != nil {
 		return err
 	}
 
@@ -70,8 +85,13 @@ func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err
 }
 
 func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	identifier := parseIdentifier(r.PathValue("collectionID"))
+	identifier := parseIdentifier(r.PathValue("clct"))
 
 	// Parse the collection metadata from the request body, with its names in canonical
 	// form so that they can be compared with the identifier.
@@ -98,7 +118,7 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err e
 	}
 
 	// NOTE: collection validation happens at the database layer.
-	if err = s.db.Modify(collection); err != nil {
+	if err = db.Modify(collection); err != nil {
 		return err
 	}
 
@@ -106,6 +126,11 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err e
 }
 
 func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	// Parse the operation from the query parameters
 	var params url.Values
 	if params, err = url.ParseQuery(r.URL.RawQuery); err != nil {
@@ -113,16 +138,16 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err e
 	}
 
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	identifier := parseIdentifier(r.PathValue("collectionID"))
+	identifier := parseIdentifier(r.PathValue("clct"))
 
 	switch strings.ToLower(strings.TrimSpace(params.Get("operation"))) {
 	case "drop":
-		if err = s.db.Drop(identifier); err != nil {
+		if err = db.Drop(identifier); err != nil {
 			return err
 		}
 	case "truncate":
 		// TODO: truncate is deferred past v1; the store returns ErrNotImplemented.
-		if err = s.db.Truncate(identifier); err != nil {
+		if err = db.Truncate(identifier); err != nil {
 			return err
 		}
 	case "":
@@ -138,8 +163,13 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err e
 // ListIndexes writes the indexes of the collection: a JSON array, or a stream of lani
 // frames.
 func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var collection *metadata.Collection
-	if collection, err = s.db.Collection(parseIdentifier(r.PathValue("collectionID"))); err != nil {
+	if collection, err = db.Collection(parseIdentifier(r.PathValue("clct"))); err != nil {
 		return err
 	}
 
@@ -157,6 +187,11 @@ func (s *Server) ListIndexes(w http.ResponseWriter, r *http.Request) (err error)
 // that cannot be indexed fails the request (409 for a unique violation) and leaves no
 // index behind.
 func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	idx := &metadata.Index{}
 	if err = mime.Bind(w, r, idx); err != nil {
 		return err
@@ -172,7 +207,7 @@ func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) (err error)
 		return err
 	}
 
-	if err = s.db.CreateIndex(parseIdentifier(r.PathValue("collectionID")), idx); err != nil {
+	if err = db.CreateIndex(parseIdentifier(r.PathValue("clct")), idx); err != nil {
 		return err
 	}
 
@@ -181,14 +216,19 @@ func (s *Server) CreateIndex(w http.ResponseWriter, r *http.Request) (err error)
 
 // RetrieveIndex writes the index of the collection, identified by its ID or name.
 func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var idx *metadata.Index
-	err = s.db.View(func(tx *store.Tx) (err error) {
+	err = db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = s.collection(tx, r); err != nil {
 			return err
 		}
 
-		idx, err = c.Index(parseIdentifier(r.PathValue("indexID")))
+		idx, err = c.Index(parseIdentifier(r.PathValue("idx")))
 		return err
 	})
 	if err != nil {
@@ -203,17 +243,22 @@ func (s *Server) RetrieveIndex(w http.ResponseWriter, r *http.Request) (err erro
 // field, and ref of an index cannot be changed (400), and attributes left out of the
 // body are not compared.
 func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	idx := &metadata.Index{}
 	if err = mime.Bind(w, r, idx); err != nil {
 		return err
 	}
 
-	identifier := parseIdentifier(r.PathValue("indexID"))
+	identifier := parseIdentifier(r.PathValue("idx"))
 	if id, ok := identifier.(ulid.ULID); ok && !idx.ID.IsZero() && !idx.ID.Equals(id) {
 		return errors.ErrIDMismatch
 	}
 
-	if err = s.db.UpdateIndex(parseIdentifier(r.PathValue("collectionID")), identifier, idx); err != nil {
+	if err = db.UpdateIndex(parseIdentifier(r.PathValue("clct")), identifier, idx); err != nil {
 		return err
 	}
 
@@ -223,8 +268,13 @@ func (s *Server) UpdateIndex(w http.ResponseWriter, r *http.Request) (err error)
 // DeleteIndex drops the index of the collection, identified by its ID or name, and
 // deletes its entries. The reply is 204 with no body.
 func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request) (err error) {
-	collection := parseIdentifier(r.PathValue("collectionID"))
-	if err = s.db.DropIndex(collection, parseIdentifier(r.PathValue("indexID"))); err != nil {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
+	collection := parseIdentifier(r.PathValue("clct"))
+	if err = db.DropIndex(collection, parseIdentifier(r.PathValue("idx"))); err != nil {
 		return err
 	}
 
@@ -232,16 +282,21 @@ func (s *Server) DeleteIndex(w http.ResponseWriter, r *http.Request) (err error)
 	return nil
 }
 
-// Reindex rebuilds the index of the collection named by the indexID path value, or
-// every index of the collection if the route has no indexID, from the stored
+// Reindex rebuilds the index of the collection named by the idx path value, or
+// every index of the collection if the route has no idx, from the stored
 // documents. It is for repairing index entries. The reply is 204 with no body.
 func (s *Server) Reindex(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var index any
-	if value := r.PathValue("indexID"); value != "" {
+	if value := r.PathValue("idx"); value != "" {
 		index = parseIdentifier(value)
 	}
 
-	if err = s.db.Reindex(parseIdentifier(r.PathValue("collectionID")), index); err != nil {
+	if err = db.Reindex(parseIdentifier(r.PathValue("clct")), index); err != nil {
 		return err
 	}
 

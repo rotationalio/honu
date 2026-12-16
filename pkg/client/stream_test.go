@@ -14,6 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/honutest"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
@@ -170,7 +171,7 @@ func TestStreamNotStarted(t *testing.T) {
 
 			// Streams are lani whatever the format of the client.
 			cli := newAPI(t, srv, client.WithFormat(mime.JSON))
-			req, err := cli.NewRequest(t.Context(), http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
+			req, err := cli.NewRequest(t.Context(), http.MethodGet, "/v1/db/"+honutest.Database+"/clct/ducks/obj", nil, nil)
 			require.NoError(t, err, "could not create the request")
 
 			stream, err := cli.Stream(req)
@@ -216,7 +217,7 @@ func TestStreamStopsEarly(t *testing.T) {
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()
 
-				req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
+				req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/db/"+honutest.Database+"/clct/ducks/obj", nil, nil)
 				require.NoError(t, err, "could not create the request")
 				stream, err := cli.Stream(req)
 				require.NoError(t, err, "could not start the stream")
@@ -273,7 +274,7 @@ func (s *clientSuite) TestStreamFromServer() {
 		created[meta.ObjectID] = doc
 	}
 
-	req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
+	req, err := cli.NewRequest(ctx, http.MethodGet, "/v1/db/"+honutest.Database+"/clct/ducks/obj", nil, nil)
 	require.NoError(err, "could not create the request")
 	stream, err := cli.Stream(req)
 	require.NoError(err, "could not start the stream")
@@ -297,7 +298,7 @@ func (s *clientSuite) TestStreamFromServer() {
 func openStream(t *testing.T, srv *httptest.Server) *client.Stream {
 	t.Helper()
 	cli := newAPI(t, srv)
-	req, err := cli.NewRequest(t.Context(), http.MethodGet, "/v1/collections/ducks/objects", nil, nil)
+	req, err := cli.NewRequest(t.Context(), http.MethodGet, "/v1/db/"+honutest.Database+"/clct/ducks/obj", nil, nil)
 	require.NoError(t, err, "could not create the request")
 	stream, err := cli.Stream(req)
 	require.NoError(t, err, "could not start the stream")

@@ -54,12 +54,10 @@ func New(conf *config.Config) (s *Server, err error) {
 		return nil, err
 	}
 
-	// Open the databases in the data directory. Until requests are routed to a
-	// database by name, the handlers use the store of the system database.
+	// Open the databases in the data directory.
 	if s.dbs, err = store.OpenDatabases(conf); err != nil {
 		return nil, err
 	}
-	s.db = s.dbs.System()
 
 	// Create the router and register the routes
 	s.router = http.NewServeMux()
@@ -95,7 +93,6 @@ func New(conf *config.Config) (s *Server, err error) {
 type Server struct {
 	sync.RWMutex
 	dbs         *store.Databases
-	db          *store.Store
 	conf        config.Config
 	srv         *http.Server
 	router      *http.ServeMux

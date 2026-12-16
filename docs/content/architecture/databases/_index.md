@@ -85,7 +85,7 @@ honu://honu.example.com/reef
 The client sends that database in the route of every request for a collection, object, version, or index. There is no default database:
 
 - **A DSN without a database**, such as `honu://honu.example.com`, can manage databases: list, create, retrieve, and drop them. Any request for a collection, object, version, or index returns `ErrNoDatabase` without being sent.
-- **A DSN with a database** can also manage databases, including retrieving and dropping databases other than its own. A request for a collection, object, version, or index in a database other than the DSN's returns `ErrWrongDatabase` without being sent. Database names are compared in their canonical form.
+- **A DSN with a database** can also manage databases, including retrieving and dropping databases other than its own. Its collections, objects, versions, and indexes are always those of the DSN's database, which the client sends in its canonical form. To work with the collections of another database, create a client whose DSN names it.
 
 ## The system database
 
