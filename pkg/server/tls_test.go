@@ -153,7 +153,7 @@ func TestNewTLSErrors(t *testing.T) {
 			require.ErrorContains(t, err, tc.path, "expected the error to name the chain file")
 			require.Nil(t, srv, "expected no server when the certificate chain cannot be loaded")
 
-			_, err = os.Stat(conf.Store.DataPath)
+			_, err = os.Stat(filepath.Dir(systemPath(conf.Store.DataDir)))
 			require.ErrorIs(t, err, os.ErrNotExist, "expected the store not to be opened when TLS cannot be configured")
 		})
 	}

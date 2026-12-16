@@ -50,13 +50,13 @@ func TestWriteableStore(t *testing.T) {
 			IdleTimeout:  5 * time.Second,
 			Store: config.StoreConfig{
 				ReadOnly: false,
-				DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+				DataDir:  t.TempDir(),
 			},
 		},
 	}
 
 	var err error
-	tests.store, err = store.Open(&tests.conf, tests.conf.Store.DataPath)
+	tests.store, err = store.Open(&tests.conf, filepath.Join(tests.conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -82,14 +82,14 @@ func TestReadonlyStore(t *testing.T) {
 			IdleTimeout:  5 * time.Second,
 			Store: config.StoreConfig{
 				ReadOnly: true,
-				DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+				DataDir:  t.TempDir(),
 			},
 		},
 	}
-	fmt.Println(tests.conf.Store.DataPath)
+	fmt.Println(filepath.Join(tests.conf.Store.DataDir, "honu-test.db"))
 
 	var err error
-	tests.store, err = store.Open(&tests.conf, tests.conf.Store.DataPath)
+	tests.store, err = store.Open(&tests.conf, filepath.Join(tests.conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "failed to open store, could not start tests")
 
 	suite.Run(t, tests)
@@ -219,16 +219,16 @@ func TestOpenInvalidIdentity(t *testing.T) {
 				PID:    tc.pid,
 				Region: tc.region,
 				Store: config.StoreConfig{
-					DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+					DataDir: t.TempDir(),
 				},
 			}
 
-			db, err := store.Open(&conf, conf.Store.DataPath)
+			db, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 			require.ErrorContains(t, err, tc.issue, "expected the store to reject an invalid identity")
 			require.Nil(t, db, "expected no store to be returned when the identity is invalid")
 
 			// The identity is validated before the database is opened.
-			_, err = os.Stat(conf.Store.DataPath)
+			_, err = os.Stat(filepath.Join(conf.Store.DataDir, "honu-test.db"))
 			require.ErrorIs(t, err, os.ErrNotExist, "expected no database file to be created when the identity is invalid")
 		})
 	}
@@ -240,7 +240,7 @@ func TestInitializedEmpty(t *testing.T) {
 		PID:    uint32(8),
 		Region: region.DEVELOPMENT,
 		Store: config.StoreConfig{
-			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			DataDir:  t.TempDir(),
 			ReadOnly: false,
 		},
 	}
@@ -252,7 +252,7 @@ func TestInitializedEmpty(t *testing.T) {
 	}
 
 	// Ensure the store is initialized when the database is empty.
-	bdb, err := bbolt.Open(conf.Store.DataPath, 0600, nil)
+	bdb, err := bbolt.Open(filepath.Join(conf.Store.DataDir, "honu-test.db"), 0600, nil)
 	require.NoError(t, err, "could not open bbolt for testing")
 
 	// Helper method to check if a key exists in the database.
@@ -282,7 +282,7 @@ func TestInitializedEmpty(t *testing.T) {
 	// Open the store to initialize the database.
 	require.NoError(t, bdb.Close(), "could not close bbolt")
 
-	db, err := store.Open(&conf, conf.Store.DataPath)
+	db, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "could not open store")
 
 	// Ensure the collections now exist.
@@ -479,9 +479,9 @@ func TestStoreViewUpdate(t *testing.T) {
 // closed store, without running the function.
 func TestStoreViewUpdateRejected(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "honu-test.db")
-	conf := config.Config{PID: uint32(testPID), Region: testRegion, Store: config.StoreConfig{DataPath: path}}
+	conf := config.Config{PID: uint32(testPID), Region: testRegion, Store: config.StoreConfig{DataDir: filepath.Dir(path)}}
 
-	db, err := store.Open(&conf, conf.Store.DataPath)
+	db, err := store.Open(&conf, path)
 	require.NoError(t, err, "could not open the writable store")
 	require.NoError(t, db.Close(), "could not close the writable store")
 
@@ -494,7 +494,7 @@ func TestStoreViewUpdateRejected(t *testing.T) {
 		roconf := conf
 		roconf.Store.ReadOnly = true
 
-		rodb, err := store.Open(&roconf, roconf.Store.DataPath)
+		rodb, err := store.Open(&roconf, path)
 		require.NoError(t, err, "could not open the store in read-only mode")
 		defer rodb.Close()
 
@@ -505,5 +505,9 @@ func TestStoreViewUpdateRejected(t *testing.T) {
 	t.Run("ClosedStore", func(t *testing.T) {
 		require.ErrorIs(t, db.View(called), errors.ErrClosed, "expected a closed store to reject a view")
 		require.ErrorIs(t, db.Update(called), errors.ErrClosed, "expected a closed store to reject an update")
+
+		_, err := db.Collections()
+		require.ErrorIs(t, err, errors.ErrClosed, "expected a closed store to reject reading its collections")
+		require.NoError(t, db.Close(), "expected a closed store to be closed again without error")
 	})
 }

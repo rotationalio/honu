@@ -574,12 +574,12 @@ func openStore(t *testing.T, pid lamport.PID, rgn region.Region) *store.Store {
 		PID:    uint32(pid),
 		Region: rgn,
 		Store: config.StoreConfig{
-			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			DataDir:  t.TempDir(),
 			ReadOnly: false,
 		},
 	}
 
-	db, err := store.Open(&conf, conf.Store.DataPath)
+	db, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "could not open the store")
 	t.Cleanup(func() { db.Close() })
 	return db
@@ -644,12 +644,12 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 	conf := config.Config{
 		PID:    uint32(testPID),
 		Region: testRegion,
-		Store:  config.StoreConfig{DataPath: path},
+		Store:  config.StoreConfig{DataDir: filepath.Dir(path)},
 	}
 
 	// Create a collection to write to, then close the store so that it can be opened
 	// again in read-only mode.
-	db, err := store.Open(&conf, conf.Store.DataPath)
+	db, err := store.Open(&conf, path)
 	require.NoError(t, err, "could not open the writable store")
 	require.NoError(t, db.New(&metadata.Collection{Name: "ducks"}), "could not create the ducks collection")
 
@@ -725,7 +725,7 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 		roconf := conf
 		roconf.Store.ReadOnly = true
 
-		rodb, err := store.Open(&roconf, roconf.Store.DataPath)
+		rodb, err := store.Open(&roconf, path)
 		require.NoError(t, err, "could not open the store in read-only mode")
 		defer rodb.Close()
 

@@ -14,7 +14,6 @@ package honutest
 import (
 	"context"
 	"net/url"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -116,7 +115,7 @@ func New(t testing.TB, opts ...Option) *Server {
 			ReadTimeout:  timeout,
 			WriteTimeout: timeout,
 			IdleTimeout:  timeout,
-			Store:        config.StoreConfig{DataPath: filepath.Join(t.TempDir(), "honu.db")},
+			Store:        config.StoreConfig{DataDir: t.TempDir()},
 		},
 		mode: client.TLSDisable,
 	}

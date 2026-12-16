@@ -3,9 +3,11 @@ package store
 import (
 	"bytes"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -50,6 +52,7 @@ var (
 type Store struct {
 	conf   config.StoreConfig
 	db     *bbolt.DB
+	closed atomic.Bool   // set by Close, so that new transactions return ErrClosed
 	system bool          // true if the store holds the replica-wide system collections
 	pid    lamport.PID   // the process ID stamped on every version the store writes
 	region region.Region // the region stamped on every version the store writes
@@ -107,11 +110,30 @@ func open(conf *config.Config, path string, system bool) (s *Store, err error) {
 	return s, nil
 }
 
-// Close the store and release all resources associated with it.
+// Close the store and release all resources associated with it. Close waits for the
+// transactions that are open on the store to finish; transactions begun after Close is
+// called return ErrClosed. Close can be called more than once and concurrently with
+// other methods of the store.
 func (s *Store) Close() error {
-	err := s.db.Close()
-	s.db = nil
-	return err
+	s.closed.Store(true)
+	return s.db.Close()
+}
+
+// Begins a bbolt transaction, or returns ErrClosed if the store is closed, including
+// when it is closed after the closed check and before the transaction begins.
+func (s *Store) begin(writable bool) (*bbolt.Tx, error) {
+	if s.closed.Load() {
+		return nil, errors.ErrClosed
+	}
+
+	tx, err := s.db.Begin(writable)
+	if err != nil {
+		if errors.Is(err, berrors.ErrDatabaseNotOpen) {
+			return nil, errors.ErrClosed
+		}
+		return nil, err
+	}
+	return tx, nil
 }
 
 //===========================================================================
@@ -128,10 +150,6 @@ func (s *Store) Close() error {
 // back, pages in the database will not be freed and other transactions may be remain
 // deadlocked.
 func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
-	if s.db == nil {
-		return nil, errors.ErrClosed
-	}
-
 	if opts == nil {
 		opts = &TxOptions{}
 	}
@@ -147,7 +165,7 @@ func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
 		region: s.region,
 	}
 
-	if tx.tx, err = s.db.Begin(!opts.ReadOnly); err != nil {
+	if tx.tx, err = s.begin(!opts.ReadOnly); err != nil {
 		return nil, err
 	}
 
@@ -195,7 +213,7 @@ func (s *Store) Update(fn func(*Tx) error) (err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read collections.
 func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
@@ -301,7 +319,7 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 	setIndexIDs(CollectionID(info.Name), info.Indexes)
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -369,7 +387,7 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Has(identifier any) (exists bool, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return false, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -389,7 +407,7 @@ func (s *Store) Has(identifier any) (exists bool, err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Collection(identifier any) (info *metadata.Collection, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return nil, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -424,7 +442,7 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	}
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -504,7 +522,7 @@ func (s *Store) putCollection(collections *bbolt.Bucket, prev, info *metadata.Co
 // TODO: check permissions and ACLs to ensure the user is allowed to drop the collection.
 func (s *Store) Drop(identifier any) (err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -640,7 +658,7 @@ func (s *Store) initialize() (err error) {
 	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -698,7 +716,7 @@ func (s *Store) check() (err error) {
 	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()

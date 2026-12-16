@@ -54,15 +54,17 @@ func New(conf *config.Config) (s *Server, err error) {
 		return nil, err
 	}
 
-	// Initialize the underlying store
-	if s.db, err = store.Open(conf, conf.Store.DataPath); err != nil {
+	// Open the databases in the data directory. Until requests are routed to a
+	// database by name, the handlers use the store of the system database.
+	if s.dbs, err = store.OpenDatabases(conf); err != nil {
 		return nil, err
 	}
+	s.db = s.dbs.System()
 
 	// Create the router and register the routes
 	s.router = http.NewServeMux()
 	if err = s.setupRoutes(); err != nil {
-		s.db.Close()
+		s.dbs.Close()
 		return nil, err
 	}
 
@@ -92,6 +94,7 @@ func New(conf *config.Config) (s *Server, err error) {
 // The server may also implement background services as required.
 type Server struct {
 	sync.RWMutex
+	dbs         *store.Databases
 	db          *store.Store
 	conf        config.Config
 	srv         *http.Server
@@ -191,8 +194,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("could not shut down http server: %w", err))
 		}
 
-		if err := s.db.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("could not close store: %w", err))
+		if err := s.dbs.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("could not close databases: %w", err))
 		}
 		s.shutdownErr = errors.Join(errs...)
 
