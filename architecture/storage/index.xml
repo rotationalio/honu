@@ -5,7 +5,7 @@
 &lt;li&gt;&lt;strong&gt;UNIQUE&lt;/strong&gt; maps each value to one object. Storing a second object with a value that another object already has is rejected.&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;INDEX&lt;/strong&gt; maps each value to every object that has it. Use it for values that many objects share, such as a country code.&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.&lt;/p&gt;
+&lt;p&gt;Index names follow the same rules as collection names and are case-insensitive: an index created as &lt;code&gt;Country&lt;/code&gt; is stored as &lt;code&gt;country&lt;/code&gt;, and requests for &lt;code&gt;Country&lt;/code&gt; or &lt;code&gt;COUNTRY&lt;/code&gt; find it (see &lt;a href="https://honudb.dev/architecture/databases/#names"&gt;names&lt;/a&gt;). The ID of an index is derived from the collection ID and the canonical index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.&lt;/p&gt;
 &lt;h3 data-hextra-search-id="computing-entries"&gt;Computing entries&lt;span class="hx:absolute hx:-mt-20" id="computing-entries"&gt;&lt;/span&gt;
 &lt;a href="#computing-entries" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;The server computes the entries of every index from the document in the same transaction as each write, so the indexes always match the latest version of each object. Only JSON and msgpack documents can be stored in a collection with indexes.&lt;/p&gt;
 &lt;ul&gt;
@@ -86,7 +86,7 @@
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h3 data-hextra-search-id="managing-indexes"&gt;Managing indexes&lt;span class="hx:absolute hx:-mt-20" id="managing-indexes"&gt;&lt;/span&gt;
-&lt;a href="#managing-indexes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;An index can be added to or dropped from a collection at any time; the Go client&amp;rsquo;s methods for these routes are described in &lt;a href="https://honudb.dev/client/indexes/"&gt;Indexes and Queries&lt;/a&gt;. Each route names the collection and the index by their IDs or their names:&lt;/p&gt;
+&lt;a href="#managing-indexes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;An index can be added to or dropped from a collection at any time; the Go client&amp;rsquo;s methods for these routes are described in &lt;a href="https://honudb.dev/client/indexes/"&gt;Indexes and Queries&lt;/a&gt;. Each route names the database by its name, and the collection and the index by their IDs or their names (see &lt;a href="https://honudb.dev/architecture/databases/#routes"&gt;Databases&lt;/a&gt; for the routes of every resource):&lt;/p&gt;
 &lt;table&gt;
 &lt;thead&gt;
 &lt;tr&gt;
@@ -97,37 +97,37 @@
 &lt;/thead&gt;
 &lt;tbody&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;GET /v1/collections/{collectionID}/indexes&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;GET /v1/db/{db}/clct/{clct}/idx&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;List the indexes of the collection&lt;/td&gt;
 &lt;td&gt;200 with the indexes&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/db/{db}/clct/{clct}/idx&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Create an index and fill it from the stored objects&lt;/td&gt;
 &lt;td&gt;201 with the index&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;GET /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;GET /v1/db/{db}/clct/{clct}/idx/{idx}&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Retrieve an index&lt;/td&gt;
 &lt;td&gt;200 with the index&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;PUT /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;PUT /v1/db/{db}/clct/{clct}/idx/{idx}&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Check an update to an index&lt;/td&gt;
 &lt;td&gt;200 with the index&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;DELETE /v1/collections/{collectionID}/indexes/{indexID}&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;DELETE /v1/db/{db}/clct/{clct}/idx/{idx}&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Drop an index&lt;/td&gt;
 &lt;td&gt;204&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes/{indexID}/reindex&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/db/{db}/clct/{clct}/idx/{idx}/reindex&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Rebuild an index&lt;/td&gt;
 &lt;td&gt;204&lt;/td&gt;
 &lt;/tr&gt;
 &lt;tr&gt;
-&lt;td&gt;&lt;code&gt;POST /v1/collections/{collectionID}/indexes/reindex&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;POST /v1/db/{db}/clct/{clct}/idx/reindex&lt;/code&gt;&lt;/td&gt;
 &lt;td&gt;Rebuild every index of the collection&lt;/td&gt;
 &lt;td&gt;204&lt;/td&gt;
 &lt;/tr&gt;
@@ -148,7 +148,7 @@ data-copied-label="Copied!"
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;p&gt;Creating an index writes a new version of the collection metadata and backfills the index: it computes the entries of the latest live version of every object in the collection. If any object cannot be indexed, the index is not created and nothing of it remains. The reply names the index and the object, with the status of a &lt;a href="#rejected-writes"&gt;rejected write&lt;/a&gt;: 409 if two objects have the same value of a UNIQUE index, 415 if a document is not JSON or msgpack, or 422 if a value cannot be converted to the field type.&lt;/p&gt;
-&lt;p&gt;The backfill runs in the database&amp;rsquo;s single write transaction, so writes to every collection wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.&lt;/p&gt;
+&lt;p&gt;The backfill runs in the database&amp;rsquo;s single write transaction, so writes to every collection of the database wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Update.&lt;/strong&gt; The ID, name, type, field, and ref of an index cannot be changed, and an index has no other attributes, so an update changes nothing. It replies with the stored index if the body matches it, and with 400 Bad Request listing each attribute that differs otherwise. Attributes left out of the body are not compared. To change an index, drop it and create a new one.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Drop.&lt;/strong&gt; Dropping an index writes a new version of the collection metadata without the index and deletes its entries. Later writes no longer maintain it, and a new index can be created with its name.&lt;/p&gt;
 &lt;p&gt;&lt;strong&gt;Reindex.&lt;/strong&gt; Rebuilding an index empties it and backfills it again from the stored documents, without changing the collection metadata. It is for repair, such as an index whose entries were lost, and it holds the write transaction for as long as a backfill does.&lt;/p&gt;
@@ -168,7 +168,7 @@ data-copied-label="Copied!"
 &lt;h3 data-hextra-search-id="queries"&gt;Queries&lt;span class="hx:absolute hx:-mt-20" id="queries"&gt;&lt;/span&gt;
 &lt;a href="#queries" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;A query streams the objects that match a value of one index, in index order: by value, then by object ID for objects that share a value. The index is named by its ID or its name:&lt;/p&gt;
 &lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
-&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/collections/{collectionID}/indexes/{indexID}/objects&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/db/{db}/clct/{clct}/idx/{idx}/obj&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
 &lt;button
 class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
 title="Copy code"
@@ -204,10 +204,10 @@ data-copied-label="Copied!"
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;p&gt;Values are written as text in the form of the field type: the string itself, standard base64 for BLOB, canonical strings for ULID and UUID, decimal numbers for INT, UINT, and FLOAT, RFC 3339 for TIME, and &lt;code&gt;true&lt;/code&gt; or &lt;code&gt;false&lt;/code&gt; for BOOL. Percent-encode characters that are not allowed in a query string, such as the &lt;code&gt;+&lt;/code&gt; of a base64 value or a time zone offset.&lt;/p&gt;
-&lt;p&gt;For example, every turtle sighted in Mexico, and every turtle seen during the week of 14 December 2026:&lt;/p&gt;
+&lt;p&gt;For example, every turtle in the &lt;code&gt;reef&lt;/code&gt; database sighted in Mexico, and every turtle seen during the week of 14 December 2026:&lt;/p&gt;
 &lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
-&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/collections/turtles/indexes/country/objects?value=MX
-&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/collections/turtles/indexes/seen/objects?start=2026-12-14T00:00:00Z&amp;amp;end=2026-12-21T00:00:00Z&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/db/reef/clct/turtles/idx/country/obj?value=MX
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;GET /v1/db/reef/clct/turtles/idx/seen/obj?start=2026-12-14T00:00:00Z&amp;amp;end=2026-12-21T00:00:00Z&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
 &lt;button
 class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
 title="Copy code"
