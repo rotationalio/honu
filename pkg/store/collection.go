@@ -571,12 +571,13 @@ func lookupCollection(collections *bbolt.Bucket, identifier any) (meta *metadata
 }
 
 // Returns either an ULID or a name from the specified identifier, returning an error
-// if the identifier is not valid (e.g. zero valued or not a collection name).
+// if the identifier is not valid (e.g. zero valued or not a collection name). A name
+// is returned in its canonical form (see metadata.CanonicalName).
 // NOTE: this method will not return a system collection ID or name.
 func collectionIdentifier(identifier any) (id ulid.ULID, name string, err error) {
 	switch v := identifier.(type) {
 	case string:
-		name = v
+		name = metadata.CanonicalName(v)
 	case ulid.ULID:
 		id = v
 	default:

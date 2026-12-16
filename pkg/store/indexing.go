@@ -83,8 +83,10 @@ func (c *Collection) LookupRange(name string, start, end any) ([]ulid.ULID, erro
 	return bkt.Range(startKey, endKey)
 }
 
-// Returns the index with the name and its entries.
+// Returns the index with the name, which matches without regard to case, and its
+// entries.
 func (c *Collection) openIndex(name string) (*metadata.Index, *index.Bucket, error) {
+	name = metadata.CanonicalName(name)
 	for _, idx := range c.Indexes {
 		if idx.Name == name {
 			bkt, err := c.indexBucket(idx)

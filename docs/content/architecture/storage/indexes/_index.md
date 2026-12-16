@@ -10,7 +10,7 @@ Each index has a name, a type, and a field. The field is a dot path into the doc
 - **UNIQUE** maps each value to one object. Storing a second object with a value that another object already has is rejected.
 - **INDEX** maps each value to every object that has it. Use it for values that many objects share, such as a country code.
 
-The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.
+Index names follow the same rules as collection names and are case-insensitive: an index created as `Country` is stored as `country`, and requests for `Country` or `COUNTRY` find it (see [names](/architecture/databases/#names)). The ID of an index is derived from the collection ID and the canonical index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.
 
 ### Computing entries
 

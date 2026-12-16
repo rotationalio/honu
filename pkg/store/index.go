@@ -53,6 +53,8 @@ func (s *Store) CreateIndex(collection any, idx *metadata.Index) (err error) {
 		return err
 	}
 
+	// Index names are stored in their canonical form.
+	idx.Canonicalize()
 	if _, err = findIndex(prev.Indexes, idx.Name); err == nil {
 		return errors.ValidationError(nil, errors.InvalidField("name", errors.ErrDuplicateIndex))
 	}
@@ -156,7 +158,7 @@ func (s *Store) UpdateIndex(collection, identifier any, index *metadata.Index) (
 		if !index.ID.IsZero() && index.ID != stored.ID {
 			fields = append(fields, errors.InvalidField("id", errors.ErrIndexImmutable))
 		}
-		if index.Name != "" && index.Name != stored.Name {
+		if index.Name != "" && metadata.CanonicalName(index.Name) != stored.Name {
 			fields = append(fields, errors.InvalidField("name", errors.ErrIndexImmutable))
 		}
 		if index.Type != metadata.IndexTypeUnknown && index.Type != stored.Type {

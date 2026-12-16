@@ -143,6 +143,7 @@ func TestCollections(t *testing.T) {
 					err    error
 				}{
 					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, errors.ErrCollectionExists},
+					{"create existing in another case", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "GEESE"}, errors.ErrCollectionExists},
 					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, errors.ErrCreateID},
 					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, errors.ValidationError(nil, errors.InvalidField("name", errors.Fmt("%w: invalid character ' ' at position 3", errors.ErrNameChar)))},
 					{"create invalid fields", http.MethodPost, "/v1/collections", &metadata.Collection{Indexes: []*metadata.Index{{Name: "tag", Type: metadata.BLOOM}}}, errors.ValidationError(nil,
@@ -172,6 +173,23 @@ func TestCollections(t *testing.T) {
 						c.requireError(t, rep, tc.err)
 					})
 				}
+			})
+
+			// Collection names are case-insensitive: the collection is found and updated by
+			// its name in any case, and is always returned with its canonical name.
+			t.Run("CaseInsensitive", func(t *testing.T) {
+				rep := c.do(t, http.MethodGet, "/v1/collections/GEESE", nil)
+				c.requireStatus(t, rep, http.StatusOK)
+				collection := &metadata.Collection{}
+				codec.decode(t, rep.Body, collection)
+				require.Equal(t, "geese", collection.Name, "expected the collection to be returned with its canonical name")
+
+				rep = c.do(t, http.MethodPut, "/v1/collections/Geese", &metadata.Collection{Name: "GEESE", Flags: 2})
+				c.requireStatus(t, rep, http.StatusOK)
+				updated := &metadata.Collection{}
+				codec.decode(t, rep.Body, updated)
+				require.Equal(t, "geese", updated.Name, "expected a name in another case not to be a rename")
+				require.Equal(t, uint8(2), updated.Flags, "expected the update to be applied")
 			})
 		})
 	}

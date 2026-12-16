@@ -262,9 +262,10 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 
 // Creates a new collection with the given name. The collection ID is derived from the
 // name (see CollectionID), so replicas that create the same collection independently
-// agree on its ID. The name is case-sensitive and must be unique within the store. It
+// agree on its ID. The name is case-insensitive and must be unique within the store. It
 // must not contain spaces or punctuation other than underscores and dashes, and cannot
-// start with a number or a dash.
+// start with a number or a dash. The name and the names of the indexes are replaced
+// with their canonical forms (see metadata.CanonicalName), which are stored.
 //
 // If a collection with the same name was dropped, the new collection is written as the
 // next version after the tombstone, so that the creation replicates as a newer version
@@ -294,8 +295,9 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 		return errors.ErrCreateID
 	}
 
-	// The ID is derived from the name, so the index IDs can be derived before the
-	// transaction begins.
+	// Names are stored in their canonical form. The ID is derived from the name, so the
+	// index IDs can be derived before the transaction begins.
+	info.Canonicalize()
 	setIndexIDs(CollectionID(info.Name), info.Indexes)
 
 	var tx *bbolt.Tx
@@ -435,8 +437,9 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	}
 
 	// A rename can only be detected when the collection is identified by its ID; a
-	// lookup by name only finds a collection that has that name.
-	if info.Name != "" && info.Name != prev.Name {
+	// lookup by name only finds a collection that has that name. A name that differs
+	// only in case is the same name.
+	if info.Name != "" && metadata.CanonicalName(info.Name) != prev.Name {
 		return errors.ErrNameImmutable
 	}
 

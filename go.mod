@@ -12,6 +12,7 @@ require (
 	go.rtnl.ai/confire v1.2.0
 	go.rtnl.ai/ulid v1.3.0
 	go.rtnl.ai/x v1.28.0
+	golang.org/x/text v0.45.0
 )
 
 require (

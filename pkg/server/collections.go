@@ -73,11 +73,13 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err e
 	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
 	identifier := parseIdentifier(r.PathValue("collectionID"))
 
-	// Parse the collection metadata from the request body.
+	// Parse the collection metadata from the request body, with its names in canonical
+	// form so that they can be compared with the identifier.
 	collection := &metadata.Collection{}
 	if err = mime.Bind(w, r, collection); err != nil {
 		return err
 	}
+	collection.Canonicalize()
 
 	// Ensure that the URL param is on the collection object if missing or that it matches.
 	switch id := identifier.(type) {
@@ -247,10 +249,11 @@ func (s *Server) Reindex(w http.ResponseWriter, r *http.Request) (err error) {
 	return nil
 }
 
-// Returns a ULID from the path value, otherwise simply returns the path value string.
+// Returns a ULID from the path value, otherwise returns the path value as a name in its
+// canonical form (see metadata.CanonicalName).
 func parseIdentifier(value string) any {
 	if id, err := ulid.Parse(value); err == nil {
 		return id
 	}
-	return value
+	return metadata.CanonicalName(value)
 }
