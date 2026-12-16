@@ -23,6 +23,7 @@ const (
 	TypeAccessControl  = "AccessControl"
 	TypeCollection     = "Collection"
 	TypeCompression    = "Compression"
+	TypeDatabase       = "Database"
 	TypeEncryption     = "Encryption"
 	TypeField          = "Field"
 	TypeIndex          = "Index"
@@ -43,6 +44,7 @@ func init() {
 	framed[metadata.AccessControl](TypeAccessControl)
 	framed[metadata.Collection](TypeCollection)
 	framed[metadata.Compression](TypeCompression)
+	framed[metadata.Database](TypeDatabase)
 	framed[metadata.Encryption](TypeEncryption)
 	framed[metadata.Field](TypeField)
 	framed[metadata.Index](TypeIndex)
@@ -113,6 +115,7 @@ var (
 	publisherID  = ulid.MustParse("01JZ8V1A2B3C4D5E6F7G8H9J0K")
 	indexID      = ulid.MustParse("01JZ8V3N4P5Q6R7S8T9V0W1X2Y")
 	refID        = ulid.MustParse("01JZ8V3Z9Y8X7W6V5T4S3R2Q1P")
+	databaseID   = ulid.MustParse("5FJZAP7ZR45VWHW37SFJ7R8Z8G")
 
 	created  = time.Date(2025, time.September, 16, 12, 0, 0, 0, time.UTC)
 	modified = time.Date(2025, time.October, 31, 17, 21, 32, 123456789, time.UTC)
@@ -137,6 +140,8 @@ func typeVectors() []Vector {
 		{Name: "Encryption-required", Type: TypeEncryption, Value: requiredEncryption(), Description: "encryption with only its required field, the encryption algorithm, set"},
 		{Name: "Compression-full", Type: TypeCompression, Value: fullCompression(), Description: "compression with every field set: the level is a zig-zag varint"},
 		{Name: "Compression-required", Type: TypeCompression, Value: requiredCompression(), Description: "compression with only its required field, the algorithm, set"},
+		{Name: "Database-full", Type: TypeDatabase, Value: fullDatabase(), Description: "a database with every field set"},
+		{Name: "Database-required", Type: TypeDatabase, Value: requiredDatabase(), Description: "a database with only its required fields set; nil structs and empty lists are still encoded"},
 		{Name: "Collection-full", Type: TypeCollection, Value: fullCollection(), Description: "a collection with every field set"},
 		{Name: "Collection-required", Type: TypeCollection, Value: requiredCollection(), Description: "a collection with only its required fields set; nil structs and empty lists are still encoded"},
 		{Name: "Index-full", Type: TypeIndex, Value: fullIndex(), Description: "an index with every field set: the type is a uint8 code and the fields are nested structs"},
@@ -222,6 +227,24 @@ func fullEncryption() *metadata.Encryption {
 
 func fullCompression() *metadata.Compression {
 	return &metadata.Compression{Algorithm: metadata.GZIP, Level: -1}
+}
+
+func fullDatabase() *metadata.Database {
+	return &metadata.Database{
+		ID:           databaseID,
+		Name:         "reef",
+		Version:      &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 3}, Region: region.LKE_US_EAST_1A, Parent: &lamport.Scalar{PID: 8, VID: 2}, Tombstone: true, Created: modified},
+		Owner:        ownerID,
+		Group:        groupID,
+		Permissions:  0o64,
+		ACL:          []*metadata.AccessControl{fullACL()},
+		WriteRegions: region.Regions{region.LKE_US_EAST_1A},
+		Encryption:   fullEncryption(),
+		Compression:  fullCompression(),
+		Flags:        0x01,
+		Created:      created,
+		Modified:     modified,
+	}
 }
 
 func fullCollection() *metadata.Collection {
@@ -320,6 +343,18 @@ func requiredEncryption() *metadata.Encryption {
 
 func requiredCompression() *metadata.Compression {
 	return &metadata.Compression{Algorithm: metadata.BROTLI}
+}
+
+func requiredDatabase() *metadata.Database {
+	return &metadata.Database{
+		ID:       databaseID,
+		Name:     "reef",
+		Version:  &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 1}, Region: region.LKE_US_EAST_1A, Created: created},
+		Owner:    ownerID,
+		Group:    groupID,
+		Created:  created,
+		Modified: created,
+	}
 }
 
 func requiredCollection() *metadata.Collection {

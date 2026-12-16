@@ -111,3 +111,15 @@ func TestIndexIDCaseInsensitive(t *testing.T) {
 	require.Equal(t, store.IndexID(turtles, "country"), store.IndexID(turtles, "COUNTRY"), "expected index names that differ only in case to derive the same ID")
 	require.NotEqual(t, store.IndexID(turtles, "country"), store.IndexID(store.CollectionID("ducks"), "country"), "expected the same index name in different collections to derive different IDs")
 }
+
+// Database IDs are derived like collection IDs: from the canonical name, outside the
+// system ID range. The ID of the reef database is the example on the databases page of
+// the documentation, so it must never change.
+func TestDatabaseID(t *testing.T) {
+	reef := store.DatabaseID("reef")
+	require.Equal(t, "5FJZAP7ZR45VWHW37SFJ7R8Z8G", reef.String(), "expected the derived ID of the reef database never to change")
+	require.Equal(t, reef, store.DatabaseID("REEF"), "expected database names that differ only in case to derive the same ID")
+	require.Equal(t, store.CollectionID("reef"), reef, "expected database IDs to be derived in the same way as collection IDs")
+	require.NotZero(t, reef[0]&0x80, "expected the top bit of the database ID to be set")
+	require.False(t, bytes.HasPrefix(reef[:], store.SystemPrefix[:]), "expected the database ID to be outside the system ID range")
+}

@@ -39,8 +39,8 @@ func TestCollection(t *testing.T) {
 	t.Run("Reuse", testCase.TestReuse)
 }
 
-// Every collection and index golden vector round trips through msgpack without loss,
-// so a msgpack client receives the same values as a lani or JSON client.
+// Every database, collection, and index golden vector round trips through msgpack
+// without loss, so a msgpack client receives the same values as a lani or JSON client.
 func TestMsgpackGoldenVectors(t *testing.T) {
 	tests := 0
 	for _, vector := range golden.Vectors() {
@@ -50,6 +50,8 @@ func TestMsgpackGoldenVectors(t *testing.T) {
 			in, out = vector.Value.(*metadata.Collection), &metadata.Collection{}
 		case golden.TypeIndex:
 			in, out = vector.Value.(*metadata.Index), &metadata.Index{}
+		case golden.TypeDatabase:
+			in, out = vector.Value.(*metadata.Database), &metadata.Database{}
 		default:
 			continue
 		}
@@ -65,5 +67,5 @@ func TestMsgpackGoldenVectors(t *testing.T) {
 			require.Equal(t, in, out, "the vector must round trip through msgpack without loss")
 		})
 	}
-	require.NotZero(t, tests, "expected collection and index golden vectors to test")
+	require.NotZero(t, tests, "expected database, collection, and index golden vectors to test")
 }

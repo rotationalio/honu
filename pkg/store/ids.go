@@ -23,6 +23,22 @@ import (
 // IDs are stored on disk and exchanged between replicas, so this derivation must
 // never change.
 func CollectionID(name string) (id ulid.ULID) {
+	return nameID(name)
+}
+
+// DatabaseID derives the ID of a database from its name in the same way as
+// CollectionID, so that replicas that create a database with the same name
+// independently agree on its ID. Database names are case-insensitive. The ID is the key
+// of the database's record in the databases collection of the system database.
+//
+// IDs are stored on disk and exchanged between replicas, so this derivation must
+// never change.
+func DatabaseID(name string) (id ulid.ULID) {
+	return nameID(name)
+}
+
+// Derives an ID from the canonical form of a name, as described by CollectionID.
+func nameID(name string) (id ulid.ULID) {
 	h1, h2 := murmur3.StringSum128(metadata.CanonicalName(name))
 	binary.BigEndian.PutUint64(id[:8], h1)
 	binary.BigEndian.PutUint64(id[8:], h2)

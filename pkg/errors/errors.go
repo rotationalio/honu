@@ -90,12 +90,13 @@ var (
 	ErrIterReleased = Status(http.StatusGone, "iterator has been released")
 )
 
-// Name validation errors (for collections and other restricted objects)
+// Name validation errors (for databases, collections, and other restricted objects)
 var (
 	ErrInvalidName    = Status(http.StatusBadRequest, "identifier names must be alphanumeric or contain underscores and dashes")
 	ErrEmptyName      = Status(http.StatusBadRequest, "identifier names cannot be empty")
 	ErrNameChar       = Status(http.StatusBadRequest, "identifier names cannot contain spaces or punctuation")
 	ErrNameDigitStart = Status(http.StatusBadRequest, "identifier names cannot start with a digit")
+	ErrReservedName   = Status(http.StatusBadRequest, "identifier name is reserved by the system")
 )
 
 // In is a helper function to check if an error is in a list of errors.
