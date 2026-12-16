@@ -69,7 +69,13 @@ func (c *Collection) Index(identifier any) (*metadata.Index, error) {
 }
 
 // Returns the index with the ID (a ulid.ULID) or the name (a string), or ErrNoIndex.
+// Index names are stored in their canonical form, so a name matches without regard to
+// case.
 func findIndex(indexes []*metadata.Index, identifier any) (*metadata.Index, error) {
+	if name, ok := identifier.(string); ok {
+		identifier = metadata.CanonicalName(name)
+	}
+
 	for _, idx := range indexes {
 		switch v := identifier.(type) {
 		case ulid.ULID:

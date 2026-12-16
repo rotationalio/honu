@@ -492,6 +492,67 @@ func TestModifyCollection(t *testing.T) {
 	})
 }
 
+// Collection and index names are case-insensitive: they are stored in their canonical
+// form, and every lookup by name finds them in any case.
+func TestCanonicalNames(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	reef := &metadata.Collection{Name: "Reef", Indexes: []*metadata.Index{
+		{Name: "Tag", Type: metadata.UNIQUE, Field: &metadata.Field{Name: "tag", Type: metadata.StringField}},
+	}}
+	require.NoError(t, db.New(reef), "could not create the collection")
+	require.Equal(t, "reef", reef.Name, "expected the collection to be stored with its canonical name")
+	require.Equal(t, store.CollectionID("reef"), reef.ID, "expected the ID to be derived from the canonical name")
+	require.Equal(t, "tag", reef.Indexes[0].Name, "expected the declared index to be stored with its canonical name")
+	require.Equal(t, store.IndexID(reef.ID, "tag"), reef.Indexes[0].ID, "expected the index ID to be derived from the canonical name")
+
+	t.Run("Lookup", func(t *testing.T) {
+		for _, name := range []string{"reef", "Reef", "REEF"} {
+			c, err := db.Collection(name)
+			require.NoError(t, err, "expected the collection to be found by %q", name)
+			require.Equal(t, "reef", c.Name, "expected the lookup by %q to return the canonical name", name)
+
+			exists, err := db.Has(name)
+			require.NoError(t, err, "could not check for the collection by %q", name)
+			require.True(t, exists, "expected the collection to exist by %q", name)
+		}
+	})
+
+	t.Run("CreateExisting", func(t *testing.T) {
+		require.ErrorIs(t, db.New(&metadata.Collection{Name: "REEF"}), errors.ErrCollectionExists, "expected a name in another case to be the existing collection")
+	})
+
+	t.Run("ModifySameName", func(t *testing.T) {
+		require.NoError(t, db.Modify(&metadata.Collection{ID: reef.ID, Name: "REEF", Flags: 1}), "expected a name in another case not to be a rename")
+		c, err := db.Collection(reef.ID)
+		require.NoError(t, err, "could not look up the modified collection")
+		require.Equal(t, "reef", c.Name, "expected the modified collection to keep its canonical name")
+	})
+
+	t.Run("Indexes", func(t *testing.T) {
+		country := &metadata.Index{Name: "Country", Type: metadata.INDEX, Field: &metadata.Field{Name: "country", Type: metadata.StringField}}
+		require.NoError(t, db.CreateIndex("REEF", country), "could not create the index")
+		require.Equal(t, "country", country.Name, "expected the index to be stored with its canonical name")
+		require.Equal(t, store.IndexID(reef.ID, "country"), country.ID, "expected the index ID to be derived from the canonical name")
+
+		duplicate := &metadata.Index{Name: "COUNTRY", Type: metadata.INDEX, Field: &metadata.Field{Name: "country", Type: metadata.StringField}}
+		require.ErrorIs(t, db.CreateIndex(reef.ID, duplicate), errors.ErrDuplicateIndex, "expected an index name in another case to be the existing index")
+
+		create(t, db, reef.ID, oid(1), `{"tag": "a", "country": "MX"}`)
+		for _, name := range []string{"country", "Country", "COUNTRY"} {
+			require.Equal(t, ids(oid(1)), lookup(t, db, reef.ID, name, "MX"), "expected the index to be found by %q", name)
+		}
+
+		require.NoError(t, db.UpdateIndex("reef", "COUNTRY", &metadata.Index{Name: "Country"}), "expected an index name in another case not to be a rename")
+		require.NoError(t, db.DropIndex("Reef", "TAG"), "expected the index to be dropped by its name in another case")
+
+		info, err := db.Collection(reef.ID)
+		require.NoError(t, err, "could not look up the collection")
+		require.Len(t, info.Indexes, 1, "expected only the country index to remain")
+		require.Equal(t, "country", info.Indexes[0].Name, "expected the remaining index to be country")
+	})
+}
+
 // The identity of the store opened by openCollectionsStore. These are variables
 // because the x/region package declares its regions as variables.
 var (
@@ -513,12 +574,12 @@ func openStore(t *testing.T, pid lamport.PID, rgn region.Region) *store.Store {
 		PID:    uint32(pid),
 		Region: rgn,
 		Store: config.StoreConfig{
-			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			DataDir:  t.TempDir(),
 			ReadOnly: false,
 		},
 	}
 
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "could not open the store")
 	t.Cleanup(func() { db.Close() })
 	return db
@@ -583,12 +644,12 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 	conf := config.Config{
 		PID:    uint32(testPID),
 		Region: testRegion,
-		Store:  config.StoreConfig{DataPath: path},
+		Store:  config.StoreConfig{DataDir: filepath.Dir(path)},
 	}
 
 	// Create a collection to write to, then close the store so that it can be opened
 	// again in read-only mode.
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, path)
 	require.NoError(t, err, "could not open the writable store")
 	require.NoError(t, db.New(&metadata.Collection{Name: "ducks"}), "could not create the ducks collection")
 
@@ -664,7 +725,7 @@ func TestReadOnlyCollectionWrites(t *testing.T) {
 		roconf := conf
 		roconf.Store.ReadOnly = true
 
-		rodb, err := store.Open(&roconf)
+		rodb, err := store.Open(&roconf, path)
 		require.NoError(t, err, "could not open the store in read-only mode")
 		defer rodb.Close()
 

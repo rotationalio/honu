@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/x/dsn"
 )
 
@@ -73,6 +74,13 @@ func checkDSN(d *dsn.DSN) (err error) {
 
 	if d.Driver != "" {
 		return fmt.Errorf("%w: %q", ErrUnknownDriver, d.Driver)
+	}
+
+	// The path of the DSN is the name of its database, if it has one.
+	if d.Path != "" {
+		if err = metadata.ValidateName(d.Path); err != nil {
+			return fmt.Errorf("%w: database %q: %w", ErrInvalidDSN, d.Path, err)
+		}
 	}
 
 	var mode TLSMode

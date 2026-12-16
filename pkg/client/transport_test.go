@@ -234,10 +234,10 @@ func otherHostname(cert *x509.Certificate) {
 	cert.IPAddresses = nil
 }
 
-// Returns the DSN of a test server with the TLS mode.
+// Returns the DSN of a test server with the TLS mode, which names the reef database.
 func dsnFor(srv *httptest.Server, mode client.TLSMode) string {
 	u, _ := url.Parse(srv.URL)
-	return "honu://" + u.Host + "?tlsmode=" + string(mode)
+	return "honu://" + u.Host + "/reef?tlsmode=" + string(mode)
 }
 
 // Starts a test server that, like the Honu server, accepts HTTP/1.1 and HTTP/2, in

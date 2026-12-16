@@ -110,7 +110,7 @@ func TestErrorReplies(t *testing.T) {
 			cli, err := client.New(dsnFor(srv, client.TLSDisable), client.WithFormat(tc.format))
 			require.NoError(t, err, "could not create the client")
 
-			err = cli.(*client.APIv1).Delete(t.Context(), "/v1/collections/ducks")
+			err = cli.(*client.APIv1).Delete(t.Context(), "/v1/db/reef/clct/ducks")
 			require.Equal(t, tc.format.String(), accepted, "expected a request without a reply to accept the client's format")
 
 			serr := &errors.StatusError{}
@@ -146,7 +146,7 @@ func TestUnexpectedContentType(t *testing.T) {
 			cli, err := client.New(dsnFor(srv, client.TLSDisable))
 			require.NoError(t, err, "could not create the client")
 
-			err = cli.(*client.APIv1).Retrieve(t.Context(), "/v1/collections/ducks", tc.value)
+			err = cli.(*client.APIv1).Retrieve(t.Context(), "/v1/db/reef/clct/ducks", tc.value)
 			require.ErrorIs(t, err, client.ErrUnexpectedContentType, "expected the content type to be rejected")
 		})
 	}

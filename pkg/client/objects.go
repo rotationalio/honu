@@ -87,8 +87,13 @@ func (s ObjectState) String() string {
 // the ID of a live object returns a 409 *errors.StatusError; creating one with the ID of a
 // deleted or destroyed object recreates it.
 func (s *APIv1) CreateObject(ctx context.Context, collectionID string, obj *Object) (out *metadata.Metadata, err error) {
+	var path string
+	if path, err = s.objectsPath(collectionID); err != nil {
+		return nil, err
+	}
+
 	var req *http.Request
-	if req, err = s.newObjectRequest(ctx, http.MethodPost, objectsPath(collectionID), obj); err != nil {
+	if req, err = s.newObjectRequest(ctx, http.MethodPost, path, obj); err != nil {
 		return nil, err
 	}
 
@@ -107,8 +112,13 @@ func (s *APIv1) CreateObject(ctx context.Context, collectionID string, obj *Obje
 // never been stored, without reading its document. Since the replica replies without
 // a body, an object in a collection that does not exist is reported as not found.
 func (s *APIv1) ObjectExists(ctx context.Context, collectionID string, objectID ulid.ULID) (_ ObjectState, err error) {
+	var path string
+	if path, err = s.objectPath(collectionID, objectID); err != nil {
+		return ObjectNotFound, err
+	}
+
 	var req *http.Request
-	if req, err = s.NewRequest(ctx, http.MethodHead, objectPath(collectionID, objectID), nil, nil); err != nil {
+	if req, err = s.NewRequest(ctx, http.MethodHead, path, nil, nil); err != nil {
 		return ObjectNotFound, err
 	}
 
@@ -133,14 +143,24 @@ func (s *APIv1) ObjectExists(ctx context.Context, collectionID string, objectID 
 // document. The error is a 404 *errors.StatusError if the object has never been stored and
 // a 410 if it was deleted or destroyed.
 func (s *APIv1) RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID) (_ *Object, err error) {
-	return s.retrieveObject(ctx, objectPath(collectionID, objectID))
+	var path string
+	if path, err = s.objectPath(collectionID, objectID); err != nil {
+		return nil, err
+	}
+
+	return s.retrieveObject(ctx, path)
 }
 
 // RetrieveMetadata returns the metadata of the latest version of the object, without
 // its document. The errors are the same as for RetrieveObject.
 func (s *APIv1) RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID) (out *metadata.Metadata, err error) {
+	var path string
+	if path, err = s.objectPath(collectionID, objectID); err != nil {
+		return nil, err
+	}
+
 	out = &metadata.Metadata{}
-	if err = s.Retrieve(ctx, objectPath(collectionID, objectID)+"/metadata", out); err != nil {
+	if err = s.Retrieve(ctx, path+"/meta", out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -159,8 +179,13 @@ func (s *APIv1) UpdateObject(ctx context.Context, collectionID string, obj *Obje
 		return nil, ErrMissingObjectID
 	}
 
+	var path string
+	if path, err = s.objectPath(collectionID, obj.Metadata.ObjectID); err != nil {
+		return nil, err
+	}
+
 	var req *http.Request
-	if req, err = s.newObjectRequest(ctx, http.MethodPut, objectPath(collectionID, obj.Metadata.ObjectID), obj); err != nil {
+	if req, err = s.newObjectRequest(ctx, http.MethodPut, path, obj); err != nil {
 		return nil, err
 	}
 
@@ -215,7 +240,16 @@ func (s *APIv1) ListObjects(ctx context.Context, collectionID string, opts *List
 			params.Set("destroyed", "true")
 		}
 	}
-	return s.streamObjects(ctx, objectsPath(collectionID), &params)
+
+	var (
+		path string
+		err  error
+	)
+	if path, err = s.objectsPath(collectionID); err != nil {
+		return errSeq(err)
+	}
+
+	return s.streamObjects(ctx, path, &params)
 }
 
 // ListVersions returns an iterator over every stored version of the object, from the
@@ -223,14 +257,27 @@ func (s *APIv1) ListObjects(ctx context.Context, collectionID string, opts *List
 // has only its destroy marker. The iteration is the same as for ListObjects, and ends
 // with a 404 *errors.StatusError if the object has never been stored.
 func (s *APIv1) ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error] {
-	return s.streamObjects(ctx, versionsPath(collectionID, objectID), nil)
+	var (
+		path string
+		err  error
+	)
+	if path, err = s.versionsPath(collectionID, objectID); err != nil {
+		return errSeq(err)
+	}
+
+	return s.streamObjects(ctx, path, nil)
 }
 
 // RetrieveVersion returns the version of the object, its metadata and its document,
 // even if the version is a tombstone. The error is a 404 *errors.StatusError if the
 // object has never been stored or if the version is not in its history.
 func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (_ *Object, err error) {
-	return s.retrieveObject(ctx, versionsPath(collectionID, objectID)+"/"+version.String())
+	var path string
+	if path, err = s.versionsPath(collectionID, objectID); err != nil {
+		return nil, err
+	}
+
+	return s.retrieveObject(ctx, path+"/"+version.String())
 }
 
 // RestoreVersion writes a new latest version of the object with the document and
@@ -240,9 +287,14 @@ func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, object
 // object has never been stored or if the version is not in its history, and a 400 if
 // the version is a tombstone.
 func (s *APIv1) RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (out *metadata.Metadata, err error) {
+	var path string
+	if path, err = s.versionsPath(collectionID, objectID); err != nil {
+		return nil, err
+	}
+
 	in := &api.RestoreRequest{Version: version.String()}
 	out = &metadata.Metadata{}
-	if err = s.Create(ctx, versionsPath(collectionID, objectID), in, out); err != nil {
+	if err = s.Create(ctx, path, in, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -250,8 +302,13 @@ func (s *APIv1) RestoreVersion(ctx context.Context, collectionID string, objectI
 
 // CountObjects returns the number of live objects in the collection.
 func (s *APIv1) CountObjects(ctx context.Context, collectionID string) (_ uint64, err error) {
+	var path string
+	if path, err = s.collectionPath(collectionID); err != nil {
+		return 0, err
+	}
+
 	out := &api.CountReply{}
-	if err = s.Retrieve(ctx, collectionPath(collectionID)+"/count", out); err != nil {
+	if err = s.Retrieve(ctx, path+"/count", out); err != nil {
 		return 0, err
 	}
 	return out.Count, nil
@@ -365,8 +422,13 @@ func (s *APIv1) streamObjects(ctx context.Context, path string, params *url.Valu
 
 // Deletes or destroys the object.
 func (s *APIv1) deleteObject(ctx context.Context, collectionID string, objectID ulid.ULID, destroy bool) (err error) {
+	var path string
+	if path, err = s.objectPath(collectionID, objectID); err != nil {
+		return err
+	}
+
 	var req *http.Request
-	if req, err = s.NewRequest(ctx, http.MethodDelete, objectPath(collectionID, objectID), nil, nil); err != nil {
+	if req, err = s.NewRequest(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return err
 	}
 
@@ -395,16 +457,32 @@ func newObject(stored object.Object) (obj *Object, err error) {
 }
 
 // Returns the path of the objects of the collection with the ID or name.
-func objectsPath(collectionID string) string {
-	return collectionPath(collectionID) + "/objects"
+func (s *APIv1) objectsPath(collectionID string) (path string, err error) {
+	if path, err = s.collectionPath(collectionID); err != nil {
+		return "", err
+	}
+	return path + "/obj", nil
 }
 
 // Returns the path of the object in the collection with the ID or name.
-func objectPath(collectionID string, objectID ulid.ULID) string {
-	return objectsPath(collectionID) + "/" + objectID.String()
+func (s *APIv1) objectPath(collectionID string, objectID ulid.ULID) (path string, err error) {
+	if path, err = s.objectsPath(collectionID); err != nil {
+		return "", err
+	}
+	return path + "/" + objectID.String(), nil
 }
 
 // Returns the path of the versions of the object in the collection with the ID or name.
-func versionsPath(collectionID string, objectID ulid.ULID) string {
-	return objectPath(collectionID, objectID) + "/versions"
+func (s *APIv1) versionsPath(collectionID string, objectID ulid.ULID) (path string, err error) {
+	if path, err = s.objectPath(collectionID, objectID); err != nil {
+		return "", err
+	}
+	return path + "/ver", nil
+}
+
+// Returns an iterator that yields only the error, for a list that cannot be requested.
+func errSeq(err error) iter.Seq2[*Object, error] {
+	return func(yield func(*Object, error) bool) {
+		yield(nil, err)
+	}
 }

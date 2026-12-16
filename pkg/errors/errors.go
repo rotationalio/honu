@@ -27,6 +27,8 @@ var (
 	ErrRestoreTombstone     = Status(http.StatusBadRequest, "cannot restore a version that deleted the object")
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
 	ErrCollectionExists     = Status(http.StatusConflict, "collection with specified name already exists")
+	ErrDatabaseNotFound     = Status(http.StatusNotFound, "database with specified name does not exist")
+	ErrDatabaseExists       = Status(http.StatusConflict, "database with specified name already exists")
 	ErrCollectionIdentifier = Status(http.StatusBadRequest, "collection identifier must be a name or ULID")
 	ErrRepairCollection     = Status(http.StatusInternalServerError, "collection is malformed or incorrectly initialized requiring repair")
 	ErrNotSupported         = Status(http.StatusNotImplemented, "operation not supported")
@@ -90,12 +92,13 @@ var (
 	ErrIterReleased = Status(http.StatusGone, "iterator has been released")
 )
 
-// Name validation errors (for collections and other restricted objects)
+// Name validation errors (for databases, collections, and other restricted objects)
 var (
 	ErrInvalidName    = Status(http.StatusBadRequest, "identifier names must be alphanumeric or contain underscores and dashes")
 	ErrEmptyName      = Status(http.StatusBadRequest, "identifier names cannot be empty")
 	ErrNameChar       = Status(http.StatusBadRequest, "identifier names cannot contain spaces or punctuation")
 	ErrNameDigitStart = Status(http.StatusBadRequest, "identifier names cannot start with a digit")
+	ErrReservedName   = Status(http.StatusBadRequest, "identifier name is reserved by the system")
 )
 
 // In is a helper function to check if an error is in a list of errors.

@@ -57,6 +57,17 @@ func (c *Collection) String() string {
 	return c.ID.String()
 }
 
+// Canonicalize replaces the name of the collection and the names of its indexes with
+// their canonical forms (see CanonicalName), which is how they are stored.
+func (c *Collection) Canonicalize() {
+	c.Name = CanonicalName(c.Name)
+	for _, idx := range c.Indexes {
+		if idx != nil {
+			idx.Canonicalize()
+		}
+	}
+}
+
 // Returns true if the collection version is a tombstone, e.g. the collection was dropped.
 func (c *Collection) IsTombstone() bool {
 	return c.Version != nil && c.Version.Tombstone
@@ -86,11 +97,13 @@ func (c *Collection) Validate() (err error) {
 			fields = append(fields, field.SubfieldArray("indexes", i))
 		}
 
-		// An empty or invalid name is already reported by the index.
-		if _, ok := names[idx.Name]; ok && idx.Name != "" {
+		// An empty or invalid name is already reported by the index. Names that differ
+		// only in case are the same name.
+		name := CanonicalName(idx.Name)
+		if _, ok := names[name]; ok && name != "" {
 			fields = append(fields, errors.InvalidField("name", errors.ErrDuplicateIndex).SubfieldArray("indexes", i))
 		}
-		names[idx.Name] = struct{}{}
+		names[name] = struct{}{}
 	}
 
 	if c.Encryption != nil {

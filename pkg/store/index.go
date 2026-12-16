@@ -41,7 +41,7 @@ func (s *Store) CreateIndex(collection any, idx *metadata.Index) (err error) {
 	}
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -53,6 +53,8 @@ func (s *Store) CreateIndex(collection any, idx *metadata.Index) (err error) {
 		return err
 	}
 
+	// Index names are stored in their canonical form.
+	idx.Canonicalize()
 	if _, err = findIndex(prev.Indexes, idx.Name); err == nil {
 		return errors.ValidationError(nil, errors.InvalidField("name", errors.ErrDuplicateIndex))
 	}
@@ -87,7 +89,7 @@ func (s *Store) DropIndex(collection, index any) (err error) {
 	}
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -141,41 +143,45 @@ func (s *Store) UpdateIndex(collection, identifier any, index *metadata.Index) (
 		return errors.ValidationError(nil, errors.MissingField("index"))
 	}
 
-	return s.db.View(func(tx *bbolt.Tx) (err error) {
-		var info *metadata.Collection
-		if info, err = lookupCollection(tx.Bucket(SystemCollections[:]), collection); err != nil {
-			return err
-		}
+	var tx *bbolt.Tx
+	if tx, err = s.begin(false); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
 
-		var stored *metadata.Index
-		if stored, err = findIndex(info.Indexes, identifier); err != nil {
-			return err
-		}
+	var info *metadata.Collection
+	if info, err = lookupCollection(tx.Bucket(SystemCollections[:]), collection); err != nil {
+		return err
+	}
 
-		var fields []*errors.FieldError
-		if !index.ID.IsZero() && index.ID != stored.ID {
-			fields = append(fields, errors.InvalidField("id", errors.ErrIndexImmutable))
-		}
-		if index.Name != "" && index.Name != stored.Name {
-			fields = append(fields, errors.InvalidField("name", errors.ErrIndexImmutable))
-		}
-		if index.Type != metadata.IndexTypeUnknown && index.Type != stored.Type {
-			fields = append(fields, errors.InvalidField("type", errors.ErrIndexImmutable))
-		}
-		if index.Field != nil && !sameField(index.Field, stored.Field) {
-			fields = append(fields, errors.InvalidField("field", errors.ErrIndexImmutable))
-		}
-		if index.Ref != nil && !sameField(index.Ref, stored.Ref) {
-			fields = append(fields, errors.InvalidField("ref", errors.ErrIndexImmutable))
-		}
+	var stored *metadata.Index
+	if stored, err = findIndex(info.Indexes, identifier); err != nil {
+		return err
+	}
 
-		if len(fields) > 0 {
-			return errors.ValidationError(nil, fields...)
-		}
+	var fields []*errors.FieldError
+	if !index.ID.IsZero() && index.ID != stored.ID {
+		fields = append(fields, errors.InvalidField("id", errors.ErrIndexImmutable))
+	}
+	if index.Name != "" && metadata.CanonicalName(index.Name) != stored.Name {
+		fields = append(fields, errors.InvalidField("name", errors.ErrIndexImmutable))
+	}
+	if index.Type != metadata.IndexTypeUnknown && index.Type != stored.Type {
+		fields = append(fields, errors.InvalidField("type", errors.ErrIndexImmutable))
+	}
+	if index.Field != nil && !sameField(index.Field, stored.Field) {
+		fields = append(fields, errors.InvalidField("field", errors.ErrIndexImmutable))
+	}
+	if index.Ref != nil && !sameField(index.Ref, stored.Ref) {
+		fields = append(fields, errors.InvalidField("ref", errors.ErrIndexImmutable))
+	}
 
-		*index = *stored
-		return nil
-	})
+	if len(fields) > 0 {
+		return errors.ValidationError(nil, fields...)
+	}
+
+	*index = *stored
+	return nil
 }
 
 // Reindex rebuilds an index, identified by its ID or name, of an existing collection,
@@ -191,7 +197,7 @@ func (s *Store) Reindex(collection, index any) (err error) {
 	}
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()

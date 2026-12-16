@@ -165,6 +165,12 @@ func (o *Index) ReadFrom(r io.Reader) (int64, error) {
 	return lani.ReadFrom(r, o)
 }
 
+// Canonicalize replaces the name of the index with its canonical form (see
+// CanonicalName), which is how it is stored.
+func (o *Index) Canonicalize() {
+	o.Name = CanonicalName(o.Name)
+}
+
 // Validate returns ValidationErrors that list every field of the index that prevents
 // it from being created: a name that is not a valid identifier (see ValidateName), a
 // type other than UNIQUE or INDEX, or a field that does not have a dot path name and a

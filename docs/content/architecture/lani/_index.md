@@ -284,6 +284,26 @@ The level must be in the range of the algorithm, or the collection is rejected:
 
 For `GZIP`, `ZLIB`, and `DEFLATE`, −2 is Huffman coding only, −1 is the default level, and 0 is no compression. For the other algorithms with levels, 0 is the default level. A level that is left out of the JSON is 0.
 
+### Database
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | ID | `id` | ULID |
+| 2 | Name | `name` | string |
+| 3 | Version | `version` | nested [Version](#version) |
+| 4 | Owner | `owner` | ULID |
+| 5 | Group | `group` | ULID |
+| 6 | Permissions | `permissions` | uint8 |
+| 7 | ACL | `acl` | list of nested [AccessControl](#accesscontrol) |
+| 8 | WriteRegions | `write_regions` | list of regions |
+| 9 | Encryption | `encryption` | nested [Encryption](#encryption) |
+| 10 | Compression | `compression` | nested [Compression](#compression) |
+| 11 | Flags | `flags` | uint8 |
+| 12 | Created | `created` | time |
+| 13 | Modified | `modified` | time |
+
+A database has the fields of a [Collection](#collection), in the same order, without the publisher, the schema, and the indexes. Its encryption and compression are the defaults for its new collections (see [Databases](/architecture/databases/#database-metadata)).
+
 ### Collection
 
 | # | Field | JSON | Encoding |

@@ -33,13 +33,13 @@ func TestCollections(t *testing.T) {
 			var created *metadata.Collection
 
 			t.Run("ListEmpty", func(t *testing.T) {
-				rep := c.do(t, http.MethodGet, "/v1/collections", nil)
+				rep := c.do(t, http.MethodGet, clctPath, nil)
 				c.requireStatus(t, rep, http.StatusOK)
 				require.Empty(t, codec.decodeList(t, rep.Body), "expected a new server to have no collections")
 			})
 
 			t.Run("Create", func(t *testing.T) {
-				rep := c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "ducks", Flags: 1})
+				rep := c.do(t, http.MethodPost, clctPath, &metadata.Collection{Name: "ducks", Flags: 1})
 				c.requireStatus(t, rep, http.StatusCreated)
 
 				created = &metadata.Collection{}
@@ -52,7 +52,7 @@ func TestCollections(t *testing.T) {
 			})
 
 			t.Run("Retrieve", func(t *testing.T) {
-				for _, path := range []string{"/v1/collections/" + created.ID.String(), "/v1/collections/ducks"} {
+				for _, path := range []string{clctPath + "/" + created.ID.String(), clctPath + "/ducks"} {
 					rep := c.do(t, http.MethodGet, path, nil)
 					c.requireStatus(t, rep, http.StatusOK)
 
@@ -67,7 +67,7 @@ func TestCollections(t *testing.T) {
 				// Update by name, then by ID, so that both forms of the route are used
 				// and the second update follows the first.
 				parent := created.Version.Scalar
-				for i, path := range []string{"/v1/collections/ducks", "/v1/collections/" + created.ID.String()} {
+				for i, path := range []string{clctPath + "/ducks", clctPath + "/" + created.ID.String()} {
 					flags := uint8(i + 2)
 					rep := c.do(t, http.MethodPut, path, &metadata.Collection{Flags: flags})
 					c.requireStatus(t, rep, http.StatusOK)
@@ -85,7 +85,7 @@ func TestCollections(t *testing.T) {
 					require.True(t, updated.Version.Scalar.After(&parent), "expected the update by %s to be a later version", path)
 
 					retrieved := &metadata.Collection{}
-					rep = c.do(t, http.MethodGet, "/v1/collections/ducks", nil)
+					rep = c.do(t, http.MethodGet, clctPath+"/ducks", nil)
 					c.requireStatus(t, rep, http.StatusOK)
 					codec.decode(t, rep.Body, retrieved)
 					require.Equal(t, updated.Version.Scalar, retrieved.Version.Scalar, "expected the update by %s to be the latest version", path)
@@ -97,10 +97,10 @@ func TestCollections(t *testing.T) {
 			})
 
 			t.Run("List", func(t *testing.T) {
-				rep := c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"})
+				rep := c.do(t, http.MethodPost, clctPath, &metadata.Collection{Name: "geese"})
 				c.requireStatus(t, rep, http.StatusCreated)
 
-				rep = c.do(t, http.MethodGet, "/v1/collections", nil)
+				rep = c.do(t, http.MethodGet, clctPath, nil)
 				c.requireStatus(t, rep, http.StatusOK)
 
 				names := make(map[string]*metadata.Collection)
@@ -114,23 +114,23 @@ func TestCollections(t *testing.T) {
 			})
 
 			t.Run("Delete", func(t *testing.T) {
-				rep := c.do(t, http.MethodDelete, "/v1/collections/ducks?operation=drop", nil)
+				rep := c.do(t, http.MethodDelete, clctPath+"/ducks?operation=drop", nil)
 				c.requireStatus(t, rep, http.StatusNoContent)
 				body, err := io.ReadAll(rep.Body)
 				require.NoError(t, err, "could not read the delete response body")
 				require.Empty(t, body, "expected the delete response to have no body")
 
-				rep = c.do(t, http.MethodGet, "/v1/collections/ducks", nil)
+				rep = c.do(t, http.MethodGet, clctPath+"/ducks", nil)
 				c.requireError(t, rep, errors.ErrNoCollection)
 
-				rep = c.do(t, http.MethodGet, "/v1/collections", nil)
+				rep = c.do(t, http.MethodGet, clctPath, nil)
 				c.requireStatus(t, rep, http.StatusOK)
 				listed := codec.decodeList(t, rep.Body)
 				require.Len(t, listed, 1, "expected the dropped collection not to be listed")
 				require.Equal(t, "geese", listed[0].Name, "expected only the remaining collection to be listed")
 
 				// A dropped collection can be created again with the same name.
-				rep = c.do(t, http.MethodPost, "/v1/collections", &metadata.Collection{Name: "ducks"})
+				rep = c.do(t, http.MethodPost, clctPath, &metadata.Collection{Name: "ducks"})
 				c.requireStatus(t, rep, http.StatusCreated)
 			})
 
@@ -142,24 +142,25 @@ func TestCollections(t *testing.T) {
 					body   *metadata.Collection
 					err    error
 				}{
-					{"create existing", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "geese"}, errors.ErrCollectionExists},
-					{"create with ID", http.MethodPost, "/v1/collections", &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, errors.ErrCreateID},
-					{"create invalid name", http.MethodPost, "/v1/collections", &metadata.Collection{Name: "two words"}, errors.ValidationError(nil, errors.InvalidField("name", errors.Fmt("%w: invalid character ' ' at position 3", errors.ErrNameChar)))},
-					{"create invalid fields", http.MethodPost, "/v1/collections", &metadata.Collection{Indexes: []*metadata.Index{{Name: "tag", Type: metadata.BLOOM}}}, errors.ValidationError(nil,
+					{"create existing", http.MethodPost, clctPath, &metadata.Collection{Name: "geese"}, errors.ErrCollectionExists},
+					{"create existing in another case", http.MethodPost, clctPath, &metadata.Collection{Name: "GEESE"}, errors.ErrCollectionExists},
+					{"create with ID", http.MethodPost, clctPath, &metadata.Collection{ID: ulid.MakeSecure(), Name: "swans"}, errors.ErrCreateID},
+					{"create invalid name", http.MethodPost, clctPath, &metadata.Collection{Name: "two words"}, errors.ValidationError(nil, errors.InvalidField("name", errors.Fmt("%w: invalid character ' ' at position 3", errors.ErrNameChar)))},
+					{"create invalid fields", http.MethodPost, clctPath, &metadata.Collection{Indexes: []*metadata.Index{{Name: "tag", Type: metadata.BLOOM}}}, errors.ValidationError(nil,
 						errors.InvalidField("name", errors.ErrEmptyName),
 						errors.InvalidField("indexes[0].type", errors.ErrIndexType),
 						errors.InvalidField("indexes[0].field", errors.ErrIndexField),
 					)},
-					{"retrieve unknown name", http.MethodGet, "/v1/collections/swans", nil, errors.ErrNoCollection},
-					{"retrieve unknown ID", http.MethodGet, "/v1/collections/" + ulid.MakeSecure().String(), nil, errors.ErrNoCollection},
-					{"rename by name", http.MethodPut, "/v1/collections/geese", &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
-					{"rename by ID", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
-					{"update ID mismatch", http.MethodPut, "/v1/collections/" + store.CollectionID("geese").String(), &metadata.Collection{ID: store.CollectionID("ducks")}, errors.ErrIDMismatch},
-					{"update unknown", http.MethodPut, "/v1/collections/swans", &metadata.Collection{}, errors.ErrNoCollection},
-					{"drop unknown", http.MethodDelete, "/v1/collections/swans?operation=drop", nil, errors.ErrNoCollection},
-					{"truncate", http.MethodDelete, "/v1/collections/geese?operation=truncate", nil, errors.ErrNotImplemented},
-					{"delete without operation", http.MethodDelete, "/v1/collections/geese", nil, errors.Status(http.StatusBadRequest, "missing operation parameter")},
-					{"delete invalid operation", http.MethodDelete, "/v1/collections/geese?operation=shred", nil, errors.Status(http.StatusBadRequest, "invalid operation parameter")},
+					{"retrieve unknown name", http.MethodGet, clctPath + "/swans", nil, errors.ErrNoCollection},
+					{"retrieve unknown ID", http.MethodGet, clctPath + "/" + ulid.MakeSecure().String(), nil, errors.ErrNoCollection},
+					{"rename by name", http.MethodPut, clctPath + "/geese", &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
+					{"rename by ID", http.MethodPut, clctPath + "/" + store.CollectionID("geese").String(), &metadata.Collection{Name: "swans"}, errors.ErrNameImmutable},
+					{"update ID mismatch", http.MethodPut, clctPath + "/" + store.CollectionID("geese").String(), &metadata.Collection{ID: store.CollectionID("ducks")}, errors.ErrIDMismatch},
+					{"update unknown", http.MethodPut, clctPath + "/swans", &metadata.Collection{}, errors.ErrNoCollection},
+					{"drop unknown", http.MethodDelete, clctPath + "/swans?operation=drop", nil, errors.ErrNoCollection},
+					{"truncate", http.MethodDelete, clctPath + "/geese?operation=truncate", nil, errors.ErrNotImplemented},
+					{"delete without operation", http.MethodDelete, clctPath + "/geese", nil, errors.Status(http.StatusBadRequest, "missing operation parameter")},
+					{"delete invalid operation", http.MethodDelete, clctPath + "/geese?operation=shred", nil, errors.Status(http.StatusBadRequest, "invalid operation parameter")},
 				}
 
 				for _, tc := range tests {
@@ -172,6 +173,23 @@ func TestCollections(t *testing.T) {
 						c.requireError(t, rep, tc.err)
 					})
 				}
+			})
+
+			// Collection names are case-insensitive: the collection is found and updated by
+			// its name in any case, and is always returned with its canonical name.
+			t.Run("CaseInsensitive", func(t *testing.T) {
+				rep := c.do(t, http.MethodGet, clctPath+"/GEESE", nil)
+				c.requireStatus(t, rep, http.StatusOK)
+				collection := &metadata.Collection{}
+				codec.decode(t, rep.Body, collection)
+				require.Equal(t, "geese", collection.Name, "expected the collection to be returned with its canonical name")
+
+				rep = c.do(t, http.MethodPut, clctPath+"/Geese", &metadata.Collection{Name: "GEESE", Flags: 2})
+				c.requireStatus(t, rep, http.StatusOK)
+				updated := &metadata.Collection{}
+				codec.decode(t, rep.Body, updated)
+				require.Equal(t, "geese", updated.Name, "expected a name in another case not to be a rename")
+				require.Equal(t, uint8(2), updated.Flags, "expected the update to be applied")
 			})
 		})
 	}
@@ -321,7 +339,7 @@ func TestCreateCollectionJSON(t *testing.T) {
 	// Regression: the encryption algorithms were parsed as compression algorithms.
 	t.Run("Encryption", func(t *testing.T) {
 		body := `{"name": "ducks", "encryption": {"encryption_algorithm": "AES256_GCM", "sealing_algorithm": "RSA_OAEP_SHA512", "signature_algorithm": "HMAC_SHA256"}}`
-		rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(body), header)
+		rep := doRequest(t, srv, http.MethodPost, clctPath, []byte(body), header)
 		requireStatus(t, rep, http.StatusCreated)
 
 		created := &metadata.Collection{}
@@ -336,7 +354,7 @@ func TestCreateCollectionJSON(t *testing.T) {
 			{"name": "email", "type": "UNIQUE", "field": {"name": "email", "type": "STRING"}},
 			{"name": "breed", "type": "INDEX", "field": {"name": "breed", "type": "STRING"}}
 		]}`
-		rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(body), header)
+		rep := doRequest(t, srv, http.MethodPost, clctPath, []byte(body), header)
 		requireStatus(t, rep, http.StatusCreated)
 
 		created := &metadata.Collection{}
@@ -347,11 +365,11 @@ func TestCreateCollectionJSON(t *testing.T) {
 		}
 
 		// Each index has its own bucket, so each one answers queries.
-		objects := "/v1/collections/geese/objects"
+		objects := clctPath + "/geese/obj"
 		doc := []byte(`{"email": "goose@example.com", "breed": "toulouse"}`)
 		requireStatus(t, doRequest(t, srv, http.MethodPost, objects, doc, http.Header{"Content-Type": {"application/json"}}), http.StatusCreated)
-		for _, query := range []string{"email/objects?value=goose@example.com", "breed/objects?value=toulouse"} {
-			rep := doRequest(t, srv, http.MethodGet, "/v1/collections/geese/indexes/"+query, nil, header)
+		for _, query := range []string{"email/obj?value=goose@example.com", "breed/obj?value=toulouse"} {
+			rep := doRequest(t, srv, http.MethodGet, clctPath+"/geese/idx/"+query, nil, header)
 			requireStatus(t, rep, http.StatusOK)
 			require.Contains(t, string(readBody(t, rep)), `"count":1`, "expected the index of %s to hold the object", query)
 		}
@@ -374,7 +392,7 @@ func TestCreateCollectionJSON(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				rep := doRequest(t, srv, http.MethodPost, "/v1/collections", []byte(tc.body), header)
+				rep := doRequest(t, srv, http.MethodPost, clctPath, []byte(tc.body), header)
 				require.Equal(t, http.StatusBadRequest, rep.StatusCode, "expected an invalid %s to be a bad request", tc.name)
 			})
 		}

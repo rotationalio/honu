@@ -37,6 +37,12 @@ type Client interface {
 	Status(context.Context) (*api.StatusReply, error)
 	WaitForReady(context.Context) error
 
+	// Databases
+	ListDatabases(context.Context) ([]*metadata.Database, error)
+	CreateDatabase(context.Context, *metadata.Database) (*metadata.Database, error)
+	RetrieveDatabase(ctx context.Context, name string) (*metadata.Database, error)
+	DropDatabase(ctx context.Context, name string) error
+
 	// Collections
 	ListCollections(context.Context) ([]*metadata.Collection, error)
 	CreateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
@@ -72,8 +78,10 @@ type Client interface {
 }
 
 // New creates a client of the Honu replica described by the DSN, such as
-// honu://localhost:3264?tlsmode=verify (see TLSMode). A DSN that cannot be parsed
-// returns ErrInvalidDSN.
+// honu://localhost:3264/reef?tlsmode=verify (see TLSMode). The path of the DSN names
+// the database whose collections, objects, and indexes the client accesses; a client
+// whose DSN has no database returns ErrNoDatabase from those methods. A DSN that cannot
+// be parsed, or whose path is not a valid database name, returns ErrInvalidDSN.
 func New(uri string, opts ...ClientOption) (_ Client, err error) {
 	var d *dsn.DSN
 	if d, err = dsn.Parse(uri); err != nil {
@@ -88,7 +96,7 @@ func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
 		return nil, err
 	}
 
-	c := &APIv1{dsn: d.Clone(), format: mime.HONU}
+	c := &APIv1{dsn: d.Clone(), database: metadata.CanonicalName(d.Path), format: mime.HONU}
 	if c.tlsMode, err = tlsMode(d); err != nil {
 		return nil, err
 	}
@@ -150,6 +158,7 @@ func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
 // APIv1 implements the v1 Client interface for making requests to a honudb replica.
 type APIv1 struct {
 	dsn       *dsn.DSN        // the dsn that the client was created with
+	database  string          // the canonical name of the database in the dsn, if any
 	tlsMode   TLSMode         // the tls mode of the dsn
 	endpoint  *url.URL        // the base url for all requests
 	client    *http.Client    // used to make http requests to the server

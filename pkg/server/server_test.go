@@ -17,6 +17,7 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/x/region"
 )
 
@@ -28,22 +29,23 @@ const waitTimeout = 5 * time.Second
 // from environment config, as honudb serve starts it, and creates a collection over
 // HTTP; the collection must be stamped with the PID and region from the environment.
 func TestServeFromEnvironment(t *testing.T) {
-	dataPath := filepath.Join(t.TempDir(), "honu-test.db")
+	dataDir := t.TempDir()
 
 	// Every setting that affects the test is set, so that honu settings in the
 	// developer's environment cannot change the result.
 	t.Cleanup(contest.Env{
-		"HONU_PID":             "24",
-		"HONU_REGION":          "gcp-us-east-1b",
-		"HONU_MAINTENANCE":     "false",
-		"HONU_BIND_ADDR":       "127.0.0.1:0",
-		"HONU_LOG_LEVEL":       "error",
-		"HONU_STORE_READONLY":  "false",
-		"HONU_STORE_DATA_PATH": dataPath,
+		"HONU_PID":            "24",
+		"HONU_REGION":         "gcp-us-east-1b",
+		"HONU_MAINTENANCE":    "false",
+		"HONU_BIND_ADDR":      "127.0.0.1:0",
+		"HONU_LOG_LEVEL":      "error",
+		"HONU_STORE_READONLY": "false",
+		"HONU_DATA_DIR":       dataDir,
 	}.Set())
 
 	srv, err := New(nil)
 	require.NoError(t, err, "could not create the server from environment config")
+	require.NoError(t, srv.dbs.Create(&metadata.Database{Name: testDatabase}), "could not create the test database")
 
 	// The test uses its own client so that it can close every connection that the
 	// client opened before the server shuts down (see below).
@@ -56,7 +58,7 @@ func TestServeFromEnvironment(t *testing.T) {
 	body, err := json.Marshal(&metadata.Collection{Name: "ducks"})
 	require.NoError(t, err, "could not marshal the collection request")
 
-	rep, err := client.Post(srv.URL()+"/v1/collections", "application/json", bytes.NewReader(body))
+	rep, err := client.Post(srv.URL()+clctPath, "application/json", bytes.NewReader(body))
 	require.NoError(t, err, "expected the server to respond to the create collection request")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the collection to be created")
@@ -81,7 +83,7 @@ func TestServeFromEnvironment(t *testing.T) {
 	defer cancel()
 	require.NoError(t, srv.Shutdown(ctx), "expected the server to shut down without error")
 	requireServeReturns(t, served)
-	requireStoreClosed(t, dataPath)
+	requireStoreClosed(t, systemPath(dataDir))
 }
 
 func TestShutdown(t *testing.T) {
@@ -93,7 +95,7 @@ func TestShutdown(t *testing.T) {
 	require.NoError(t, srv.Shutdown(ctx), "expected the server to shut down without error")
 
 	requireServeReturns(t, served)
-	requireStoreClosed(t, conf.Store.DataPath)
+	requireStoreClosed(t, systemPath(conf.Store.DataDir))
 
 	// Only the first call shuts down the server; a second call must not close the
 	// store again and returns the result of the first call.
@@ -113,10 +115,16 @@ func TestShutdownSignal(t *testing.T) {
 			require.NoError(t, syscall.Kill(os.Getpid(), sig), "could not send %s to the test process", sig)
 
 			requireServeReturns(t, served)
-			requireStoreClosed(t, conf.Store.DataPath)
+			requireStoreClosed(t, systemPath(conf.Store.DataDir))
 		})
 	}
 }
+
+// The database that newServer creates for the tests, and the path of its collections.
+const (
+	testDatabase = "reef"
+	clctPath     = "/v1/db/" + testDatabase + "/clct"
+)
 
 // Creates a server that listens on a random local port and stores its data in a
 // temporary directory. The server is shut down when the test ends if it is still
@@ -127,6 +135,9 @@ func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Conf
 
 	srv, err := New(&conf)
 	require.NoError(t, err, "could not create the server")
+	if !conf.Store.ReadOnly {
+		require.NoError(t, srv.dbs.Create(&metadata.Database{Name: testDatabase}), "could not create the test database")
+	}
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
@@ -151,7 +162,7 @@ func testConfig(t *testing.T, opts ...func(*config.Config)) config.Config {
 		WriteTimeout: waitTimeout,
 		IdleTimeout:  waitTimeout,
 		Store: config.StoreConfig{
-			DataPath: filepath.Join(t.TempDir(), "honu-test.db"),
+			DataDir: t.TempDir(),
 		},
 	}
 
@@ -193,6 +204,19 @@ func requireServeReturns(t *testing.T, served <-chan error) {
 	case <-time.After(waitTimeout):
 		require.Fail(t, "expected Serve to return after the server shut down")
 	}
+}
+
+// Returns the store of the test database of the server.
+func testStore(t *testing.T, srv *Server) *store.Store {
+	t.Helper()
+	db, err := srv.dbs.Get(testDatabase)
+	require.NoError(t, err, "could not get the store of the test database")
+	return db
+}
+
+// Returns the path of the system database's file in the data directory.
+func systemPath(dir string) string {
+	return filepath.Join(dir, "honu", "honu.db")
 }
 
 // Requires that the store has been closed. bbolt locks the database file while it is

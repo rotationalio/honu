@@ -34,8 +34,13 @@ type IndexQuery struct {
 
 // ListIndexes returns the indexes of the collection with the ID or name.
 func (s *APIv1) ListIndexes(ctx context.Context, collectionID string) (out []*metadata.Index, err error) {
+	var path string
+	if path, err = s.indexesPath(collectionID); err != nil {
+		return nil, err
+	}
+
 	var req *http.Request
-	if req, err = s.NewRequest(ctx, http.MethodGet, indexesPath(collectionID), nil, nil); err != nil {
+	if req, err = s.NewRequest(ctx, http.MethodGet, path, nil, nil); err != nil {
 		return nil, err
 	}
 
@@ -52,8 +57,13 @@ func (s *APIv1) ListIndexes(ctx context.Context, collectionID string) (out []*me
 // collection already holds. If an object cannot be indexed, such as a second object
 // with the value of a UNIQUE index (409), the index is not created.
 func (s *APIv1) CreateIndex(ctx context.Context, collectionID string, in *metadata.Index) (out *metadata.Index, err error) {
+	var path string
+	if path, err = s.indexesPath(collectionID); err != nil {
+		return nil, err
+	}
+
 	out = &metadata.Index{}
-	if err = s.Create(ctx, indexesPath(collectionID), in, out); err != nil {
+	if err = s.Create(ctx, path, in, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -62,8 +72,13 @@ func (s *APIv1) CreateIndex(ctx context.Context, collectionID string, in *metada
 // RetrieveIndex returns the index with the ID or name of the collection with the ID or
 // name.
 func (s *APIv1) RetrieveIndex(ctx context.Context, collectionID, indexID string) (out *metadata.Index, err error) {
+	var path string
+	if path, err = s.indexPath(collectionID, indexID); err != nil {
+		return nil, err
+	}
+
 	out = &metadata.Index{}
-	if err = s.Retrieve(ctx, indexPath(collectionID, indexID), out); err != nil {
+	if err = s.Retrieve(ctx, path, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -80,8 +95,13 @@ func (s *APIv1) UpdateIndex(ctx context.Context, collectionID string, in *metada
 		identifier = in.ID.String()
 	}
 
+	var path string
+	if path, err = s.indexPath(collectionID, identifier); err != nil {
+		return nil, err
+	}
+
 	out = &metadata.Index{}
-	if err = s.Update(ctx, indexPath(collectionID, identifier), in, out); err != nil {
+	if err = s.Update(ctx, path, in, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -90,18 +110,33 @@ func (s *APIv1) UpdateIndex(ctx context.Context, collectionID string, in *metada
 // DeleteIndex drops the index with the ID or name from the collection with the ID or
 // name, deleting its entries.
 func (s *APIv1) DeleteIndex(ctx context.Context, collectionID, indexID string) error {
-	return s.Delete(ctx, indexPath(collectionID, indexID))
+	var (
+		path string
+		err  error
+	)
+	if path, err = s.indexPath(collectionID, indexID); err != nil {
+		return err
+	}
+
+	return s.Delete(ctx, path)
 }
 
 // Reindex rebuilds the index with the ID or name of the collection from the stored
 // documents, or every index of the collection if indexID is empty. It is for repairing
-// lost or corrupted index entries; the replica holds its write transaction until the
-// rebuild finishes, so writes to every collection wait for it.
+// lost or corrupted index entries; the replica holds the database's write transaction
+// until the rebuild finishes, so writes to every collection of the database wait for it.
 func (s *APIv1) Reindex(ctx context.Context, collectionID, indexID string) (err error) {
-	path := indexesPath(collectionID) + "/reindex"
-	if indexID != "" {
-		path = indexPath(collectionID, indexID) + "/reindex"
+	var path string
+	if indexID == "" {
+		path, err = s.indexesPath(collectionID)
+	} else {
+		path, err = s.indexPath(collectionID, indexID)
 	}
+
+	if err != nil {
+		return err
+	}
+	path += "/reindex"
 
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodPost, path, nil, nil); err != nil {
@@ -126,13 +161,20 @@ func (s *APIv1) Reindex(ctx context.Context, collectionID, indexID string) (err 
 // index, such as a string in an INT index, or a query that sets more than one kind of
 // match, is a 400 *errors.StatusError.
 func (s *APIv1) QueryIndex(ctx context.Context, collectionID, indexID string, query *IndexQuery) iter.Seq2[*Object, error] {
-	params, err := query.params()
-	if err != nil {
-		return func(yield func(*Object, error) bool) {
-			yield(nil, err)
-		}
+	var (
+		path   string
+		params url.Values
+		err    error
+	)
+	if params, err = query.params(); err != nil {
+		return errSeq(err)
 	}
-	return s.streamObjects(ctx, indexPath(collectionID, indexID)+"/objects", &params)
+
+	if path, err = s.indexPath(collectionID, indexID); err != nil {
+		return errSeq(err)
+	}
+
+	return s.streamObjects(ctx, path+"/obj", &params)
 }
 
 // LookupUnique returns the object that has the value in the UNIQUE index with the ID or
@@ -180,12 +222,18 @@ func (q *IndexQuery) params() (params url.Values, err error) {
 }
 
 // Returns the path of the indexes of the collection with the ID or name.
-func indexesPath(collectionID string) string {
-	return collectionPath(collectionID) + "/indexes"
+func (s *APIv1) indexesPath(collectionID string) (path string, err error) {
+	if path, err = s.collectionPath(collectionID); err != nil {
+		return "", err
+	}
+	return path + "/idx", nil
 }
 
 // Returns the path of the index with the ID or name in the collection with the ID or
 // name.
-func indexPath(collectionID, indexID string) string {
-	return indexesPath(collectionID) + "/" + url.PathEscape(indexID)
+func (s *APIv1) indexPath(collectionID, indexID string) (path string, err error) {
+	if path, err = s.indexesPath(collectionID); err != nil {
+		return "", err
+	}
+	return path + "/" + url.PathEscape(indexID), nil
 }

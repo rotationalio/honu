@@ -9,6 +9,7 @@ import (
 	"go.rtnl.ai/honu/pkg/server/middleware"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/server/response"
+	"go.rtnl.ai/honu/pkg/store"
 )
 
 // Sets up the server's middleware and routes.
@@ -22,49 +23,64 @@ func (s *Server) setupRoutes() (err error) {
 	// Status/Heartbeat endpoint
 	s.addRoute("GET /v1/status", s.Status)
 
+	// Databases resource. The system database is not listed and cannot be reached by
+	// name, created, or dropped.
+	s.addRoute("GET /v1/db", s.ListDatabases)
+	s.addRoute("POST /v1/db", s.CreateDatabase)
+	s.addRoute("GET /v1/db/{db}", s.RetrieveDatabase)
+	s.addRoute("DELETE /v1/db/{db}", s.DropDatabase)
+
+	// Every resource below belongs to the database named in the path; see database.
 	// Collections resource
-	s.addRoute("GET /v1/collections", s.ListCollections)
-	s.addRoute("POST /v1/collections", s.CreateCollection)
-	s.addRoute("GET /v1/collections/{collectionID}", s.RetrieveCollection)
-	s.addRoute("PUT /v1/collections/{collectionID}", s.UpdateCollection)
-	s.addRoute("DELETE /v1/collections/{collectionID}", s.DeleteCollection)
+	s.addRoute("GET /v1/db/{db}/clct", s.ListCollections)
+	s.addRoute("POST /v1/db/{db}/clct", s.CreateCollection)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}", s.RetrieveCollection)
+	s.addRoute("PUT /v1/db/{db}/clct/{clct}", s.UpdateCollection)
+	s.addRoute("DELETE /v1/db/{db}/clct/{clct}", s.DeleteCollection)
 
 	// Objects resource. ServeMux routes HEAD requests to the GET pattern, so
 	// RetrieveObject also serves HEAD.
-	s.addRoute("GET /v1/collections/{collectionID}/count", s.CountObjects)
-	s.addRoute("GET /v1/collections/{collectionID}/objects", s.ListObjects)
-	s.addRoute("POST /v1/collections/{collectionID}/objects", s.CreateObject)
-	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}", s.RetrieveObject)
-	s.addRoute("PUT /v1/collections/{collectionID}/objects/{objectID}", s.UpdateObject)
-	s.addRoute("DELETE /v1/collections/{collectionID}/objects/{objectID}", s.DeleteObject)
-	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/metadata", s.ObjectMetadata)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/count", s.CountObjects)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj", s.ListObjects)
+	s.addRoute("POST /v1/db/{db}/clct/{clct}/obj", s.CreateObject)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj/{obj}", s.RetrieveObject)
+	s.addRoute("PUT /v1/db/{db}/clct/{clct}/obj/{obj}", s.UpdateObject)
+	s.addRoute("DELETE /v1/db/{db}/clct/{clct}/obj/{obj}", s.DeleteObject)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj/{obj}/meta", s.ObjectMetadata)
 
 	// Versions of an object. The version routes share the handlers of the latest
 	// version, which read the version from the path.
-	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions", s.ObjectVersions)
-	s.addRoute("POST /v1/collections/{collectionID}/objects/{objectID}/versions", s.RestoreObject)
-	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}", s.RetrieveObject)
-	s.addRoute("GET /v1/collections/{collectionID}/objects/{objectID}/versions/{version}/metadata", s.ObjectMetadata)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj/{obj}/ver", s.ObjectVersions)
+	s.addRoute("POST /v1/db/{db}/clct/{clct}/obj/{obj}/ver", s.RestoreObject)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj/{obj}/ver/{ver}", s.RetrieveObject)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/obj/{obj}/ver/{ver}/meta", s.ObjectMetadata)
 
 	// Indexes resource
-	s.addRoute("GET /v1/collections/{collectionID}/indexes", s.ListIndexes)
-	s.addRoute("POST /v1/collections/{collectionID}/indexes", s.CreateIndex)
-	s.addRoute("GET /v1/collections/{collectionID}/indexes/{indexID}", s.RetrieveIndex)
-	s.addRoute("PUT /v1/collections/{collectionID}/indexes/{indexID}", s.UpdateIndex)
-	s.addRoute("DELETE /v1/collections/{collectionID}/indexes/{indexID}", s.DeleteIndex)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/idx", s.ListIndexes)
+	s.addRoute("POST /v1/db/{db}/clct/{clct}/idx", s.CreateIndex)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/idx/{idx}", s.RetrieveIndex)
+	s.addRoute("PUT /v1/db/{db}/clct/{clct}/idx/{idx}", s.UpdateIndex)
+	s.addRoute("DELETE /v1/db/{db}/clct/{clct}/idx/{idx}", s.DeleteIndex)
 
 	// Reindexing rebuilds one index, or every index of the collection, for repair.
-	s.addRoute("POST /v1/collections/{collectionID}/indexes/reindex", s.Reindex)
-	s.addRoute("POST /v1/collections/{collectionID}/indexes/{indexID}/reindex", s.Reindex)
+	s.addRoute("POST /v1/db/{db}/clct/{clct}/idx/reindex", s.Reindex)
+	s.addRoute("POST /v1/db/{db}/clct/{clct}/idx/{idx}/reindex", s.Reindex)
 
 	// Index queries stream the objects that match a value of the index.
-	s.addRoute("GET /v1/collections/{collectionID}/indexes/{indexID}/objects", s.QueryIndex)
+	s.addRoute("GET /v1/db/{db}/clct/{clct}/idx/{idx}/obj", s.QueryIndex)
 
 	return nil
 }
 
+// Returns the store of the database named by the db path value of the request, which
+// is matched by its canonical form. ErrDatabaseNotFound is returned if the database
+// does not exist, and for the system database, which is not served by these routes.
+func (s *Server) database(r *http.Request) (*store.Store, error) {
+	return s.dbs.Get(r.PathValue("db"))
+}
+
 // Registers the handler for the pattern, which includes the method, such as
-// "GET /v1/collections/{collectionID}", wrapped in the middleware.
+// "GET /v1/db/{db}/clct/{clct}", wrapped in the middleware.
 func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middleware) {
 	s.router.Handle(pattern, middleware.Chain(h, m...))
 }

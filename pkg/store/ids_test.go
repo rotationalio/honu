@@ -24,8 +24,8 @@ func TestCollectionIDKnownAnswers(t *testing.T) {
 		str      string // the ID in its ULID string form
 	}{
 		{"vasps", "87d8e8ad03866f38f843fa3e3a838132", "47V3MAT0W6DWWFGGZT7RX8709J"},
-		{"Vasps", "b37134efa19502f4180bffd22122c7b4", "5KE4TEZ8CN0BT1G2ZZT8GJ5HXM"},
-		{"VASPS", "b7918f6e8565597fd52842860738a91a", "5QJ67PX1B5B5ZXAA22GR3KHA8T"},
+		{"Vasps", "87d8e8ad03866f38f843fa3e3a838132", "47V3MAT0W6DWWFGGZT7RX8709J"},
+		{"VASPS", "87d8e8ad03866f38f843fa3e3a838132", "47V3MAT0W6DWWFGGZT7RX8709J"},
 		{"ducks", "b410b32fdcbac82c51aed66495213b06", "5M22SJZQ5TS0P53BPPCJAJ2ER6"},
 		{"certreqs", "abfcdcd4df92d1f60763022607e90b28", "5BZKED9QWJT7V0ERR24R3YJ2S8"},
 	}
@@ -62,9 +62,13 @@ func TestCollectionID(t *testing.T) {
 		}
 	})
 
-	t.Run("CaseSensitive", func(t *testing.T) {
-		require.NotEqual(t, store.CollectionID("vasps"), store.CollectionID("Vasps"), "expected names that differ only in case to derive different IDs")
-		require.NotEqual(t, store.CollectionID("vasps"), store.CollectionID("VASPS"), "expected names that differ only in case to derive different IDs")
+	// Names are hashed in their canonical form, so names that differ only in case or in
+	// Unicode normalization derive the same ID.
+	t.Run("CaseInsensitive", func(t *testing.T) {
+		require.Equal(t, store.CollectionID("vasps"), store.CollectionID("Vasps"), "expected names that differ only in case to derive the same ID")
+		require.Equal(t, store.CollectionID("vasps"), store.CollectionID("VASPS"), "expected names that differ only in case to derive the same ID")
+		require.Equal(t, store.CollectionID("\u00e9l\u00e8ve"), store.CollectionID("E\u0301le\u0300ve"), "expected composed and decomposed names to derive the same ID")
+		require.NotEqual(t, store.CollectionID("vasps"), store.CollectionID("vasp"), "expected different names to derive different IDs")
 	})
 
 	t.Run("Unique", func(t *testing.T) {
@@ -97,4 +101,25 @@ func TestCollectionID(t *testing.T) {
 			require.ErrorIs(t, metadata.ValidateName(id.String()), errors.ErrNameDigitStart, "expected the string form of the ID of %q not to be a valid name", name)
 		}
 	})
+}
+
+// Index names are case-insensitive like collection names, so the ID of an index is
+// derived from the canonical form of its name.
+func TestIndexIDCaseInsensitive(t *testing.T) {
+	turtles := store.CollectionID("turtles")
+	require.Equal(t, store.IndexID(turtles, "country"), store.IndexID(turtles, "Country"), "expected index names that differ only in case to derive the same ID")
+	require.Equal(t, store.IndexID(turtles, "country"), store.IndexID(turtles, "COUNTRY"), "expected index names that differ only in case to derive the same ID")
+	require.NotEqual(t, store.IndexID(turtles, "country"), store.IndexID(store.CollectionID("ducks"), "country"), "expected the same index name in different collections to derive different IDs")
+}
+
+// Database IDs are derived like collection IDs: from the canonical name, outside the
+// system ID range. The ID of the reef database is the example on the databases page of
+// the documentation, so it must never change.
+func TestDatabaseID(t *testing.T) {
+	reef := store.DatabaseID("reef")
+	require.Equal(t, "5FJZAP7ZR45VWHW37SFJ7R8Z8G", reef.String(), "expected the derived ID of the reef database never to change")
+	require.Equal(t, reef, store.DatabaseID("REEF"), "expected database names that differ only in case to derive the same ID")
+	require.Equal(t, store.CollectionID("reef"), reef, "expected database IDs to be derived in the same way as collection IDs")
+	require.NotZero(t, reef[0]&0x80, "expected the top bit of the database ID to be set")
+	require.False(t, bytes.HasPrefix(reef[:], store.SystemPrefix[:]), "expected the database ID to be outside the system ID range")
 }

@@ -382,16 +382,16 @@ func TestIndexManagementReadOnly(t *testing.T) {
 	conf := config.Config{
 		PID:    uint32(testPID),
 		Region: testRegion,
-		Store:  config.StoreConfig{DataPath: filepath.Join(t.TempDir(), "honu-test.db")},
+		Store:  config.StoreConfig{DataDir: t.TempDir()},
 	}
 
-	db, err := store.Open(&conf)
+	db, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "could not open the store")
 	require.NoError(t, db.New(&metadata.Collection{Name: "turtles"}), "could not create the collection")
 	require.NoError(t, db.Close(), "could not close the store")
 
 	conf.Store.ReadOnly = true
-	readOnly, err := store.Open(&conf)
+	readOnly, err := store.Open(&conf, filepath.Join(conf.Store.DataDir, "honu-test.db"))
 	require.NoError(t, err, "could not open the store in read-only mode")
 	defer readOnly.Close()
 

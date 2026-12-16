@@ -27,7 +27,7 @@ func TestQueryIndex(t *testing.T) {
 		{Name: "length", Type: metadata.INDEX, Field: &metadata.Field{Name: "length", Type: metadata.IntField}},
 		{Name: "seen", Type: metadata.INDEX, Field: &metadata.Field{Name: "seen", Type: metadata.TimeField}},
 	}}
-	require.NoError(t, srv.db.New(turtles), "could not create the turtles collection")
+	require.NoError(t, testStore(t, srv).New(turtles), "could not create the turtles collection")
 
 	// Five objects in ID order, created with values out of ID order; e is deleted.
 	ids := make([]ulid.ULID, 5)
@@ -45,7 +45,7 @@ func TestQueryIndex(t *testing.T) {
 		e: `{"tag": "olive", "sightings": [{"country": "US"}], "length": 70}`,
 	}
 
-	objects := "/v1/collections/turtles/objects"
+	objects := clctPath + "/turtles/obj"
 	for _, id := range ids {
 		header := http.Header{"Content-Type": {"application/json"}, api.HeaderObjectID: {id.String()}}
 		requireStatus(t, doRequest(t, srv, http.MethodPost, objects, []byte(docs[id]), header), http.StatusCreated)
@@ -164,7 +164,7 @@ func TestQueryIndex(t *testing.T) {
 			})
 		}
 
-		rep := doRequest(t, srv, http.MethodGet, "/v1/collections/tortoises/indexes/tag/objects", nil, nil)
+		rep := doRequest(t, srv, http.MethodGet, clctPath+"/tortoises/idx/tag/obj", nil, nil)
 		requireError(t, rep, errors.ErrNoCollection)
 
 		rep = doRequest(t, srv, http.MethodGet, queryPath("tag", nil), nil, http.Header{"Accept": {"application/msgpack"}})
@@ -174,7 +174,7 @@ func TestQueryIndex(t *testing.T) {
 
 // Returns the path of a query of the index of the turtles collection.
 func queryPath(index string, query url.Values) string {
-	path := "/v1/collections/turtles/indexes/" + index + "/objects"
+	path := clctPath + "/turtles/idx/" + index + "/obj"
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}

@@ -10,7 +10,7 @@ Each index has a name, a type, and a field. The field is a dot path into the doc
 - **UNIQUE** maps each value to one object. Storing a second object with a value that another object already has is rejected.
 - **INDEX** maps each value to every object that has it. Use it for values that many objects share, such as a country code.
 
-The ID of an index is derived from the collection ID and the index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.
+Index names follow the same rules as collection names and are case-insensitive: an index created as `Country` is stored as `country`, and requests for `Country` or `COUNTRY` find it (see [names](/architecture/databases/#names)). The ID of an index is derived from the collection ID and the canonical index name, in the same way as collection IDs are derived from names, so replicas that create the same index agree on its ID.
 
 ### Computing entries
 
@@ -45,17 +45,17 @@ The server checks every index before it changes anything, so a rejected write st
 
 ### Managing indexes
 
-An index can be added to or dropped from a collection at any time; the Go client's methods for these routes are described in [Indexes and Queries](/client/indexes/). Each route names the collection and the index by their IDs or their names:
+An index can be added to or dropped from a collection at any time; the Go client's methods for these routes are described in [Indexes and Queries](/client/indexes/). Each route names the database by its name, and the collection and the index by their IDs or their names (see [Databases](/architecture/databases/#routes) for the routes of every resource):
 
 | Route | Action | Reply |
 | ----- | ------ | ----- |
-| `GET /v1/collections/{collectionID}/indexes` | List the indexes of the collection | 200 with the indexes |
-| `POST /v1/collections/{collectionID}/indexes` | Create an index and fill it from the stored objects | 201 with the index |
-| `GET /v1/collections/{collectionID}/indexes/{indexID}` | Retrieve an index | 200 with the index |
-| `PUT /v1/collections/{collectionID}/indexes/{indexID}` | Check an update to an index | 200 with the index |
-| `DELETE /v1/collections/{collectionID}/indexes/{indexID}` | Drop an index | 204 |
-| `POST /v1/collections/{collectionID}/indexes/{indexID}/reindex` | Rebuild an index | 204 |
-| `POST /v1/collections/{collectionID}/indexes/reindex` | Rebuild every index of the collection | 204 |
+| `GET /v1/db/{db}/clct/{clct}/idx` | List the indexes of the collection | 200 with the indexes |
+| `POST /v1/db/{db}/clct/{clct}/idx` | Create an index and fill it from the stored objects | 201 with the index |
+| `GET /v1/db/{db}/clct/{clct}/idx/{idx}` | Retrieve an index | 200 with the index |
+| `PUT /v1/db/{db}/clct/{clct}/idx/{idx}` | Check an update to an index | 200 with the index |
+| `DELETE /v1/db/{db}/clct/{clct}/idx/{idx}` | Drop an index | 204 |
+| `POST /v1/db/{db}/clct/{clct}/idx/{idx}/reindex` | Rebuild an index | 204 |
+| `POST /v1/db/{db}/clct/{clct}/idx/reindex` | Rebuild every index of the collection | 204 |
 
 **Create.** The request body is the index without an ID, since the server derives it from the collection ID and the name. For example, to find turtles by the country they were sighted in:
 
@@ -65,7 +65,7 @@ An index can be added to or dropped from a collection at any time; the Go client
 
 Creating an index writes a new version of the collection metadata and backfills the index: it computes the entries of the latest live version of every object in the collection. If any object cannot be indexed, the index is not created and nothing of it remains. The reply names the index and the object, with the status of a [rejected write](#rejected-writes): 409 if two objects have the same value of a UNIQUE index, 415 if a document is not JSON or msgpack, or 422 if a value cannot be converted to the field type.
 
-The backfill runs in the database's single write transaction, so writes to every collection wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.
+The backfill runs in the database's single write transaction, so writes to every collection of the database wait until it finishes. On a large collection this can take a while; in v1 that is accepted, so create indexes on large collections when writes can wait. Like a query, the backfill first reads the ID of every object into memory, 16 bytes each, and then indexes the objects one at a time.
 
 **Update.** The ID, name, type, field, and ref of an index cannot be changed, and an index has no other attributes, so an update changes nothing. It replies with the stored index if the body matches it, and with 400 Bad Request listing each attribute that differs otherwise. Attributes left out of the body are not compared. To change an index, drop it and create a new one.
 
@@ -93,7 +93,7 @@ Because the keys sort in value order, an index supports three kinds of lookup, e
 A query streams the objects that match a value of one index, in index order: by value, then by object ID for objects that share a value. The index is named by its ID or its name:
 
 ```text
-GET /v1/collections/{collectionID}/indexes/{indexID}/objects
+GET /v1/db/{db}/clct/{clct}/idx/{idx}/obj
 ```
 
 The query parameters choose one kind of match. A query without a match streams every object in the index.
@@ -106,11 +106,11 @@ The query parameters choose one kind of match. A query without a match streams e
 
 Values are written as text in the form of the field type: the string itself, standard base64 for BLOB, canonical strings for ULID and UUID, decimal numbers for INT, UINT, and FLOAT, RFC 3339 for TIME, and `true` or `false` for BOOL. Percent-encode characters that are not allowed in a query string, such as the `+` of a base64 value or a time zone offset.
 
-For example, every turtle sighted in Mexico, and every turtle seen during the week of 14 December 2026:
+For example, every turtle in the `reef` database sighted in Mexico, and every turtle seen during the week of 14 December 2026:
 
 ```text
-GET /v1/collections/turtles/indexes/country/objects?value=MX
-GET /v1/collections/turtles/indexes/seen/objects?start=2026-12-14T00:00:00Z&end=2026-12-21T00:00:00Z
+GET /v1/db/reef/clct/turtles/idx/country/obj?value=MX
+GET /v1/db/reef/clct/turtles/idx/seen/obj?start=2026-12-14T00:00:00Z&end=2026-12-21T00:00:00Z
 ```
 
 The reply is a stream in the same format as the objects list: lani frames for `application/honu+lani`, or newline-delimited JSON, ending with a status frame that counts the objects. Add `data=false` to stream the metadata of each object without its document.

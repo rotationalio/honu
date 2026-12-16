@@ -105,3 +105,34 @@ func TestTimeout(t *testing.T) {
 		}
 	})
 }
+
+// The path of a DSN names the database of the client, which is kept in its canonical
+// form. A DSN without a path has no database, and a path that is not a valid database
+// name is an invalid DSN.
+func TestDSNDatabase(t *testing.T) {
+	tests := []struct {
+		uri      string
+		database string
+	}{
+		{uri: "honu://localhost", database: ""},
+		{uri: "honu://localhost/", database: ""},
+		{uri: "honu://localhost/reef", database: "reef"},
+		{uri: "honu://localhost:3264/REEF?tlsmode=disable", database: "reef"},
+		{uri: "honu://localhost/Cafe%CC%81", database: "café"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.uri, func(t *testing.T) {
+			cli, err := New(tc.uri)
+			require.NoError(t, err, "expected the dsn to be parsed")
+			require.Equal(t, tc.database, cli.(*APIv1).database, "expected the canonical name of the database in the dsn")
+		})
+	}
+
+	for _, uri := range []string{"honu://localhost/two%20words", "honu://localhost/reef/ducks", "honu://localhost/-reef"} {
+		t.Run(uri, func(t *testing.T) {
+			_, err := New(uri)
+			require.ErrorIs(t, err, ErrInvalidDSN, "expected a path that is not a database name to be rejected")
+		})
+	}
+}

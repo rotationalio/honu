@@ -28,9 +28,9 @@ func TestMaintenance(t *testing.T) {
 	}{
 		{"StatusJSON", http.MethodGet, "/v1/status", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 		{"StatusLani", http.MethodGet, "/v1/status", "application/honu+lani", mime.HONU.ContentType(), decodeLaniStatus},
-		{"ListCollections", http.MethodGet, "/v1/collections", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
-		{"CreateCollection", http.MethodPost, "/v1/collections", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
-		{"RetrieveCollection", http.MethodGet, "/v1/collections/ducks", "application/honu+lani", mime.HONU.ContentType(), decodeLaniStatus},
+		{"ListCollections", http.MethodGet, clctPath, "application/json", mime.JSON.ContentType(), decodeJSONStatus},
+		{"CreateCollection", http.MethodPost, clctPath, "application/json", mime.JSON.ContentType(), decodeJSONStatus},
+		{"RetrieveCollection", http.MethodGet, clctPath + "/ducks", "application/honu+lani", mime.HONU.ContentType(), decodeLaniStatus},
 		{"UnknownRoute", http.MethodGet, "/v1/geese", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 		{"WrongMethod", http.MethodDelete, "/v1/status", "application/json", mime.JSON.ContentType(), decodeJSONStatus},
 		{"TrailingSlash", http.MethodGet, "/v1/status/", "application/json", mime.JSON.ContentType(), decodeJSONStatus},

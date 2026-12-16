@@ -8,6 +8,7 @@
     "bursty",
     "CASPs",
     "chacha",
+    "clct",
     "DHKEM",
     "FIPS",
     "HKDF",
@@ -116,7 +117,15 @@
       "name": "GoErrArgsVars",
       "pattern": "/\\b(?:[a-z](?:err|args)|(?:err|args)[a-z])\\b/gi",
       "description": "Go variable names with a single character before or after err or args (e.g. perr, errc, nargs, argsv)"
+    },
+    {
+      "name": "ULID",
+      "pattern": "/\\b[0-7][0-9A-Z]{25}\\b/g",
+      "description": "ULIDs in their 26 character string form (e.g. example collection and database IDs)"
     }
+  ],
+  "ignoreRegExpList": [
+    "ULID"
   ],
   "languageSettings": [
     {

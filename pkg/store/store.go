@@ -3,9 +3,11 @@ package store
 import (
 	"bytes"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -21,12 +23,18 @@ import (
 // generated since they are before March 20, 1984 (and all ULIDs should be generated
 // after September, 2025). These IDs are hardcoded to ensure that they are always
 // available and do not change between database instances.
+//
+// Every store holds SystemCollections and SystemAccessControl. Only the system store
+// (see OpenSystem) holds the collections that belong to the whole replica:
+// SystemReplicas, SystemUsers, and SystemDatabases.
 var (
 	SystemPrefix        = [5]byte{0x00, 0x68, 0x6f, 0x6e, 0x75}
 	SystemHonuAgent     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x68, 0x6f, 0x6e, 0x75, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x00})
 	SystemCollections   = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x00, 0x63, 0x6f, 0x6c, 0x6c, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e})
 	SystemReplicas      = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x01, 0x61, 0x63, 0x63, 0x65, 0x73, 0x73, 0x6c, 0x69, 0x73, 0x74})
 	SystemAccessControl = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x02, 0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67})
+	SystemUsers         = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x03, 0x69, 0x64, 0x65, 0x6e, 0x74, 0x69, 0x74, 0x69, 0x65, 0x73})
+	SystemDatabases     = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x04, 0x64, 0x61, 0x74, 0x61, 0x62, 0x61, 0x73, 0x65, 0x73, 0x00})
 )
 
 // Store implements local database functionality for interaction with objects and their
@@ -44,33 +52,46 @@ var (
 type Store struct {
 	conf   config.StoreConfig
 	db     *bbolt.DB
+	closed atomic.Bool   // set by Close, so that new transactions return ErrClosed
+	system bool          // true if the store holds the replica-wide system collections
 	pid    lamport.PID   // the process ID stamped on every version the store writes
 	region region.Region // the region stamped on every version the store writes
 }
 
-// Open a new Store with the provided configuration. Only one Store can be opened for a
-// single configuration (database path), which locks the files on disk to prevent other
-// processes from opening the same database. If the database already exists, it will be
-// opened and the existing data will be used. If the database does not exist, it will
-// be created. The Store can then be used by multiple goroutines, to sequence access
-// to disk.
+// Open the store of a database from the bbolt file at path, which is created if it
+// does not exist; its directory must already exist. The file is locked while the
+// store is open, so no other Store or process can open it. The Store can be used by
+// multiple goroutines, and sequences their access to disk.
 //
 // The PID and region in the configuration identify the replica; the store stamps them
-// on every version that it writes. The configuration is validated before the database
-// is opened so that a store cannot be opened without a valid identity.
-func Open(conf *config.Config) (s *Store, err error) {
+// on every version that it writes. The configuration is validated before the file is
+// opened, so that a store cannot be opened without a valid identity. If the store is
+// read-only (see config.StoreConfig), the file must already be initialized.
+func Open(conf *config.Config, path string) (s *Store, err error) {
+	return open(conf, path, false)
+}
+
+// OpenSystem opens the store of the honu system database, like Open. The system store
+// also holds the collections that belong to the whole replica: SystemReplicas,
+// SystemUsers, and SystemDatabases.
+func OpenSystem(conf *config.Config, path string) (s *Store, err error) {
+	return open(conf, path, true)
+}
+
+func open(conf *config.Config, path string, system bool) (s *Store, err error) {
 	if err = conf.Validate(); err != nil {
 		return nil, err
 	}
 
 	s = &Store{
 		conf:   conf.Store,
+		system: system,
 		pid:    lamport.PID(conf.PID),
 		region: conf.Region,
 	}
 
 	// TODO: better open with options.
-	if s.db, err = bbolt.Open(conf.Store.DataPath, 0600, nil); err != nil {
+	if s.db, err = bbolt.Open(path, 0600, nil); err != nil {
 		return nil, err
 	}
 
@@ -89,11 +110,30 @@ func Open(conf *config.Config) (s *Store, err error) {
 	return s, nil
 }
 
-// Close the store and release all resources associated with it.
+// Close the store and release all resources associated with it. Close waits for the
+// transactions that are open on the store to finish; transactions begun after Close is
+// called return ErrClosed. Close can be called more than once and concurrently with
+// other methods of the store.
 func (s *Store) Close() error {
-	err := s.db.Close()
-	s.db = nil
-	return err
+	s.closed.Store(true)
+	return s.db.Close()
+}
+
+// Begins a bbolt transaction, or returns ErrClosed if the store is closed, including
+// when it is closed after the closed check and before the transaction begins.
+func (s *Store) begin(writable bool) (*bbolt.Tx, error) {
+	if s.closed.Load() {
+		return nil, errors.ErrClosed
+	}
+
+	tx, err := s.db.Begin(writable)
+	if err != nil {
+		if errors.Is(err, berrors.ErrDatabaseNotOpen) {
+			return nil, errors.ErrClosed
+		}
+		return nil, err
+	}
+	return tx, nil
 }
 
 //===========================================================================
@@ -110,10 +150,6 @@ func (s *Store) Close() error {
 // back, pages in the database will not be freed and other transactions may be remain
 // deadlocked.
 func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
-	if s.db == nil {
-		return nil, errors.ErrClosed
-	}
-
 	if opts == nil {
 		opts = &TxOptions{}
 	}
@@ -129,7 +165,7 @@ func (s *Store) Begin(opts *TxOptions) (tx *Tx, err error) {
 		region: s.region,
 	}
 
-	if tx.tx, err = s.db.Begin(!opts.ReadOnly); err != nil {
+	if tx.tx, err = s.begin(!opts.ReadOnly); err != nil {
 		return nil, err
 	}
 
@@ -177,7 +213,7 @@ func (s *Store) Update(fn func(*Tx) error) (err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read collections.
 func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
@@ -244,9 +280,10 @@ func (s *Store) Collections() (collections []*metadata.Collection, err error) {
 
 // Creates a new collection with the given name. The collection ID is derived from the
 // name (see CollectionID), so replicas that create the same collection independently
-// agree on its ID. The name is case-sensitive and must be unique within the store. It
+// agree on its ID. The name is case-insensitive and must be unique within the store. It
 // must not contain spaces or punctuation other than underscores and dashes, and cannot
-// start with a number or a dash.
+// start with a number or a dash. The name and the names of the indexes are replaced
+// with their canonical forms (see metadata.CanonicalName), which are stored.
 //
 // If a collection with the same name was dropped, the new collection is written as the
 // next version after the tombstone, so that the creation replicates as a newer version
@@ -276,12 +313,13 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 		return errors.ErrCreateID
 	}
 
-	// The ID is derived from the name, so the index IDs can be derived before the
-	// transaction begins.
+	// Names are stored in their canonical form. The ID is derived from the name, so the
+	// index IDs can be derived before the transaction begins.
+	info.Canonicalize()
 	setIndexIDs(CollectionID(info.Name), info.Indexes)
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -349,7 +387,7 @@ func (s *Store) New(info *metadata.Collection) (err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Has(identifier any) (exists bool, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return false, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -369,7 +407,7 @@ func (s *Store) Has(identifier any) (exists bool, err error) {
 // TODO: check permissions and ACLs to ensure the user is allowed to read the collection.
 func (s *Store) Collection(identifier any) (info *metadata.Collection, err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return nil, fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -404,7 +442,7 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	}
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -417,8 +455,9 @@ func (s *Store) Modify(info *metadata.Collection) (err error) {
 	}
 
 	// A rename can only be detected when the collection is identified by its ID; a
-	// lookup by name only finds a collection that has that name.
-	if info.Name != "" && info.Name != prev.Name {
+	// lookup by name only finds a collection that has that name. A name that differs
+	// only in case is the same name.
+	if info.Name != "" && metadata.CanonicalName(info.Name) != prev.Name {
 		return errors.ErrNameImmutable
 	}
 
@@ -483,7 +522,7 @@ func (s *Store) putCollection(collections *bbolt.Bucket, prev, info *metadata.Co
 // TODO: check permissions and ACLs to ensure the user is allowed to drop the collection.
 func (s *Store) Drop(identifier any) (err error) {
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -571,45 +610,40 @@ func (s *Store) DB() *bbolt.DB {
 // Initialization
 //===========================================================================
 
-func defaultCollections() []*metadata.Collection {
+// Returns the system collections that the store holds: SystemCollections and
+// SystemAccessControl in every store, and SystemReplicas, SystemUsers, and
+// SystemDatabases in the system store as well.
+func (s *Store) defaultCollections() []*metadata.Collection {
 	now := time.Now()
-	return []*metadata.Collection{
-		{
-			ID:   SystemCollections,
-			Name: "honu_collections",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
+	collections := []*metadata.Collection{
+		systemCollection(SystemCollections, "honu_collections", now),
+		systemCollection(SystemAccessControl, "honu_access_control", now),
+	}
+
+	if s.system {
+		collections = append(collections,
+			systemCollection(SystemReplicas, "replicas", now),
+			systemCollection(SystemUsers, "users", now),
+			systemCollection(SystemDatabases, "databases", now),
+		)
+	}
+	return collections
+}
+
+// Returns the metadata of a system collection, which is owned by the honu agent and
+// written at the default first version for system collections.
+func systemCollection(id ulid.ULID, name string, now time.Time) *metadata.Collection {
+	return &metadata.Collection{
+		ID:   id,
+		Name: name,
+		Version: &metadata.Version{
+			Scalar:  lamport.Scalar{PID: 0, VID: 1},
+			Created: now,
 		},
-		{
-			ID:   SystemReplicas,
-			Name: "honu_replicas",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
-		},
-		{
-			ID:   SystemAccessControl,
-			Name: "honu_access_control",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 0, VID: 1}, // This is the default first version for system collections.
-				Created: now,
-			},
-			Owner:    SystemHonuAgent,
-			Group:    SystemHonuAgent,
-			Created:  now,
-			Modified: now,
-		},
+		Owner:    SystemHonuAgent,
+		Group:    SystemHonuAgent,
+		Created:  now,
+		Modified: now,
 	}
 }
 
@@ -621,10 +655,10 @@ func (s *Store) initialize() (err error) {
 
 	// Ensures that the system collections are created and initialized in the store and
 	// that the system user is created with the correct permissions.
-	defaultCollections := defaultCollections()
+	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(true); err != nil {
+	if tx, err = s.begin(true); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
@@ -679,10 +713,10 @@ func (s *Store) initialize() (err error) {
 
 func (s *Store) check() (err error) {
 	// Ensure that the system collections and indexes exist in the database.
-	defaultCollections := defaultCollections()
+	defaultCollections := s.defaultCollections()
 
 	var tx *bbolt.Tx
-	if tx, err = s.db.Begin(false); err != nil {
+	if tx, err = s.begin(false); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()

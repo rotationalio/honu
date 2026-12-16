@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ var testEnv = contest.Env{
 	"HONU_IDLE_TIMEOUT":       "60m",
 	"HONU_MAX_DOCUMENT_SIZE":  "1048576",
 	"HONU_STORE_READONLY":     "true",
-	"HONU_STORE_DATA_PATH":    "/tmp/honu",
+	"HONU_DATA_DIR":           "/tmp/honu",
 	"HONU_TLS_CHAIN_PATH":     "/etc/honu/chain.pem",
 	"HONU_TLS_VERIFY_CLIENTS": "true",
 }
@@ -49,7 +50,7 @@ var validConfig = &config.Config{
 	MaxDocumentSize: 1 << 20,
 	Store: config.StoreConfig{
 		ReadOnly: true,
-		DataPath: "/tmp/honu",
+		DataDir:  "/tmp/honu",
 	},
 	TLS: config.TLSConfig{
 		ChainPath:     "/etc/honu/chain.pem",
@@ -73,7 +74,7 @@ func TestConfig(t *testing.T) {
 func TestDefaults(t *testing.T) {
 	// Clear all honu environment variables then set only the required ones.
 	t.Cleanup(testEnv.Clear())
-	t.Cleanup(testEnv.Set("HONU_PID", "HONU_REGION", "HONU_STORE_DATA_PATH"))
+	t.Cleanup(testEnv.Set("HONU_PID", "HONU_REGION", "HONU_DATA_DIR"))
 
 	conf, err := config.New()
 	require.NoError(t, err, "expected config to be valid with only the required values set")
@@ -94,7 +95,7 @@ func TestDefaults(t *testing.T) {
 		MaxDocumentSize: config.DefaultMaxDocumentSize,
 		Store: config.StoreConfig{
 			ReadOnly: false,
-			DataPath: "/tmp/honu",
+			DataDir:  "/tmp/honu",
 		},
 	}
 	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
@@ -110,8 +111,8 @@ func TestRequired(t *testing.T) {
 	}{
 		{"PID", []string{"HONU_PID"}, []string{"PID"}},
 		{"Region", []string{"HONU_REGION"}, []string{"Region"}},
-		{"DataPath", []string{"HONU_STORE_DATA_PATH"}, []string{"DataPath"}},
-		{"All", []string{"HONU_PID", "HONU_REGION", "HONU_STORE_DATA_PATH"}, []string{"PID", "Region", "DataPath"}},
+		{"DataDir", []string{"HONU_DATA_DIR"}, []string{"DataDir"}},
+		{"All", []string{"HONU_PID", "HONU_REGION", "HONU_DATA_DIR"}, []string{"PID", "Region", "DataDir"}},
 	}
 
 	for _, tc := range testCases {
@@ -282,8 +283,16 @@ func TestEnvironmentVariables(t *testing.T) {
 	infos, err := env.Gather(config.Prefix, &config.Config{})
 	require.NoError(t, err, "expected to be able to gather the environment variables")
 
+	// A field whose env tag names a honu variable, such as HONU_DATA_DIR for the data
+	// directory, is set by that variable; confire also reads its prefixed key
+	// (HONU_STORE_HONU_DATA_DIR), but the tag is the documented name. Other env tags,
+	// such as LOG_LEVEL on the logger config, are unprefixed fallbacks of the key.
 	keys := make([]string, 0, len(infos))
 	for _, info := range infos {
+		if strings.HasPrefix(info.Alt, "HONU_") {
+			keys = append(keys, info.Alt)
+			continue
+		}
 		keys = append(keys, info.Key)
 	}
 

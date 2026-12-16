@@ -32,6 +32,11 @@ import (
 // destroyed objects (destroyed=true, which also includes deleted objects), and can
 // begin the list at an object ID (start=ID).
 func (s *Server) ListObjects(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var stream *streamWriter
 	if stream, err = s.newStream(w, r); err != nil {
 		return err
@@ -42,7 +47,7 @@ func (s *Server) ListObjects(w http.ResponseWriter, r *http.Request) (err error)
 		return err
 	}
 
-	return s.db.View(func(tx *store.Tx) (err error) {
+	return db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = s.collection(tx, r); err != nil {
 			return err
@@ -55,17 +60,22 @@ func (s *Server) ListObjects(w http.ResponseWriter, r *http.Request) (err error)
 // oldest, including tombstones and destroy markers (see streamObjects for the format
 // of the stream). The reply is 404 if the object has never been stored.
 func (s *Server) ObjectVersions(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var stream *streamWriter
 	if stream, err = s.newStream(w, r); err != nil {
 		return err
 	}
 
 	var id ulid.ULID
-	if id, err = object.ParseID(r.PathValue("objectID")); err != nil {
+	if id, err = object.ParseID(r.PathValue("obj")); err != nil {
 		return err
 	}
 
-	return s.db.View(func(tx *store.Tx) (err error) {
+	return db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = s.collection(tx, r); err != nil {
 			return err
@@ -95,6 +105,11 @@ func (s *Server) ObjectVersions(w http.ResponseWriter, r *http.Request) (err err
 // objects are streamed without their documents. The reply is 404 for an unknown
 // collection or index and 400 for a malformed query, before the stream starts.
 func (s *Server) QueryIndex(w http.ResponseWriter, r *http.Request) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return err
+	}
+
 	var stream *streamWriter
 	if stream, err = s.newStream(w, r); err != nil {
 		return err
@@ -104,14 +119,14 @@ func (s *Server) QueryIndex(w http.ResponseWriter, r *http.Request) (err error) 
 		return err
 	}
 
-	return s.db.View(func(tx *store.Tx) (err error) {
+	return db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = s.collection(tx, r); err != nil {
 			return err
 		}
 
 		var idx *metadata.Index
-		if idx, err = c.Index(parseIdentifier(r.PathValue("indexID"))); err != nil {
+		if idx, err = c.Index(parseIdentifier(r.PathValue("idx"))); err != nil {
 			return err
 		}
 
@@ -138,7 +153,12 @@ func (s *Server) CountObjects(w http.ResponseWriter, r *http.Request) (err error
 // NOTE: this is called both in a direct count query and also when querying the
 // information of a collection via HEAD RetrieveCollection.
 func (s *Server) countObjects(r *http.Request) (count uint64, err error) {
-	err = s.db.View(func(tx *store.Tx) (err error) {
+	var db *store.Store
+	if db, err = s.database(r); err != nil {
+		return 0, err
+	}
+
+	err = db.View(func(tx *store.Tx) (err error) {
 		var c *store.Collection
 		if c, err = s.collection(tx, r); err != nil {
 			return err
