@@ -23,6 +23,13 @@ func (s *Server) setupRoutes() (err error) {
 	// Status/Heartbeat endpoint
 	s.addRoute("GET /v1/status", s.Status)
 
+	// Databases resource. The system database is not listed and cannot be reached by
+	// name, created, or dropped.
+	s.addRoute("GET /v1/db", s.ListDatabases)
+	s.addRoute("POST /v1/db", s.CreateDatabase)
+	s.addRoute("GET /v1/db/{db}", s.RetrieveDatabase)
+	s.addRoute("DELETE /v1/db/{db}", s.DropDatabase)
+
 	// Every resource below belongs to the database named in the path; see database.
 	// Collections resource
 	s.addRoute("GET /v1/db/{db}/clct", s.ListCollections)
