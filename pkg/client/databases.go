@@ -42,10 +42,11 @@ func (s *APIv1) CreateDatabase(ctx context.Context, in *metadata.Database) (out 
 }
 
 // RetrieveDatabase returns the metadata of the database with the name. The error is a
-// 404 *errors.StatusError if the database does not exist.
-func (s *APIv1) RetrieveDatabase(ctx context.Context, name string) (out *metadata.Database, err error) {
+// 404 *errors.StatusError if the database does not exist, and ErrNotModified if the
+// IfNoneMatch option matches its ETag.
+func (s *APIv1) RetrieveDatabase(ctx context.Context, name string, opts ...RequestOption) (out *metadata.Database, err error) {
 	out = &metadata.Database{}
-	if err = s.Retrieve(ctx, databasePath(name), out); err != nil {
+	if err = s.Retrieve(ctx, databasePath(name), out, opts...); err != nil {
 		return nil, err
 	}
 	return out, nil

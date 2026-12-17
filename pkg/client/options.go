@@ -9,10 +9,19 @@ import (
 
 	"go.rtnl.ai/honu/pkg/certs"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 )
 
 // ClientOption allows us to configure the APIv1 client when it is created.
 type ClientOption func(c *APIv1) error
+
+// RequestOption configures a client request, such as RetrieveObject. An error means the
+// option is invalid, and the request is not sent.
+type RequestOption func(req *http.Request) error
+
+//===========================================================================
+// Client Options
+//===========================================================================
 
 // WithClient sets the http.Client that sends every request, such as a client with a
 // custom transport. It cannot be combined with the transport options (WithTLSConfig,
@@ -111,5 +120,57 @@ func WithHTTP1() ClientOption {
 	return func(c *APIv1) error {
 		c.transport.http1 = true
 		return nil
+	}
+}
+
+//===========================================================================
+// Retrieve Options
+//===========================================================================
+
+const headerIfNoneMatch = "If-None-Match"
+
+// IfNoneMatch makes a retrieve conditional on the entity tags. Each tag is a version,
+// given as a lamport.Scalar or as a string in the form PID.VID (such as "8.12"), or the
+// string "*", which matches any resource that exists. The client quotes the versions
+// into strong entity tags, so the string must not be quoted already. If one of the tags
+// matches the ETag of the resource, the server replies 304 Not Modified and the retrieve
+// returns a nil value and ErrNotModified. A resource that does not exist is still an
+// error, whatever the tags are. A string that is not one of these forms is rejected with
+// ErrInvalidETag before the request is sent. Several IfNoneMatch options are combined.
+func IfNoneMatch[T string | lamport.Scalar | *lamport.Scalar](tags ...T) RequestOption {
+	return func(req *http.Request) (err error) {
+		for _, tag := range tags {
+			var etag string
+			if etag, err = entityTag(tag); err != nil {
+				return err
+			}
+			req.Header.Add(headerIfNoneMatch, etag)
+		}
+		return nil
+	}
+}
+
+// Returns the entity tag for a version or the wildcard "*". A string must be a version
+// in the form PID.VID, which lamport.Parse checks, so that the tag is quoted correctly.
+func entityTag[T string | lamport.Scalar | *lamport.Scalar](tag T) (string, error) {
+	switch v := any(tag).(type) {
+	case string:
+		if v == "*" {
+			return v, nil
+		}
+		version, err := lamport.Parse(v)
+		if err != nil {
+			return "", fmt.Errorf("%w: %q", ErrInvalidETag, v)
+		}
+		return version.ETag(), nil
+	case lamport.Scalar:
+		return v.ETag(), nil
+	case *lamport.Scalar:
+		if v == nil {
+			return "", fmt.Errorf("%w: nil version", ErrInvalidETag)
+		}
+		return v.ETag(), nil
+	default:
+		return "", ErrInvalidETag
 	}
 }

@@ -49,6 +49,7 @@ func TestCollections(t *testing.T) {
 				require.Equal(t, uint8(1), created.Flags, "expected the created collection to have the requested flags")
 				require.NotNil(t, created.Version, "expected the created collection to have a version")
 				require.Nil(t, created.Version.Parent, "expected the first version of the collection to have no parent")
+				require.Equal(t, created.Version.Scalar.ETag(), rep.Header.Get(headerETag), "expected the ETag of the created collection")
 			})
 
 			t.Run("Retrieve", func(t *testing.T) {
@@ -60,6 +61,7 @@ func TestCollections(t *testing.T) {
 					codec.decode(t, rep.Body, retrieved)
 					require.Equal(t, created.ID, retrieved.ID, "expected %s to retrieve the created collection", path)
 					require.Equal(t, created.Version.Scalar, retrieved.Version.Scalar, "expected %s to retrieve the latest version", path)
+					require.Equal(t, created.Version.Scalar.ETag(), rep.Header.Get(headerETag), "expected %s to reply with the ETag of the collection", path)
 				}
 			})
 
@@ -77,6 +79,7 @@ func TestCollections(t *testing.T) {
 					require.Equal(t, created.ID, updated.ID, "expected %s to update the collection", path)
 					require.Equal(t, "ducks", updated.Name, "expected %s to keep the collection name", path)
 					require.Equal(t, flags, updated.Flags, "expected %s to update the flags", path)
+					require.Equal(t, updated.Version.Scalar.ETag(), rep.Header.Get(headerETag), "expected the ETag of the updated collection from %s", path)
 
 					// The update is stored as a new version whose parent is the version
 					// that it modified.
@@ -94,6 +97,39 @@ func TestCollections(t *testing.T) {
 					parent = updated.Version.Scalar
 				}
 				created.Version.Scalar = parent
+			})
+
+			// After the updates, the ETag of the first version is stale.
+			t.Run("Conditional", func(t *testing.T) {
+				etag := created.Version.Scalar.ETag()
+				for _, path := range []string{clctPath + "/ducks", clctPath + "/" + created.ID.String()} {
+					for _, value := range []string{etag, "W/" + etag, `"1.1", ` + etag, "*"} {
+						requireNotModified(t, c.ifNoneMatch(t, http.MethodGet, path, value), etag)
+					}
+
+					// HEAD replies 304 without counting the objects.
+					rep := c.ifNoneMatch(t, http.MethodHead, path, etag)
+					requireNotModified(t, rep, etag)
+					require.Empty(t, rep.Header.Get(api.HeaderCount), "expected a 304 reply to HEAD not to count the objects")
+
+					rep = c.ifNoneMatch(t, http.MethodHead, path, `"1.1"`)
+					require.Equal(t, http.StatusOK, rep.StatusCode, "expected a HEAD request with a stale ETag to be answered in full")
+					require.Equal(t, "0", rep.Header.Get(api.HeaderCount), "expected a full reply to HEAD to count the objects")
+
+					// A stale or malformed ETag receives the full reply.
+					for _, value := range []string{`"1.1"`, "W/", etag + " x"} {
+						rep = c.ifNoneMatch(t, http.MethodGet, path, value)
+						c.requireStatus(t, rep, http.StatusOK)
+						require.Equal(t, etag, rep.Header.Get(headerETag), "expected the full reply to carry the ETag")
+
+						retrieved := &metadata.Collection{}
+						codec.decode(t, rep.Body, retrieved)
+						require.Equal(t, created.Version.Scalar, retrieved.Version.Scalar, "expected the full reply to hold the latest version")
+					}
+				}
+
+				// A missing collection is 404 whatever If-None-Match says.
+				c.requireError(t, c.ifNoneMatch(t, http.MethodGet, clctPath+"/swans", "*"), errors.ErrNoCollection)
 			})
 
 			t.Run("List", func(t *testing.T) {
@@ -280,6 +316,18 @@ type collectionsClient struct {
 // response in the codec's content type. The body is closed when the test ends.
 func (c *collectionsClient) do(t *testing.T, method, path string, body any) *http.Response {
 	t.Helper()
+	return c.send(t, method, path, body, nil)
+}
+
+// Sends a request without a body and with the If-None-Match header, as do does.
+func (c *collectionsClient) ifNoneMatch(t *testing.T, method, path, value string) *http.Response {
+	t.Helper()
+	return c.send(t, method, path, nil, http.Header{headerIfNoneMatch: {value}})
+}
+
+// Sends a request as do does, with the headers added to it.
+func (c *collectionsClient) send(t *testing.T, method, path string, body any, header http.Header) *http.Response {
+	t.Helper()
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(c.codec.encode(t, body))
@@ -290,6 +338,9 @@ func (c *collectionsClient) do(t *testing.T, method, path string, body any) *htt
 	req.Header.Set("Accept", c.codec.contentType.String())
 	if body != nil {
 		req.Header.Set("Content-Type", c.codec.contentType.String())
+	}
+	for key, values := range header {
+		req.Header[key] = values
 	}
 
 	rep, err := http.DefaultClient.Do(req)
@@ -312,6 +363,17 @@ func (c *collectionsClient) requireStatus(t *testing.T, rep *http.Response, code
 	if code != http.StatusNoContent {
 		require.Equal(t, c.codec.contentType.ContentType(), rep.Header.Get("Content-Type"), "expected the response in the accepted content type")
 	}
+}
+
+// Requires a 304 reply with the ETag and no body.
+func requireNotModified(t *testing.T, rep *http.Response, etag string) {
+	t.Helper()
+	require.Equal(t, http.StatusNotModified, rep.StatusCode, "expected 304 Not Modified when If-None-Match matches the ETag")
+	require.Equal(t, etag, rep.Header.Get(headerETag), "expected the 304 reply to carry the ETag")
+
+	body, err := io.ReadAll(rep.Body)
+	require.NoError(t, err, "could not read the 304 reply body")
+	require.Empty(t, body, "expected the 304 reply to have no body")
 }
 
 // Requires that the response is the error reply for err, in the codec's content type.

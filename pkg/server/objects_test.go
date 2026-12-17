@@ -437,6 +437,40 @@ func TestObjectRoutes(t *testing.T) {
 			}
 		})
 
+		// A client that holds the latest version receives 304 for the document and the
+		// metadata, in either content type; a deleted or never stored object replies
+		// with its error whatever If-None-Match says.
+		t.Run("Conditional", func(t *testing.T) {
+			for _, route := range []string{path(live.ObjectID), path(live.ObjectID, "meta")} {
+				for _, accept := range []string{"", "application/honu+lani"} {
+					header := http.Header{headerIfNoneMatch: {`"8.1"`}}
+					if accept != "" {
+						header.Set("Accept", accept)
+					}
+
+					for _, method := range []string{http.MethodGet, http.MethodHead} {
+						rep := doRequest(t, srv, method, route, nil, header)
+						requireNotModified(t, rep, `"8.1"`)
+						require.Equal(t, live.ObjectID.String(), rep.Header.Get(api.HeaderObjectID), "expected the 304 reply to %s %s to describe the object", method, route)
+					}
+
+					header.Set(headerIfNoneMatch, `"8.0"`)
+					rep := doRequest(t, srv, http.MethodGet, route, nil, header)
+					requireStatus(t, rep, http.StatusOK)
+					require.NotEmpty(t, readBody(t, rep), "expected a stale ETag to receive the full reply from %s", route)
+				}
+			}
+
+			for _, id := range []ulid.ULID{deleted.ObjectID, destroyed.ObjectID} {
+				for _, value := range []string{"*", `"8.2"`} {
+					requireError(t, doRequest(t, srv, http.MethodGet, path(id), nil, http.Header{headerIfNoneMatch: {value}}), errors.ErrDeleted)
+					requireError(t, doRequest(t, srv, http.MethodGet, path(id, "meta"), nil, http.Header{headerIfNoneMatch: {value}}), errors.ErrDeleted)
+				}
+			}
+
+			requireError(t, doRequest(t, srv, http.MethodGet, path(ulid.MakeSecure()), nil, http.Header{headerIfNoneMatch: {"*"}}), errors.ErrNotFound)
+		})
+
 		t.Run("Failed", func(t *testing.T) {
 			requireError(t, doRequest(t, srv, http.MethodGet, objects+"/duck", nil, nil), errors.ErrInvalidObjectID)
 			requireError(t, doRequest(t, srv, http.MethodGet, clctPath+"/geese/obj/"+live.ObjectID.String(), nil, nil), errors.ErrNoCollection)
@@ -660,6 +694,30 @@ func TestObjectRoutes(t *testing.T) {
 					})
 				}
 			})
+		})
+
+		// Each version, its tombstone included, replies 304 to its own ETag and in full
+		// to the ETag of another version.
+		t.Run("Conditional", func(t *testing.T) {
+			for _, version := range []string{"8.1", "8.2", "8.3"} {
+				etag := strconv.Quote(version)
+				for _, route := range []string{path(meta.ObjectID, "ver", version), path(meta.ObjectID, "ver", version, "meta")} {
+					for _, method := range []string{http.MethodGet, http.MethodHead} {
+						requireNotModified(t, doRequest(t, srv, method, route, nil, http.Header{headerIfNoneMatch: {etag}}), etag)
+					}
+
+					rep := doRequest(t, srv, http.MethodGet, route, nil, http.Header{headerIfNoneMatch: {`"8.9"`}})
+					requireStatus(t, rep, http.StatusOK)
+					require.Equal(t, etag, rep.Header.Get(headerETag), "expected the full reply from %s to carry the ETag of the version", route)
+				}
+			}
+
+			// The latest version is the tombstone, so the latest-version routes reply
+			// 410 even to its ETag, and a version not in the history replies 404.
+			requireError(t, doRequest(t, srv, http.MethodGet, path(meta.ObjectID), nil, http.Header{headerIfNoneMatch: {`"8.3"`}}), errors.ErrDeleted)
+			requireError(t, doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "meta"), nil, http.Header{headerIfNoneMatch: {"*"}}), errors.ErrDeleted)
+			requireError(t, doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "ver", "8.4"), nil, http.Header{headerIfNoneMatch: {"*"}}), errors.ErrVersionNotFound)
+			requireError(t, doRequest(t, srv, http.MethodGet, path(meta.ObjectID, "ver", "8.4", "meta"), nil, http.Header{headerIfNoneMatch: {"*"}}), errors.ErrVersionNotFound)
 		})
 
 		t.Run("Restore", func(t *testing.T) {

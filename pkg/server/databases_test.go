@@ -67,6 +67,30 @@ func TestDatabases(t *testing.T) {
 				require.ElementsMatch(t, []string{testDatabase, "lagoon"}, databaseNames(decodeDatabases(t, codec, rep.Body)), "expected the created database to be listed")
 			})
 
+			t.Run("Conditional", func(t *testing.T) {
+				etag := created.Version.Scalar.ETag()
+				for _, value := range []string{etag, "W/" + etag, `"1.1", ` + etag, "*"} {
+					requireNotModified(t, c.ifNoneMatch(t, http.MethodGet, "/v1/db/lagoon", value), etag)
+					requireNotModified(t, c.ifNoneMatch(t, http.MethodHead, "/v1/db/LAGOON", value), etag)
+				}
+
+				// A stale or malformed ETag receives the full reply.
+				for _, value := range []string{`"1.1"`, "8.12", etag + " x"} {
+					rep := c.ifNoneMatch(t, http.MethodGet, "/v1/db/lagoon", value)
+					c.requireStatus(t, rep, http.StatusOK)
+					require.Equal(t, etag, rep.Header.Get(headerETag), "expected the full reply to carry the ETag")
+
+					retrieved := &metadata.Database{}
+					codec.decode(t, rep.Body, retrieved)
+					require.Equal(t, created.ID, retrieved.ID, "expected the full reply to hold the database")
+				}
+
+				// A missing database, or the system database, is 404 whatever
+				// If-None-Match says.
+				c.requireError(t, c.ifNoneMatch(t, http.MethodGet, "/v1/db/kelp", "*"), errors.ErrDatabaseNotFound)
+				c.requireError(t, c.ifNoneMatch(t, http.MethodGet, "/v1/db/honu", "*"), errors.ErrDatabaseNotFound)
+			})
+
 			// Two databases can have a collection with the same name, which stay apart.
 			t.Run("SameCollection", func(t *testing.T) {
 				for _, db := range []string{testDatabase, "lagoon"} {

@@ -40,13 +40,13 @@ type Client interface {
 	// Databases
 	ListDatabases(context.Context) ([]*metadata.Database, error)
 	CreateDatabase(context.Context, *metadata.Database) (*metadata.Database, error)
-	RetrieveDatabase(ctx context.Context, name string) (*metadata.Database, error)
+	RetrieveDatabase(ctx context.Context, name string, opts ...RequestOption) (*metadata.Database, error)
 	DropDatabase(ctx context.Context, name string) error
 
 	// Collections
 	ListCollections(context.Context) ([]*metadata.Collection, error)
 	CreateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
-	RetrieveCollection(ctx context.Context, collectionID string) (*metadata.Collection, error)
+	RetrieveCollection(ctx context.Context, collectionID string, opts ...RequestOption) (*metadata.Collection, error)
 	UpdateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
 	DeleteCollection(ctx context.Context, collectionID string) error
 
@@ -63,8 +63,8 @@ type Client interface {
 	// Objects
 	CreateObject(ctx context.Context, collectionID string, obj *Object) (*metadata.Metadata, error)
 	ObjectExists(ctx context.Context, collectionID string, objectID ulid.ULID) (ObjectState, error)
-	RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID) (*Object, error)
-	RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID) (*metadata.Metadata, error)
+	RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID, opts ...RequestOption) (*Object, error)
+	RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID, opts ...RequestOption) (*metadata.Metadata, error)
 	UpdateObject(ctx context.Context, collectionID string, obj *Object, expected *lamport.Scalar) (*metadata.Metadata, error)
 	DeleteObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
 	DestroyObject(ctx context.Context, collectionID string, objectID ulid.ULID) error
@@ -73,7 +73,7 @@ type Client interface {
 
 	// Versions of an object
 	ListVersions(ctx context.Context, collectionID string, objectID ulid.ULID) iter.Seq2[*Object, error]
-	RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*Object, error)
+	RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar, opts ...RequestOption) (*Object, error)
 	RestoreVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (*metadata.Metadata, error)
 }
 
@@ -279,10 +279,16 @@ func (s *APIv1) Create(ctx context.Context, endpoint string, in, out any) (err e
 	return nil
 }
 
-func (s *APIv1) Retrieve(ctx context.Context, endpoint string, out any) (err error) {
+func (s *APIv1) Retrieve(ctx context.Context, endpoint string, out any, opts ...RequestOption) (err error) {
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodGet, endpoint, nil, nil); err != nil {
 		return err
+	}
+
+	for _, opt := range opts {
+		if err = opt(req); err != nil {
+			return err
+		}
 	}
 
 	if _, err = s.Do(req, out, true); err != nil {
@@ -373,8 +379,10 @@ func (s *APIv1) NewRequest(ctx context.Context, method, path string, data any, p
 // Do executes an http request against the server, performs error checking, and
 // decodes the reply into data. The request accepts the client's format if data can be
 // decoded from it, and JSON otherwise (see decodeFormat), and the reply is decoded in
-// the format of its Content-Type. If checkStatus is true, a reply whose status is not
-// 2xx is returned as an *errors.StatusError, decoded in whatever format the server used.
+// the format of its Content-Type. A 304 Not Modified reply, which a conditional request
+// receives when its entity tags match, is returned as ErrNotModified without decoding.
+// If checkStatus is true, any other reply whose status is not 2xx is returned as an
+// *errors.StatusError, decoded in whatever format the server used.
 func (s *APIv1) Do(req *http.Request, data any, checkStatus bool) (rep *http.Response, err error) {
 	req.Header.Set("Accept", s.decodeFormat(data).String())
 
@@ -382,6 +390,10 @@ func (s *APIv1) Do(req *http.Request, data any, checkStatus bool) (rep *http.Res
 		return rep, fmt.Errorf("could not execute request: %w", err)
 	}
 	defer rep.Body.Close()
+
+	if rep.StatusCode == http.StatusNotModified {
+		return rep, ErrNotModified
+	}
 
 	if checkStatus && (rep.StatusCode < 200 || rep.StatusCode >= 300) {
 		return rep, decodeError(rep)

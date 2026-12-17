@@ -13,6 +13,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
 )
 
@@ -197,5 +198,31 @@ func TestListCollectionsFormats(t *testing.T) {
 
 		_, err = cli.ListCollections(t.Context())
 		require.Error(t, err, "expected a truncated frame to be an error rather than a shorter list")
+	})
+}
+
+// RetrieveCollection with IfNoneMatch returns ErrNotModified and no collection when an
+// entity tag matches its ETag, whether it is retrieved by name or by ID.
+func (s *clientSuite) TestRetrieveCollectionIfNoneMatch() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		ducks := s.createCollection(cli, "ducks")
+		version := ducks.Version.Scalar
+
+		for _, identifier := range []string{"ducks", ducks.ID.String()} {
+			collection, err := cli.RetrieveCollection(ctx, identifier, client.IfNoneMatch(version))
+			require.ErrorIs(err, client.ErrNotModified, "expected the collection %q to match its ETag", identifier)
+			require.Nil(collection, "expected no collection for %q", identifier)
+		}
+
+		stale := lamport.Scalar{PID: honutest.PID, VID: 99}
+		collection, err := cli.RetrieveCollection(ctx, "ducks", client.IfNoneMatch(stale))
+		require.NoError(err, "expected a stale entity tag to retrieve the collection")
+		require.Equal(ducks.ID, collection.ID, "expected the collection retrieved with a stale entity tag")
+
+		_, err = cli.RetrieveCollection(ctx, "geese", client.IfNoneMatch("*"))
+		requireStatusError(s.T(), err, errors.ErrNoCollection)
 	})
 }

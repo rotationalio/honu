@@ -46,15 +46,16 @@ func (s *APIv1) CreateCollection(ctx context.Context, in *metadata.Collection) (
 	return out, nil
 }
 
-// RetrieveCollection returns the metadata of the collection with the ID or name.
-func (s *APIv1) RetrieveCollection(ctx context.Context, collectionID string) (out *metadata.Collection, err error) {
+// RetrieveCollection returns the metadata of the collection with the ID or name. The
+// IfNoneMatch option makes it return ErrNotModified if the ETag matches.
+func (s *APIv1) RetrieveCollection(ctx context.Context, collectionID string, opts ...RequestOption) (out *metadata.Collection, err error) {
 	var path string
 	if path, err = s.collectionPath(collectionID); err != nil {
 		return nil, err
 	}
 
 	out = &metadata.Collection{}
-	if err = s.Retrieve(ctx, path, out); err != nil {
+	if err = s.Retrieve(ctx, path, out, opts...); err != nil {
 		return nil, err
 	}
 	return out, nil

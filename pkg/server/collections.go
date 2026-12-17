@@ -55,16 +55,30 @@ func (s *Server) CreateCollection(w http.ResponseWriter, r *http.Request) (err e
 		return err
 	}
 
+	setCollectionHeaders(w.Header(), collection)
 	return render.Negotiate(r).Render(http.StatusCreated, w, collection)
 }
 
-// RetrieveCollection writes the metadata of the collection. A HEAD request also
-// receives the number of live objects in the collection in the Honu-Count header; GET
-// does not, so that it does not have to scan the collection to count its objects.
+// RetrieveCollection writes the metadata of the collection with its ETag, or 304 with
+// no body if If-None-Match matches the ETag. A HEAD request also receives the number of
+// live objects in the collection in the Honu-Count header; GET does not, so that it does
+// not have to scan the collection to count its objects.
 func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err error) {
 	var db *store.Store
 	if db, err = s.database(r); err != nil {
 		return err
+	}
+
+	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
+	var collection *metadata.Collection
+	if collection, err = db.Collection(parseIdentifier(r.PathValue("clct"))); err != nil {
+		return err
+	}
+
+	// A 304 reply does not count the objects, so that it costs no scan.
+	setCollectionHeaders(w.Header(), collection)
+	if notModified(w, r) {
+		return nil
 	}
 
 	if r.Method == http.MethodHead {
@@ -73,12 +87,6 @@ func (s *Server) RetrieveCollection(w http.ResponseWriter, r *http.Request) (err
 			return err
 		}
 		w.Header().Set(api.HeaderCount, strconv.FormatUint(count, 10))
-	}
-
-	// Attempt to parse the identifier as a ULID first, otherwise use it as a name string.
-	var collection *metadata.Collection
-	if collection, err = db.Collection(parseIdentifier(r.PathValue("clct"))); err != nil {
-		return err
 	}
 
 	return render.Negotiate(r).Render(http.StatusOK, w, collection)
@@ -122,6 +130,7 @@ func (s *Server) UpdateCollection(w http.ResponseWriter, r *http.Request) (err e
 		return err
 	}
 
+	setCollectionHeaders(w.Header(), collection)
 	return render.Negotiate(r).Render(http.StatusOK, w, collection)
 }
 
@@ -158,6 +167,13 @@ func (s *Server) DeleteCollection(w http.ResponseWriter, r *http.Request) (err e
 
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// Sets the ETag of the collection, the version of its metadata.
+func setCollectionHeaders(header http.Header, collection *metadata.Collection) {
+	if collection.Version != nil {
+		header.Set(headerETag, collection.Version.Scalar.ETag())
+	}
 }
 
 // ListIndexes writes the indexes of the collection: a JSON array, or a stream of lani
