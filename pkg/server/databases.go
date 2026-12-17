@@ -43,7 +43,8 @@ func (s *Server) CreateDatabase(w http.ResponseWriter, r *http.Request) (err err
 
 // RetrieveDatabase writes the metadata of the database named in the path, matched by
 // its canonical name, with its ETag. The reply is 404 if the database does not exist,
-// has been dropped, or is the system database.
+// has been dropped, or is the system database, and 304 with no body if If-None-Match
+// matches its ETag.
 func (s *Server) RetrieveDatabase(w http.ResponseWriter, r *http.Request) (err error) {
 	var db *metadata.Database
 	if db, err = s.dbs.Retrieve(r.PathValue("db")); err != nil {
@@ -51,6 +52,9 @@ func (s *Server) RetrieveDatabase(w http.ResponseWriter, r *http.Request) (err e
 	}
 
 	setDatabaseHeaders(w.Header(), db)
+	if notModified(w, r) {
+		return nil
+	}
 	return render.Negotiate(r).Render(http.StatusOK, w, db)
 }
 
