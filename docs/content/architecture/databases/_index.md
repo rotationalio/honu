@@ -49,6 +49,20 @@ Creating a database with a name that is already in use returns 409, and an inval
 
 Databases cannot be updated yet. A later version will add `PUT /v1/db/{db}` to change a database's metadata, such as its access controls and the defaults for its new collections. The name of a database will never change, since its ID and its directory on disk are derived from it.
 
+## Conditional requests
+
+A route that retrieves one database, collection, object, or version replies with an `ETag` header: the version of the item in double quotes, such as `"8.12"`. A client that already holds a version sends that ETag in `If-None-Match` to find out whether the item has changed:
+
+| Request | Reply |
+|---|---|
+| `If-None-Match` matches the ETag | 304 Not Modified, with the headers and no body |
+| `If-None-Match` does not match | 200 with the item |
+| The item was deleted or never existed | 410 or 404, whatever the header says |
+
+The header is a list of entity tags, or `*`, which matches any item that exists. Tags are compared weakly, so `W/"8.12"` matches `"8.12"`. A header that cannot be parsed is ignored, and the reply is 200 with the item.
+
+A version route, such as `.../ver/{ver}`, replies 304 when the tag matches that version, including a tombstone. The latest-version routes of a deleted object still reply 410. For an object, the server reads the object before it compares the ETag, so a 304 saves the transfer of the document but not the read from the database.
+
 ## Database metadata
 
 A database is described by its metadata, which the management routes return and the [catalog](#the-database-catalog) stores. It has the same fields as the metadata of a collection, except for those that only apply to a collection's objects (the publisher, the schema, and the indexes):

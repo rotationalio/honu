@@ -37,7 +37,7 @@ The Go client manages databases with these methods, whether or not its DSN names
 | ------ | ---- |
 | `ListDatabases(ctx)` | Lists the databases on the replica. |
 | `CreateDatabase(ctx, db)` | Creates a database with no collections; 409 if the name is in use. |
-| `RetrieveDatabase(ctx, name)` | Retrieves the metadata of a database. |
+| `RetrieveDatabase(ctx, name, opts...)` | Retrieves the metadata of a database, optionally only if it has changed (see [Conditional retrieves](#conditional-retrieves)). |
 | `DropDatabase(ctx, name)` | Drops a database and all of its collections. |
 
 For example, a client without a database creates the `reef` database, and a second client works in it:
@@ -51,6 +51,19 @@ if _, err = admin.CreateDatabase(ctx, &metadata.Database{Name: "reef"}); err != 
 reef, err := client.New("honu://honu.example.com/reef?tlsmode=verify")
 turtles, err := reef.CreateCollection(ctx, &metadata.Collection{Name: "turtles"})
 ```
+
+## Conditional retrieves
+
+The retrieve methods for databases, collections, objects, metadata, and versions take `client.IfNoneMatch` options. Pass the version you already hold, and the replica replies 304 Not Modified if the item has not changed since then. The client returns a nil value and `client.ErrNotModified` in that case, so you keep the copy you have:
+
+```go
+meta, err := cli.RetrieveDatabase(ctx, "reef", client.IfNoneMatch(reefVersion))
+if errors.Is(err, client.ErrNotModified) {
+	// The database has not changed since reefVersion; keep the metadata you have.
+}
+```
+
+`IfNoneMatch` takes a version as a `lamport.Scalar` (such as `db.Version.Scalar`), or as a string in the form `PID.VID`, such as `"8.12"`. The string is checked, and a string that is not in that form, including a string that is already quoted, returns `client.ErrInvalidETag` before the request is sent. Pass `"*"` to match any item that exists. Several versions can be given in one option, and several options are combined. A missing item still returns its error, such as 404, whatever the option says. See [Conditional requests](/architecture/databases/#conditional-requests) for how the replica compares the versions.
 
 ## Options
 
