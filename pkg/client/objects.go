@@ -141,26 +141,28 @@ func (s *APIv1) ObjectExists(ctx context.Context, collectionID string, objectID 
 
 // RetrieveObject returns the latest version of the object, its metadata and its
 // document. The error is a 404 *errors.StatusError if the object has never been stored and
-// a 410 if it was deleted or destroyed.
-func (s *APIv1) RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID) (_ *Object, err error) {
+// a 410 if it was deleted or destroyed. The IfNoneMatch option makes it return a nil
+// object and ErrNotModified if the ETag matches the latest version.
+func (s *APIv1) RetrieveObject(ctx context.Context, collectionID string, objectID ulid.ULID, opts ...RequestOption) (_ *Object, err error) {
 	var path string
 	if path, err = s.objectPath(collectionID, objectID); err != nil {
 		return nil, err
 	}
 
-	return s.retrieveObject(ctx, path)
+	return s.retrieveObject(ctx, path, opts...)
 }
 
 // RetrieveMetadata returns the metadata of the latest version of the object, without
-// its document. The errors are the same as for RetrieveObject.
-func (s *APIv1) RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID) (out *metadata.Metadata, err error) {
+// its document. The errors are the same as for RetrieveObject, including ErrNotModified
+// for the IfNoneMatch option.
+func (s *APIv1) RetrieveMetadata(ctx context.Context, collectionID string, objectID ulid.ULID, opts ...RequestOption) (out *metadata.Metadata, err error) {
 	var path string
 	if path, err = s.objectPath(collectionID, objectID); err != nil {
 		return nil, err
 	}
 
 	out = &metadata.Metadata{}
-	if err = s.Retrieve(ctx, path+"/meta", out); err != nil {
+	if err = s.Retrieve(ctx, path+"/meta", out, opts...); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -270,14 +272,15 @@ func (s *APIv1) ListVersions(ctx context.Context, collectionID string, objectID 
 
 // RetrieveVersion returns the version of the object, its metadata and its document,
 // even if the version is a tombstone. The error is a 404 *errors.StatusError if the
-// object has never been stored or if the version is not in its history.
-func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar) (_ *Object, err error) {
+// object has never been stored or if the version is not in its history. The IfNoneMatch
+// option makes it return a nil object and ErrNotModified if the ETag matches the version.
+func (s *APIv1) RetrieveVersion(ctx context.Context, collectionID string, objectID ulid.ULID, version lamport.Scalar, opts ...RequestOption) (_ *Object, err error) {
 	var path string
 	if path, err = s.versionsPath(collectionID, objectID); err != nil {
 		return nil, err
 	}
 
-	return s.retrieveObject(ctx, path+"/"+version.String())
+	return s.retrieveObject(ctx, path+"/"+version.String(), opts...)
 }
 
 // RestoreVersion writes a new latest version of the object with the document and
@@ -356,18 +359,28 @@ func (s *APIv1) newObjectRequest(ctx context.Context, method, path string, obj *
 
 // Retrieves the object version at the path. The request accepts lani, so that the
 // replica sends the stored object, its metadata and its document, as one lani frame.
-func (s *APIv1) retrieveObject(ctx context.Context, path string) (_ *Object, err error) {
+// A 304 Not Modified reply has no frame, so it is returned as ErrNotModified.
+func (s *APIv1) retrieveObject(ctx context.Context, path string, opts ...RequestOption) (_ *Object, err error) {
 	var req *http.Request
 	if req, err = s.NewRequest(ctx, http.MethodGet, path, nil, nil); err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", mime.HONU.String())
+	for _, opt := range opts {
+		if err = opt(req); err != nil {
+			return nil, err
+		}
+	}
 
 	var rep *http.Response
 	if rep, err = s.client.Do(req); err != nil {
 		return nil, fmt.Errorf("could not execute request: %w", err)
 	}
 	defer rep.Body.Close()
+
+	if rep.StatusCode == http.StatusNotModified {
+		return nil, ErrNotModified
+	}
 
 	if rep.StatusCode < 200 || rep.StatusCode >= 300 {
 		return nil, decodeError(rep)

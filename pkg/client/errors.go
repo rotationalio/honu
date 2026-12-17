@@ -23,4 +23,6 @@ var (
 	ErrMissingObjectID       = errors.New("the metadata of the object must have the object ID to update it")
 	ErrNotMsgpack            = errors.New("the document of the object is not application/msgpack")
 	ErrTrailingData          = errors.New("the msgpack document has data after its value")
+	ErrNotModified           = errors.New("the resource has not changed since the entity tag in IfNoneMatch")
+	ErrInvalidETag           = errors.New("an entity tag must be * or a version in the form PID.VID, such as 8.12")
 )

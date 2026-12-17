@@ -551,3 +551,44 @@ func TestObjectStateString(t *testing.T) {
 		})
 	}
 }
+
+// RetrieveObject, RetrieveMetadata, and RetrieveVersion with IfNoneMatch return
+// ErrNotModified and no value when an entity tag matches the version they read. The
+// latest version is not modified by the ETag of an earlier version.
+func (s *clientSuite) TestRetrieveObjectIfNoneMatch() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+		s.createCollection(cli, "ducks")
+
+		first := s.createObject(cli, "ducks", textObject(ulid.Zero, "v1"))
+		second, err := cli.UpdateObject(ctx, "ducks", textObject(first.ObjectID, "v2"), nil)
+		require.NoError(err, "could not update the object")
+		latest := second.Version.Scalar
+
+		obj, err := cli.RetrieveObject(ctx, "ducks", first.ObjectID, client.IfNoneMatch(latest))
+		require.ErrorIs(err, client.ErrNotModified, "expected the latest ETag to match the object")
+		require.Nil(obj, "expected no object when it is not modified")
+
+		meta, err := cli.RetrieveMetadata(ctx, "ducks", first.ObjectID, client.IfNoneMatch(latest))
+		require.ErrorIs(err, client.ErrNotModified, "expected the latest ETag to match the metadata")
+		require.Nil(meta, "expected no metadata when it is not modified")
+
+		earlier := first.Version.Scalar
+		obj, err = cli.RetrieveObject(ctx, "ducks", first.ObjectID, client.IfNoneMatch(earlier))
+		require.NoError(err, "expected the ETag of an earlier version to retrieve the latest version")
+		require.Equal([]byte("v2"), obj.Data, "expected the document of the latest version")
+
+		for _, version := range []*metadata.Metadata{first, second} {
+			obj, err := cli.RetrieveVersion(ctx, "ducks", first.ObjectID, version.Version.Scalar, client.IfNoneMatch(version.Version.Scalar))
+			require.ErrorIs(err, client.ErrNotModified, "expected the ETag of version %s to match it", version.Version.Scalar.String())
+			require.Nil(obj, "expected no object for version %s", version.Version.Scalar.String())
+		}
+
+		require.NoError(cli.DeleteObject(ctx, "ducks", first.ObjectID), "could not delete the object")
+		_, err = cli.RetrieveObject(ctx, "ducks", first.ObjectID, client.IfNoneMatch("*"))
+		requireStatusError(s.T(), err, errors.ErrDeleted)
+		_, err = cli.RetrieveMetadata(ctx, "ducks", first.ObjectID, client.IfNoneMatch("*"))
+		requireStatusError(s.T(), err, errors.ErrDeleted)
+	})
+}

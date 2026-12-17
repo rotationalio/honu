@@ -7,6 +7,7 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/honutest"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 )
 
 // Returns the names of the databases.
@@ -113,4 +114,37 @@ func (s *clientSuite) TestDatabaseClients() {
 	collections, err = cli.ListCollections(ctx)
 	require.NoError(err, "could not list the collections of the test database")
 	require.Len(collections, 1, "expected dropping lagoon to leave the test database's collections")
+}
+
+// RetrieveDatabase with IfNoneMatch returns ErrNotModified and no database when an entity
+// tag matches the ETag of the database, and the database when none of them do. A missing
+// database is still an error.
+func (s *clientSuite) TestRetrieveDatabaseIfNoneMatch() {
+	s.eachFormat(func(cli client.Client) {
+		require := s.Require()
+		ctx := s.T().Context()
+
+		lagoon, err := cli.CreateDatabase(ctx, &metadata.Database{Name: "lagoon"})
+		require.NoError(err, "could not create the lagoon database")
+		version := lagoon.Version.Scalar
+
+		for _, option := range []client.RequestOption{
+			client.IfNoneMatch(version),
+			client.IfNoneMatch(&version),
+			client.IfNoneMatch("0.0", version.String()),
+			client.IfNoneMatch("*"),
+		} {
+			db, err := cli.RetrieveDatabase(ctx, "lagoon", option)
+			require.ErrorIs(err, client.ErrNotModified, "expected the If-None-Match option to match the database")
+			require.Nil(db, "expected no database when the database is not modified")
+		}
+
+		stale := lamport.Scalar{PID: honutest.PID, VID: 99}
+		db, err := cli.RetrieveDatabase(ctx, "lagoon", client.IfNoneMatch(stale))
+		require.NoError(err, "expected a stale entity tag to retrieve the database")
+		require.Equal(lagoon.ID, db.ID, "expected the database retrieved with a stale entity tag")
+
+		_, err = cli.RetrieveDatabase(ctx, "honu", client.IfNoneMatch("*"))
+		requireStatusError(s.T(), err, errors.ErrDatabaseNotFound)
+	})
 }
