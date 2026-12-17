@@ -90,6 +90,9 @@ func (s *Server) CreateObject(w http.ResponseWriter, r *http.Request) (err error
 // tombstone, so that a client can see when and at which version the object was
 // deleted. A requested version is returned even if it is a tombstone, and the reply is
 // 404 if the version is not in the history of the object.
+//
+// If the object exists, the reply is 304 with the headers and no body if If-None-Match
+// matches the ETag of the version; the 404 and 410 replies are sent whatever it says.
 func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err error) {
 	var db *store.Store
 	if db, err = s.database(r); err != nil {
@@ -123,13 +126,24 @@ func (s *Server) RetrieveObject(w http.ResponseWriter, r *http.Request) (err err
 		return err
 	}
 
+	// The headers are set before the If-None-Match check so that a 304 reply describes
+	// the version that the client already holds.
+	var meta *metadata.Metadata
+	if meta, err = obj.Metadata(); err != nil {
+		return err
+	}
+
+	setObjectHeaders(w.Header(), meta)
+	if notModified(w, r) {
+		return nil
+	}
 	return writeObject(w, r, http.StatusOK, obj)
 }
 
 // ObjectMetadata writes the metadata of the latest version of an object, or of the
 // version in the path for the …/ver/{ver}/meta route, without its
-// document, in the negotiated content type. The replies are the same as for
-// RetrieveObject.
+// document, in the negotiated content type. The replies, including 304 for If-None-Match,
+// are the same as for RetrieveObject.
 func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err error) {
 	var db *store.Store
 	if db, err = s.database(r); err != nil {
@@ -161,6 +175,10 @@ func (s *Server) ObjectMetadata(w http.ResponseWriter, r *http.Request) (err err
 		return err
 	}
 
+	setObjectHeaders(w.Header(), meta)
+	if notModified(w, r) {
+		return nil
+	}
 	return writeMetadata(w, r, http.StatusOK, meta)
 }
 
