@@ -66,6 +66,18 @@ func (c *Collection) Count() (n uint64, err error) {
 	return n, nil
 }
 
+// Digest returns an iterator over the latest version of every object in the collection
+// in object ID order, including tombstones and destroy markers, so that replicas can
+// compare what they hold. The key of each entry gives the object ID (Key().ObjectID())
+// and the latest version (Key().Version()); the values are not needed and should not be
+// read. The iterator must be released before the transaction ends.
+func (c *Collection) Digest() iterator.Iterator {
+	return iterator.Latest(c.bkt.Cursor(), &options.ListOptions{
+		IncludeTombstones: true,
+		IncludeDestroyed:  true,
+	})
+}
+
 // Has returns true if the object with the specified ID has any version (including
 // tombstones) stored in the collection. See Exists() for checking if the latest version
 // of the object is not a tombstone.
