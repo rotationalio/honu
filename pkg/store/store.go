@@ -537,19 +537,9 @@ func (s *Store) Drop(identifier any) (err error) {
 	}
 	collectionID := meta.ID
 
-	// Delete all collection versions. The keys are collected first because deleting
-	// from the bucket while iterating over it with a cursor can skip keys.
-	var versions [][]byte
-	prefix := keys.New(collectionID, nil).ObjectPrefix()
-	cursor := collections.Cursor()
-	for key, _ := cursor.Seek(prefix); key != nil && bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
-		versions = append(versions, bytes.Clone(key))
-	}
-
-	for _, key := range versions {
-		if err = collections.Delete(key); err != nil {
-			return fmt.Errorf("could not delete collection version: %w", err)
-		}
+	// Delete all collection versions to free up space.
+	if err = deleteCollectionVersions(collections, collectionID); err != nil {
+		return err
 	}
 
 	// Create the tombstone version for the collection to replicate the deletion.

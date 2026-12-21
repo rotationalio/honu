@@ -8,6 +8,7 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -116,11 +117,18 @@ func (c *Collection) indexBucket(idx *metadata.Index) (*index.Bucket, error) {
 // Index Maintenance
 //===========================================================================
 
+// An entry of an index: the key of an object's value in the index.
+type indexEntry struct {
+	key []byte
+	oid ulid.ULID
+}
+
 // The entries that a write adds to and removes from one index.
 type indexChange struct {
-	bkt     *index.Bucket
-	added   [][]byte
-	removed [][]byte
+	bkt       *index.Bucket
+	added     [][]byte
+	removed   [][]byte
+	displaced []indexEntry // entries of other objects that a replicated write takes over
 }
 
 // Updates the index entries of the object from its latest stored version to the new
@@ -131,26 +139,29 @@ type indexChange struct {
 // Every index is checked before any entry is changed, so a rejected write leaves the
 // indexes unchanged. ErrUnindexableMIME is returned if the new version is not JSON or
 // msgpack and ErrUnindexableDocument if it cannot be parsed. An IndexError wrapping
-// ErrUnindexableDocument is returned if a value cannot be indexed as its field type,
-// and one wrapping ErrUniqueConflict if another object already has a value of a unique
-// index.
-func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte) (err error) {
+// ErrUnindexableDocument is returned if a value cannot be indexed as its field type.
+//
+// If another object already has a value of a unique index, a local write (replicated
+// false) is rejected with an IndexError wrapping ErrUniqueConflict. A replicated write
+// is not rejected: the version with the later scalar keeps the entry (see
+// resolveConflict), and each such conflict is returned.
+func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replicated bool) (conflicts []Conflict, err error) {
 	if len(c.Indexes) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var prev, next *index.Document
 	if prev, err = c.latestDocument(meta.ObjectID); err != nil {
-		return err
+		return nil, err
 	}
 
 	if !meta.IsTombstone() {
 		// These errors are about the whole document rather than one of the indexes.
 		if next, err = index.ParseDocument(meta.MIME, data); err != nil {
 			if errors.Is(err, index.ErrUnindexableMIME) {
-				return errors.Fmt("%w: %w", errors.ErrUnindexableMIME, err)
+				return nil, errors.Fmt("%w: %w", errors.ErrUnindexableMIME, err)
 			}
-			return errors.Fmt("%w: %w", errors.ErrUnindexableDocument, err)
+			return nil, errors.Fmt("%w: %w", errors.ErrUnindexableDocument, err)
 		}
 	}
 
@@ -158,7 +169,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte) (err er
 	for _, idx := range c.Indexes {
 		change := indexChange{}
 		if change.bkt, err = c.indexBucket(idx); err != nil {
-			return err
+			return nil, err
 		}
 
 		// The previous version was indexed when it was written, so failing to compute
@@ -166,41 +177,106 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte) (err er
 		var oldKeys, newKeys [][]byte
 		if prev != nil {
 			if oldKeys, err = prev.Keys(idx.Field); err != nil {
-				return errors.Fmt("%w: index %q of object %s: %w", errors.ErrRepairCollection, idx.Name, meta.ObjectID, err)
+				return nil, errors.Fmt("%w: index %q of object %s: %w", errors.ErrRepairCollection, idx.Name, meta.ObjectID, err)
 			}
 		}
 
 		if next != nil {
 			if newKeys, err = next.Keys(idx.Field); err != nil {
-				return errors.Index(idx.Name, errors.ErrUnindexableDocument, err)
+				return nil, errors.Index(idx.Name, errors.ErrUnindexableDocument, err)
 			}
 		}
 
-		change.added, change.removed = diffKeys(oldKeys, newKeys)
-		for _, key := range change.added {
-			if change.bkt.Conflicts(key, meta.ObjectID) {
-				return errors.Index(idx.Name, errors.ErrUniqueConflict, index.ErrUniqueViolation)
+		// Only the keys that the new version no longer has are removed. Every new key is
+		// checked and put, even one the object already has, so that an object that lost a
+		// unique value to another object (see Conflict) is checked again when it is written.
+		_, change.removed = diffKeys(oldKeys, newKeys)
+		for _, key := range newKeys {
+			if !change.bkt.Conflicts(key, meta.ObjectID) {
+				change.added = append(change.added, key)
+				continue
+			}
+
+			if !replicated {
+				return nil, errors.Index(idx.Name, errors.ErrUniqueConflict, index.ErrUniqueViolation)
+			}
+
+			var conflict Conflict
+			if conflict, err = c.resolveConflict(idx, change.bkt, key, meta); err != nil {
+				return nil, err
+			}
+
+			conflicts = append(conflicts, conflict)
+			if conflict.Replicated {
+				change.displaced = append(change.displaced, indexEntry{key: key, oid: conflict.Loser})
+				change.added = append(change.added, key)
 			}
 		}
 		changes = append(changes, change)
 	}
 
-	// Removals come first so that a key the write moves between two of the object's
-	// array elements is never briefly held twice.
+	// Removals and displacements come first so that a key the write moves between two of
+	// the object's array elements is never briefly held twice, and so that a unique key
+	// is free before the object that takes it is put.
 	for _, change := range changes {
 		for _, key := range change.removed {
 			if err = change.bkt.Delete(key, meta.ObjectID); err != nil {
-				return fmt.Errorf("could not delete index entry of object %s: %w", meta.ObjectID, err)
+				return nil, fmt.Errorf("could not delete index entry of object %s: %w", meta.ObjectID, err)
+			}
+		}
+
+		for _, entry := range change.displaced {
+			if err = change.bkt.Delete(entry.key, entry.oid); err != nil {
+				return nil, fmt.Errorf("could not delete index entry of object %s: %w", entry.oid, err)
 			}
 		}
 
 		for _, key := range change.added {
 			if err = change.bkt.Put(key, meta.ObjectID); err != nil {
-				return fmt.Errorf("could not add index entry of object %s: %w", meta.ObjectID, err)
+				return nil, fmt.Errorf("could not add index entry of object %s: %w", meta.ObjectID, err)
 			}
 		}
 	}
-	return nil
+	return conflicts, nil
+}
+
+// Decides which of two objects keeps the entry of a unique index key that a replicated
+// version (meta) shares with the object that holds it. The version with the later scalar
+// wins, as ordered by lamport.Compare. If the scalars are equal, which happens when two
+// objects are created with the same version and process ID, the larger object ID wins,
+// so that every replica makes the same choice. Nothing is written.
+func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key []byte, meta *metadata.Metadata) (conflict Conflict, err error) {
+	var holders []ulid.ULID
+	if holders, err = bkt.Exact(key); err != nil {
+		return conflict, errors.Fmt("%w: index %q: %w", errors.ErrRepairCollection, idx.Name, err)
+	}
+
+	// A unique key has exactly one entry, so a conflict always has one holder.
+	if len(holders) != 1 {
+		return conflict, errors.Fmt("%w: index %q has %d entries for a unique key, expected 1", errors.ErrRepairCollection, idx.Name, len(holders))
+	}
+	holder := holders[0]
+
+	var held *metadata.Metadata
+	if held, err = c.latestStored(holder); err != nil {
+		return conflict, err
+	}
+
+	// An index entry always belongs to the latest live version of its object.
+	if held == nil || held.IsTombstone() {
+		return conflict, errors.Fmt("%w: index %q entry of object %s has no live version", errors.ErrRepairCollection, idx.Name, holder)
+	}
+
+	cmp := lamport.Compare(&meta.Version.Scalar, &held.Version.Scalar)
+	if cmp == 0 {
+		cmp = bytes.Compare(meta.ObjectID[:], holder[:])
+	}
+
+	conflict = Conflict{Index: idx.Name, Winner: holder, Loser: meta.ObjectID}
+	if cmp > 0 {
+		conflict.Winner, conflict.Loser, conflict.Replicated = meta.ObjectID, holder, true
+	}
+	return conflict, nil
 }
 
 // Returns the parsed document of the latest stored version of the object, or nil if

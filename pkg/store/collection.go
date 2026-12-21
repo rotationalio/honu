@@ -66,6 +66,18 @@ func (c *Collection) Count() (n uint64, err error) {
 	return n, nil
 }
 
+// Digest returns an iterator over the latest version of every object in the collection
+// in object ID order, including tombstones and destroy markers, so that replicas can
+// compare what they hold. The key of each entry gives the object ID (Key().ObjectID())
+// and the latest version (Key().Version()); the values are not needed and should not be
+// read. The iterator must be released before the transaction ends.
+func (c *Collection) Digest() iterator.Iterator {
+	return iterator.Latest(c.bkt.Cursor(), &options.ListOptions{
+		IncludeTombstones: true,
+		IncludeDestroyed:  true,
+	})
+}
+
 // Has returns true if the object with the specified ID has any version (including
 // tombstones) stored in the collection. See Exists() for checking if the latest version
 // of the object is not a tombstone.
@@ -378,10 +390,23 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 		return errors.ErrNotFound
 	}
 
+	meta.Destroy(c.pid, c.region)
+	if err = c.removeVersions(meta); err != nil {
+		return err
+	}
+	return c.put(meta, nil)
+}
+
+// Removes the index entries of the object and deletes every stored version of it, so
+// that only the destroy marker in marker is stored after it. The entries are removed
+// first, because they are computed from the latest stored version, which is deleted
+// below.
+func (c *Collection) removeVersions(marker *metadata.Metadata) (err error) {
+	id := marker.ObjectID
+
 	// Remove the index entries while the latest version they were computed from is
 	// still stored; the destroy marker then has no entries to change.
-	meta.Destroy(c.pid, c.region)
-	if err = c.updateIndexes(meta, nil); err != nil {
+	if _, err = c.updateIndexes(marker, nil, false); err != nil {
 		return err
 	}
 
@@ -401,8 +426,7 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 			return fmt.Errorf("could not delete a version of object %s: %w", id, err)
 		}
 	}
-
-	return c.put(meta, nil)
+	return nil
 }
 
 //===========================================================================
@@ -469,20 +493,27 @@ func (c *Collection) latestStored(id ulid.ULID) (meta *metadata.Metadata, err er
 // ID and version. The key is built from the metadata rather than with meta.Key(),
 // which caches the key and would return a stale key if the caller reused the metadata.
 // If the indexes reject the object (see updateIndexes), nothing is written.
-func (c *Collection) put(meta *metadata.Metadata, data []byte) (err error) {
-	if err = c.updateIndexes(meta, data); err != nil {
-		return err
+func (c *Collection) put(meta *metadata.Metadata, data []byte) error {
+	_, err := c.putVersion(meta, data, false)
+	return err
+}
+
+// Like put, but with replicated set a UNIQUE conflict is resolved and returned rather
+// than rejected (see updateIndexes).
+func (c *Collection) putVersion(meta *metadata.Metadata, data []byte, replicated bool) (conflicts []Conflict, err error) {
+	if conflicts, err = c.updateIndexes(meta, data, replicated); err != nil {
+		return nil, err
 	}
 
 	var obj object.Object
 	if obj, err = object.Marshal(meta, data); err != nil {
-		return fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
+		return nil, fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
 	}
 
 	if err = c.bkt.Put(keys.New(meta.ObjectID, &meta.Version.Scalar), obj); err != nil {
-		return fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
+		return nil, fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
 	}
-	return nil
+	return conflicts, nil
 }
 
 // Returns ErrReadOnlyTx if the collection was opened in a read-only transaction, so

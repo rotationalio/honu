@@ -1806,6 +1806,66 @@ func TestCollectionList(t *testing.T) {
 	})
 }
 
+func TestCollectionDigest(t *testing.T) {
+	db := openCollectionsStore(t)
+
+	ducks := &metadata.Collection{Name: "ducks"}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+
+	// An empty collection has an empty digest.
+	type entries struct {
+		ids      []ulid.ULID
+		versions map[ulid.ULID]uint64
+	}
+	digest := func(t *testing.T) entries {
+		t.Helper()
+		return readCollection(t, db, ducks.ID, func(c *store.Collection) entries {
+			out := entries{versions: make(map[ulid.ULID]uint64)}
+			iter := c.Digest()
+			defer iter.Release()
+			for iter.Next() {
+				key := iter.Key()
+				out.ids = append(out.ids, key.ObjectID())
+				out.versions[key.ObjectID()] = key.Version().VID
+			}
+			require.NoError(t, iter.Error(), "expected no error reading the digest")
+			return out
+		})
+	}
+
+	require.Empty(t, digest(t).ids, "expected an empty digest for an empty collection")
+
+	var (
+		updated   = writeHistory(t, db, ducks.ID, "green", "teal", "wood")
+		deleted   = writeHistory(t, db, ducks.ID, "green", deleteVersion)
+		destroyed = writeHistory(t, db, ducks.ID, "green")
+		recreated = writeHistory(t, db, ducks.ID, "green", deleteVersion, "teal")
+		single    = writeHistory(t, db, ducks.ID, "mallard")
+	)
+
+	err := writeObject(t, db, ducks.ID, func(c *store.Collection) error { return c.Destroy(destroyed) })
+	require.NoError(t, err, "could not destroy an object for the fixture")
+
+	// A nested bucket (like an index) whose key is an object ID is not an object.
+	err = db.DB().Update(func(tx *bbolt.Tx) error {
+		_, err := tx.Bucket(ducks.ID[:]).CreateBucket(updated[:])
+		return err
+	})
+	require.NoError(t, err, "could not create a nested bucket in the collection")
+
+	// The latest version ID of each object, including its tombstone and destroy marker.
+	latest := map[ulid.ULID]uint64{updated: 3, deleted: 2, destroyed: 2, recreated: 3, single: 1}
+	expected := make([]ulid.ULID, 0, len(latest))
+	for id := range latest {
+		expected = append(expected, id)
+	}
+	slices.SortFunc(expected, func(a, b ulid.ULID) int { return bytes.Compare(a[:], b[:]) })
+
+	got := digest(t)
+	require.Equal(t, expected, got.ids, "expected every object, tombstones and destroy markers included, in object ID order")
+	require.Equal(t, latest, got.versions, "expected the latest version of each object in the digest")
+}
+
 func TestCollectionVersions(t *testing.T) {
 	db := openCollectionsStore(t)
 
