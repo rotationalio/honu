@@ -10,6 +10,7 @@ import (
 const (
 	DefaultTokenLifetime = 1 * time.Hour
 	DefaultKeyLeadTime   = 24 * time.Hour
+	DefaultKeyLifetime   = 16 * 24 * time.Hour
 )
 
 // AuthConfig configures authentication for the replica.
@@ -18,13 +19,15 @@ const (
 // collection is empty, so that a fresh replica can be managed. Both must be set
 // together, or neither. TokenLifetime is how long an issued token is valid, and
 // KeyLeadTime is how long before a signing key is used that its successor is created,
-// so that the successor replicates to other replicas before it is needed. A zero
+// so that the successor replicates to other replicas before it is needed. KeyLifetime
+// is how long a signing key is valid, and it must be longer than KeyLeadTime. A zero
 // duration uses the default, as with MaxDocumentSize.
 type AuthConfig struct {
 	AdminUsername string        `split_words:"true" desc:"username of the bootstrap admin user, created when no users exist"`
 	AdminPassword string        `split_words:"true" desc:"password of the bootstrap admin user; set together with the admin username"`
 	TokenLifetime time.Duration `split_words:"true" default:"1h" desc:"how long an issued token is valid"`
 	KeyLeadTime   time.Duration `split_words:"true" default:"24h" desc:"how long before a signing key is used its successor is created, so it can replicate first"`
+	KeyLifetime   time.Duration `split_words:"true" default:"384h" desc:"how long a signing key is valid; must be longer than the key lead time"`
 }
 
 // Validate checks the authentication configuration. The admin username and password
@@ -45,6 +48,16 @@ func (a AuthConfig) Validate() (err error) {
 	if a.KeyLeadTime < 0 {
 		err = confire.Join(err, confire.Invalid("auth", "keyLeadTime", "must not be negative"))
 	}
+
+	if a.KeyLifetime < 0 {
+		err = confire.Join(err, confire.Invalid("auth", "keyLifetime", "must not be negative"))
+	}
+
+	// The lifetime is compared with the lead time only when both are valid, so that a
+	// negative value is reported once, against its own field.
+	if a.KeyLifetime >= 0 && a.KeyLeadTime >= 0 && a.GetKeyLifetime() <= a.GetKeyLeadTime() {
+		err = confire.Join(err, confire.Invalid("auth", "keyLifetime", "must be longer than the key lead time"))
+	}
 	return err
 }
 
@@ -64,4 +77,13 @@ func (a AuthConfig) GetKeyLeadTime() time.Duration {
 		return DefaultKeyLeadTime
 	}
 	return a.KeyLeadTime
+}
+
+// Returns the key lifetime, or DefaultKeyLifetime if it is not set, for a Config that is
+// constructed directly rather than loaded from the environment.
+func (a AuthConfig) GetKeyLifetime() time.Duration {
+	if a.KeyLifetime == 0 {
+		return DefaultKeyLifetime
+	}
+	return a.KeyLifetime
 }

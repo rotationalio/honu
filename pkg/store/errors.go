@@ -30,6 +30,10 @@ var (
 	// ErrNoUsers is returned when the users collection is missing from the system store.
 	ErrNoUsers = errors.New("the users collection does not exist in the system database")
 
+	// ErrNoSigningKeys is returned when the signing keys collection is missing from the
+	// system store.
+	ErrNoSigningKeys = errors.New("the signing keys collection does not exist in the system database")
+
 	// ErrUserNotFound is returned when no user has the ID or username.
 	ErrUserNotFound = errors.New("user does not exist")
 )

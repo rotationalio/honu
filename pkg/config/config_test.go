@@ -35,6 +35,7 @@ var testEnv = contest.Env{
 	"HONU_AUTH_ADMIN_PASSWORD": "correct horse battery",
 	"HONU_AUTH_TOKEN_LIFETIME": "30m",
 	"HONU_AUTH_KEY_LEAD_TIME":  "12h",
+	"HONU_AUTH_KEY_LIFETIME":   "240h",
 }
 
 // This config should always pass validation and should match the testEnv.
@@ -61,6 +62,7 @@ var validConfig = &config.Config{
 		AdminPassword: "correct horse battery",
 		TokenLifetime: 30 * time.Minute,
 		KeyLeadTime:   12 * time.Hour,
+		KeyLifetime:   240 * time.Hour,
 	},
 	TLS: config.TLSConfig{
 		ChainPath:     "/etc/honu/chain.pem",
@@ -110,6 +112,7 @@ func TestDefaults(t *testing.T) {
 		Auth: config.AuthConfig{
 			TokenLifetime: config.DefaultTokenLifetime,
 			KeyLeadTime:   config.DefaultKeyLeadTime,
+			KeyLifetime:   config.DefaultKeyLifetime,
 		},
 	}
 	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
@@ -161,6 +164,7 @@ func TestInvalid(t *testing.T) {
 		{"HONU_REGION", "9999999"},
 		{"HONU_AUTH_TOKEN_LIFETIME", "forever"},
 		{"HONU_AUTH_KEY_LEAD_TIME", "1d"},
+		{"HONU_AUTH_KEY_LIFETIME", "forever"},
 	}
 
 	for _, tc := range testCases {

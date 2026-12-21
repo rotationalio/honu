@@ -1,0 +1,154 @@
+package store
+
+import (
+	"fmt"
+	"time"
+
+	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/auth/sign"
+	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/honu/pkg/store/object"
+)
+
+// SigningKeys returns the public records of every signing key in the SystemKeys
+// collection, including the keys of other replicas. The seeds are not stored here.
+// ErrNotSystem is returned for any store but the system store.
+func (s *Store) SigningKeys() (list []*sign.Key, err error) {
+	if !s.system {
+		return nil, ErrNotSystem
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemKeys[:])
+	if bkt == nil {
+		return nil, ErrNoSigningKeys
+	}
+
+	// Keys are written once and never updated, so every stored version is a key.
+	err = bkt.ForEach(func(k, v []byte) error {
+		if v == nil || keys.Key(k).Check() != nil {
+			return nil
+		}
+
+		key := &sign.Key{}
+		if err := object.UnmarshalSystem(object.Object(v), key); err != nil {
+			return fmt.Errorf("could not decode signing key at %x: %w", k, err)
+		}
+
+		list = append(list, key)
+		return nil
+	})
+	return list, err
+}
+
+// EnsureSigningKey makes sure that this replica has a signing key that is valid at now.
+// If it has no valid key, it creates one that is valid from now. If its current key is
+// within the lead time of expiring, it creates the next key, valid from the expiry of the
+// current key, so that the next key replicates before it is needed. A key is created
+// only if its successor does not already exist, so calling it again does nothing.
+//
+// The seed of each new key is written to the secret directory before its record is
+// stored, so that a record never exists without its seed. Read-only replicas do nothing.
+// ErrNotSystem is returned for any store but the system store.
+func (s *Store) EnsureSigningKey(secretDir string, now time.Time, lifetime, lead time.Duration) (err error) {
+	if !s.system {
+		return ErrNotSystem
+	}
+
+	if s.conf.ReadOnly {
+		return nil
+	}
+
+	var all []*sign.Key
+	if all, err = s.SigningKeys(); err != nil {
+		return err
+	}
+
+	// The keys of this replica are the ones it can sign with.
+	replica := uint32(s.pid)
+	var current *sign.Key
+	for _, key := range all {
+		if key.Replica != replica || !key.Valid(now) {
+			continue
+		}
+
+		if current == nil || key.NotBefore.After(current.NotBefore) {
+			current = key
+		}
+	}
+
+	if current == nil {
+		return s.newSigningKey(secretDir, now, lifetime)
+	}
+
+	// The current key is not yet within the lead time of expiring.
+	if now.Before(current.NotAfter.Add(-lead)) {
+		return nil
+	}
+
+	// The successor is valid from the expiry of the current key, so it exists if a key of
+	// this replica starts there.
+	for _, key := range all {
+		if key.Replica == replica && key.NotBefore.Equal(current.NotAfter) {
+			return nil
+		}
+	}
+
+	return s.newSigningKey(secretDir, current.NotAfter, lifetime)
+}
+
+// Creates a signing key for this replica that is valid from notBefore for the lifetime,
+// writes its seed to the secret directory, and then stores its record.
+func (s *Store) newSigningKey(secretDir string, notBefore time.Time, lifetime time.Duration) (err error) {
+	version := &metadata.Version{Scalar: s.pid.Next(nil), Region: s.region}
+
+	var key *sign.Key
+	if key, err = sign.Generate(uint32(s.pid), notBefore, lifetime, version); err != nil {
+		return err
+	}
+
+	if err = key.WriteSeed(secretDir); err != nil {
+		return fmt.Errorf("could not store the seed of signing key %s: %w", key.ID, err)
+	}
+
+	return s.createSigningKey(key)
+}
+
+// Stores the record of the signing key in the SystemKeys collection.
+func (s *Store) createSigningKey(key *sign.Key) (err error) {
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemKeys[:])
+	if bkt == nil {
+		return ErrNoSigningKeys
+	}
+
+	var data object.Object
+	if data, err = object.MarshalSystem(key); err != nil {
+		return fmt.Errorf("could not marshal signing key %s: %w", key.ID, err)
+	}
+
+	if err = bkt.Put(keys.New(key.ID, &key.Version.Scalar), data); err != nil {
+		return fmt.Errorf("could not store signing key %s: %w", key.ID, err)
+	}
+
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("could not commit signing key %s: %w", key.ID, err)
+	}
+	return nil
+}

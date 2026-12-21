@@ -74,6 +74,15 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 		}
 	}
 
+	// The replica signs tokens with its own key, which is created when it has none that
+	// is valid, or when its current key is near expiry. The seeds of the keys are kept in
+	// the secret directory of the system database, which is not replicated.
+	secret := filepath.Join(dbs.databaseDir(metadata.SystemDatabase), "secret")
+	if err = dbs.system.EnsureSigningKey(secret, time.Now(), dbs.conf.Auth.GetKeyLifetime(), dbs.conf.Auth.GetKeyLeadTime()); err != nil {
+		dbs.Close()
+		return nil, fmt.Errorf("could not ensure the signing key: %w", err)
+	}
+
 	// Open the store of every live database in the catalog. A database is only added
 	// to the catalog after its store is created, so its file must exist.
 	var catalog []*metadata.Database
