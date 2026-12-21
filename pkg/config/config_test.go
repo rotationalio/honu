@@ -16,21 +16,25 @@ import (
 )
 
 var testEnv = contest.Env{
-	"HONU_PID":                "24",
-	"HONU_REGION":             "gcp-us-east-1b",
-	"HONU_MAINTENANCE":        "true",
-	"HONU_LOG_LEVEL":          "debug",
-	"HONU_CONSOLE_LOG":        "true",
-	"HONU_GOOGLE_LOG":         "true",
-	"HONU_BIND_ADDR":          "127.0.0.1:443",
-	"HONU_READ_TIMEOUT":       "2m",
-	"HONU_WRITE_TIMEOUT":      "4m",
-	"HONU_IDLE_TIMEOUT":       "60m",
-	"HONU_MAX_DOCUMENT_SIZE":  "1048576",
-	"HONU_STORE_READONLY":     "true",
-	"HONU_DATA_DIR":           "/tmp/honu",
-	"HONU_TLS_CHAIN_PATH":     "/etc/honu/chain.pem",
-	"HONU_TLS_VERIFY_CLIENTS": "true",
+	"HONU_PID":                 "24",
+	"HONU_REGION":              "gcp-us-east-1b",
+	"HONU_MAINTENANCE":         "true",
+	"HONU_LOG_LEVEL":           "debug",
+	"HONU_CONSOLE_LOG":         "true",
+	"HONU_GOOGLE_LOG":          "true",
+	"HONU_BIND_ADDR":           "127.0.0.1:443",
+	"HONU_READ_TIMEOUT":        "2m",
+	"HONU_WRITE_TIMEOUT":       "4m",
+	"HONU_IDLE_TIMEOUT":        "60m",
+	"HONU_MAX_DOCUMENT_SIZE":   "1048576",
+	"HONU_STORE_READONLY":      "true",
+	"HONU_DATA_DIR":            "/tmp/honu",
+	"HONU_TLS_CHAIN_PATH":      "/etc/honu/chain.pem",
+	"HONU_TLS_VERIFY_CLIENTS":  "true",
+	"HONU_AUTH_ADMIN_USERNAME": "admin",
+	"HONU_AUTH_ADMIN_PASSWORD": "correct horse battery",
+	"HONU_AUTH_TOKEN_LIFETIME": "30m",
+	"HONU_AUTH_KEY_LEAD_TIME":  "12h",
 }
 
 // This config should always pass validation and should match the testEnv.
@@ -51,6 +55,12 @@ var validConfig = &config.Config{
 	Store: config.StoreConfig{
 		ReadOnly: true,
 		DataDir:  "/tmp/honu",
+	},
+	Auth: config.AuthConfig{
+		AdminUsername: "admin",
+		AdminPassword: "correct horse battery",
+		TokenLifetime: 30 * time.Minute,
+		KeyLeadTime:   12 * time.Hour,
 	},
 	TLS: config.TLSConfig{
 		ChainPath:     "/etc/honu/chain.pem",
@@ -96,6 +106,10 @@ func TestDefaults(t *testing.T) {
 		Store: config.StoreConfig{
 			ReadOnly: false,
 			DataDir:  "/tmp/honu",
+		},
+		Auth: config.AuthConfig{
+			TokenLifetime: config.DefaultTokenLifetime,
+			KeyLeadTime:   config.DefaultKeyLeadTime,
 		},
 	}
 	require.Equal(t, expected, conf, "expected unset values to be populated from the defaults")
@@ -145,6 +159,8 @@ func TestInvalid(t *testing.T) {
 		{"HONU_MAX_DOCUMENT_SIZE", "16MiB"},
 		{"HONU_REGION", "mars"},
 		{"HONU_REGION", "9999999"},
+		{"HONU_AUTH_TOKEN_LIFETIME", "forever"},
+		{"HONU_AUTH_KEY_LEAD_TIME", "1d"},
 	}
 
 	for _, tc := range testCases {

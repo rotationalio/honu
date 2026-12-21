@@ -37,7 +37,8 @@ type Config struct {
 	// collection metadata are limited separately by mime.MaxPayloadSize.
 	MaxDocumentSize int64 `split_words:"true" default:"16777216" desc:"maximum size in bytes of an object document in a request body (0 uses the 16 MiB default)"`
 	Store           StoreConfig
-	TLS             TLSConfig `validate:"ignore"` // validated by Config.Validate, see below
+	Auth            AuthConfig `validate:"ignore"` // validated by AuthConfig.Validate, see below
+	TLS             TLSConfig  `validate:"ignore"` // validated by Config.Validate, see below
 }
 
 // DocumentSizeLimit returns the largest object document, in bytes, that the server
@@ -68,7 +69,8 @@ func New() (conf *Config, err error) {
 // TLSConfig.Validate is called here rather than by confire on the nested field,
 // because confire v1.2.0 calls Validate on a nested struct twice (once for the struct
 // and once for the field), which reports each error twice and loads the certificate
-// chain twice. The TLS field is tagged validate:"ignore" so that confire skips it.
+// chain twice. The TLS and Auth fields are tagged validate:"ignore" so that confire
+// skips them; they are validated by their own Validate methods, called here.
 // TODO(sc-42057): remove the tag and this call once confire is fixed.
 func (c Config) Validate() (err error) {
 	if c.PID == 0 {
@@ -81,6 +83,10 @@ func (c Config) Validate() (err error) {
 
 	if c.MaxDocumentSize < 0 {
 		err = confire.Join(err, confire.Invalid("", "maxDocumentSize", "must not be negative"))
+	}
+
+	if aerr := c.Auth.Validate(); aerr != nil {
+		err = confire.Join(err, aerr)
 	}
 
 	if terr := c.TLS.Validate(); terr != nil {
