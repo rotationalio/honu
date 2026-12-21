@@ -190,6 +190,13 @@ func (s *Store) ApplyCollection(info *metadata.Collection) (outcome Outcome, err
 	}
 
 	if err != nil {
+		// The apply is rolled back and the caller receives the error. A UNIQUE index that
+		// the local objects violate also needs an operator to act, so it is logged here
+		// as well, since the replica cannot converge on this collection until it changes.
+		if errors.Is(err, errors.ErrUniqueConflict) {
+			logger.Error("could not apply the collection: a unique index cannot be built from its objects",
+				slog.String("collection", info.Name), logger.Err(err))
+		}
 		return 0, err
 	}
 
