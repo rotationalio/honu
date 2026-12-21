@@ -393,7 +393,7 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 	// Remove the index entries while the latest version they were computed from is
 	// still stored; the destroy marker then has no entries to change.
 	meta.Destroy(c.pid, c.region)
-	if err = c.updateIndexes(meta, nil); err != nil {
+	if _, err = c.updateIndexes(meta, nil, false); err != nil {
 		return err
 	}
 
@@ -481,20 +481,27 @@ func (c *Collection) latestStored(id ulid.ULID) (meta *metadata.Metadata, err er
 // ID and version. The key is built from the metadata rather than with meta.Key(),
 // which caches the key and would return a stale key if the caller reused the metadata.
 // If the indexes reject the object (see updateIndexes), nothing is written.
-func (c *Collection) put(meta *metadata.Metadata, data []byte) (err error) {
-	if err = c.updateIndexes(meta, data); err != nil {
-		return err
+func (c *Collection) put(meta *metadata.Metadata, data []byte) error {
+	_, err := c.putVersion(meta, data, false)
+	return err
+}
+
+// Like put, but with replicated set a UNIQUE conflict is resolved and returned rather
+// than rejected (see updateIndexes).
+func (c *Collection) putVersion(meta *metadata.Metadata, data []byte, replicated bool) (conflicts []Conflict, err error) {
+	if conflicts, err = c.updateIndexes(meta, data, replicated); err != nil {
+		return nil, err
 	}
 
 	var obj object.Object
 	if obj, err = object.Marshal(meta, data); err != nil {
-		return fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
+		return nil, fmt.Errorf("could not marshal object %s: %w", meta.ObjectID, err)
 	}
 
 	if err = c.bkt.Put(keys.New(meta.ObjectID, &meta.Version.Scalar), obj); err != nil {
-		return fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
+		return nil, fmt.Errorf("could not store object %s: %w", meta.ObjectID, err)
 	}
-	return nil
+	return conflicts, nil
 }
 
 // Returns ErrReadOnlyTx if the collection was opened in a read-only transaction, so

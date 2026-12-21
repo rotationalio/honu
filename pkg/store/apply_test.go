@@ -1,9 +1,12 @@
 package store_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/object"
@@ -11,20 +14,26 @@ import (
 )
 
 // Opens two stores with different process IDs, each holding a "ducks" collection with
-// a color index, so that a test can replicate objects between them.
-func openReplicas(t *testing.T) (a, b *store.Store, collectionID ulid.ULID) {
+// a color index of the given type, so that a test can replicate objects between them.
+func openReplicas(t *testing.T, indexType metadata.IndexType) (a, b *store.Store, collectionID ulid.ULID) {
 	t.Helper()
 	a = openStore(t, 1, testRegion)
 	b = openStore(t, 2, testRegion)
 
 	for _, db := range []*store.Store{a, b} {
-		ducks := &metadata.Collection{Name: "ducks", Indexes: []*metadata.Index{
-			{Name: "color", Type: metadata.INDEX, Field: &metadata.Field{Name: "color", Type: metadata.StringField}},
-		}}
-		require.NoError(t, db.New(ducks), "could not create the ducks collection")
-		collectionID = ducks.ID
+		collectionID = createDucks(t, db, indexType)
 	}
 	return a, b, collectionID
+}
+
+// Creates the "ducks" collection, with a color index of the given type, in the store.
+func createDucks(t *testing.T, db *store.Store, indexType metadata.IndexType) ulid.ULID {
+	t.Helper()
+	ducks := &metadata.Collection{Name: "ducks", Indexes: []*metadata.Index{
+		{Name: "color", Type: indexType, Field: &metadata.Field{Name: "color", Type: metadata.StringField}},
+	}}
+	require.NoError(t, db.New(ducks), "could not create the ducks collection")
+	return ducks.ID
 }
 
 // Returns the stored object, with its metadata and data, of the latest version.
@@ -37,21 +46,50 @@ func latestObject(t *testing.T, db *store.Store, collectionID, id ulid.ULID) obj
 	})
 }
 
+// Returns the latest stored version of the object, which may be a tombstone, read
+// directly from the collection bucket because Retrieve does not return tombstones.
+func latestStoredObject(t *testing.T, db *store.Store, collectionID, id ulid.ULID) object.Object {
+	t.Helper()
+	var obj object.Object
+	err := db.DB().View(func(tx *bbolt.Tx) error {
+		// Keys are the object ID followed by the version scalar, so the last key with the
+		// ID prefix is the latest version.
+		cursor := tx.Bucket(collectionID[:]).Cursor()
+		for k, v := cursor.Seek(id[:]); k != nil && bytes.HasPrefix(k, id[:]); k, v = cursor.Next() {
+			obj = object.Object(bytes.Clone(v))
+		}
+		return nil
+	})
+	require.NoError(t, err, "could not read the stored versions of the object")
+	require.NotNil(t, obj, "expected the object to have a stored version")
+	return obj
+}
+
 // Applies a stored object from another replica, and returns the outcome.
 func applyObject(t *testing.T, db *store.Store, collectionID ulid.ULID, obj object.Object) store.Outcome {
+	t.Helper()
+	outcome, _ := applyObjectConflicts(t, db, collectionID, obj)
+	return outcome
+}
+
+// Applies a stored object from another replica, and returns the outcome and conflicts.
+func applyObjectConflicts(t *testing.T, db *store.Store, collectionID ulid.ULID, obj object.Object) (store.Outcome, []store.Conflict) {
 	t.Helper()
 	meta, err := obj.Metadata()
 	require.NoError(t, err, "could not decode the metadata of the object to apply")
 	data, err := obj.Data()
 	require.NoError(t, err, "could not decode the data of the object to apply")
 
-	var outcome store.Outcome
+	var (
+		outcome   store.Outcome
+		conflicts []store.Conflict
+	)
 	err = writeObject(t, db, collectionID, func(c *store.Collection) (err error) {
-		outcome, err = c.Apply(meta, data)
+		outcome, conflicts, err = c.Apply(meta, data)
 		return err
 	})
 	require.NoError(t, err, "could not apply the object")
-	return outcome
+	return outcome, conflicts
 }
 
 func createJSON(t *testing.T, db *store.Store, collectionID, id ulid.ULID, data string) {
@@ -70,6 +108,14 @@ func updateJSON(t *testing.T, db *store.Store, collectionID, id ulid.ULID, data 
 	require.NoError(t, err, "could not update the object")
 }
 
+func deleteObject(t *testing.T, db *store.Store, collectionID, id ulid.ULID) {
+	t.Helper()
+	err := writeObject(t, db, collectionID, func(c *store.Collection) error {
+		return c.Delete(id)
+	})
+	require.NoError(t, err, "could not delete the object")
+}
+
 func lookupColor(t *testing.T, db *store.Store, collectionID ulid.ULID, color string) []ulid.ULID {
 	t.Helper()
 	return readCollection(t, db, collectionID, func(c *store.Collection) []ulid.ULID {
@@ -80,7 +126,7 @@ func lookupColor(t *testing.T, db *store.Store, collectionID ulid.ULID, color st
 }
 
 func TestCollectionApply(t *testing.T) {
-	a, b, ducks := openReplicas(t)
+	a, b, ducks := openReplicas(t, metadata.INDEX)
 
 	t.Run("NewerApplied", func(t *testing.T) {
 		id := ulid.MakeSecure()
@@ -160,15 +206,86 @@ func TestCollectionApply(t *testing.T) {
 	t.Run("Invalid", func(t *testing.T) {
 		id := ulid.MakeSecure()
 		err := writeObject(t, b, ducks, func(c *store.Collection) error {
-			_, err := c.Apply(&metadata.Metadata{ObjectID: id, CollectionID: ulid.MakeSecure(), Version: &metadata.Version{}}, nil)
+			_, _, err := c.Apply(&metadata.Metadata{ObjectID: id, CollectionID: ulid.MakeSecure(), Version: &metadata.Version{}}, nil)
 			return err
 		})
 		require.ErrorIs(t, err, store.ErrWrongCollection, "expected a version of another collection to be rejected")
 
 		err = writeObject(t, b, ducks, func(c *store.Collection) error {
-			_, err := c.Apply(&metadata.Metadata{ObjectID: id, CollectionID: ducks}, nil)
+			_, _, err := c.Apply(&metadata.Metadata{ObjectID: id, CollectionID: ducks}, nil)
 			return err
 		})
 		require.ErrorIs(t, err, store.ErrNoVersion, "expected metadata without a version to be rejected")
+	})
+}
+
+func TestCollectionApplyConflicts(t *testing.T) {
+	t.Run("LaterVersionKeepsEntry", func(t *testing.T) {
+		a, b, ducks := openReplicas(t, metadata.UNIQUE)
+
+		// Both replicas create an object with the same unique color. The object on replica
+		// b has process ID 2, so its version is later than the one on replica a, which has
+		// process ID 1. Both versions are version 1.
+		x, y := ulid.MakeSecure(), ulid.MakeSecure()
+		createJSON(t, a, ducks, x, `{"color":"red"}`)
+		createJSON(t, b, ducks, y, `{"color":"red"}`)
+		fromA := latestObject(t, a, ducks, x)
+		fromB := latestObject(t, b, ducks, y)
+
+		outcome, conflicts := applyObjectConflicts(t, a, ducks, fromB)
+		require.Equal(t, store.Applied, outcome, "expected the later version to be applied")
+		require.Equal(t, []store.Conflict{{Index: "color", Winner: y, Loser: x, Replicated: true}}, conflicts, "expected the later version to take the unique value from the earlier one")
+		require.Equal(t, []ulid.ULID{y}, lookupColor(t, a, ducks, "red"), "expected the later version to hold the unique value on replica a")
+
+		outcome, conflicts = applyObjectConflicts(t, b, ducks, fromA)
+		require.Equal(t, store.Applied, outcome, "expected the earlier version to be stored on replica b")
+		require.Equal(t, []store.Conflict{{Index: "color", Winner: y, Loser: x, Replicated: false}}, conflicts, "expected the earlier version to lose the unique value on replica b")
+		require.Equal(t, []ulid.ULID{y}, lookupColor(t, b, ducks, "red"), "expected replica b to keep the later version's entry")
+		require.Equal(t, []byte(fromA), []byte(latestObject(t, b, ducks, x)), "expected the losing object to be stored exactly as sent")
+
+		// The losing object has no entry for the value, but it still has the value, so a
+		// local write that keeps the value is rejected while the other object holds it.
+		err := writeObject(t, b, ducks, func(c *store.Collection) error {
+			return c.Update(&metadata.Metadata{ObjectID: x, MIME: "application/json"}, []byte(`{"color":"red"}`), nil)
+		})
+		require.ErrorIs(t, err, errors.ErrUniqueConflict, "expected a local write of the losing object to be rejected while the other object holds the value")
+
+		// When the winner is deleted, the loser stays unindexed until it is next written.
+		deleteObject(t, a, ducks, y)
+		outcome, conflicts = applyObjectConflicts(t, b, ducks, latestStoredObject(t, a, ducks, y))
+		require.Equal(t, store.Applied, outcome, "expected the deletion of the winner to be applied")
+		require.Empty(t, conflicts, "expected a deletion to cause no conflicts")
+		require.Empty(t, lookupColor(t, b, ducks, "red"), "expected the loser to stay unindexed after the winner is deleted")
+
+		updateJSON(t, b, ducks, x, `{"color":"red"}`)
+		require.Equal(t, []ulid.ULID{x}, lookupColor(t, b, ducks, "red"), "expected the loser to be indexed when it is next written")
+	})
+
+	t.Run("EqualVersionsTieBreakByObjectID", func(t *testing.T) {
+		// Two objects with the same version (version 1, process ID 1) and the same unique
+		// color meet on two replicas. Both replicas must keep the object with the larger ID.
+		a, _, ducks := openReplicas(t, metadata.UNIQUE)
+		c := openStore(t, 1, testRegion)
+		createDucks(t, c, metadata.UNIQUE)
+
+		x, z := ulid.MakeSecure(), ulid.MakeSecure()
+		createJSON(t, a, ducks, x, `{"color":"red"}`)
+		createJSON(t, c, ducks, z, `{"color":"red"}`)
+		fromA := latestObject(t, a, ducks, x)
+		fromC := latestObject(t, c, ducks, z)
+
+		winner, loser := z, x
+		if bytes.Compare(x[:], z[:]) > 0 {
+			winner, loser = x, z
+		}
+		// On each replica the replicated version is the one from the other replica, so it
+		// wins on a exactly when z is the winner, and on c exactly when x is.
+		_, conflicts := applyObjectConflicts(t, a, ducks, fromC)
+		require.Equal(t, []store.Conflict{{Index: "color", Winner: winner, Loser: loser, Replicated: winner == z}}, conflicts, "expected the larger object ID to win on replica a")
+		_, conflicts = applyObjectConflicts(t, c, ducks, fromA)
+		require.Equal(t, []store.Conflict{{Index: "color", Winner: winner, Loser: loser, Replicated: winner == x}}, conflicts, "expected the larger object ID to win on replica c")
+
+		require.Equal(t, []ulid.ULID{winner}, lookupColor(t, a, ducks, "red"), "expected replica a to index the winner")
+		require.Equal(t, []ulid.ULID{winner}, lookupColor(t, c, ducks, "red"), "expected replica c to index the winner")
 	})
 }
