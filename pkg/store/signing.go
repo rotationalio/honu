@@ -106,8 +106,14 @@ func (s *Store) EnsureSigningKey(secretDir string, now time.Time, lifetime, lead
 
 // Creates a signing key for this replica that is valid from notBefore for the lifetime,
 // writes its seed to the secret directory, and then stores its record.
+//
+// The key is valid from the start of the second that notBefore is in. Tokens carry their
+// issue time in whole seconds, so a key that became valid partway through a second would
+// reject the tokens that are issued in that second, and the lookup of the key for them
+// would find no key either.
 func (s *Store) newSigningKey(secretDir string, notBefore time.Time, lifetime time.Duration) (err error) {
 	version := &metadata.Version{Scalar: s.pid.Next(nil), Region: s.region}
+	notBefore = notBefore.Truncate(time.Second)
 
 	var key *sign.Key
 	if key, err = sign.Generate(uint32(s.pid), notBefore, lifetime, version); err != nil {

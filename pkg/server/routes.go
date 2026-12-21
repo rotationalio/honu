@@ -30,6 +30,12 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("GET /v1/db/{db}", s.RetrieveDatabase)
 	s.addRoute("DELETE /v1/db/{db}", s.DropDatabase)
 
+	// Authentication issues a token for a user. The management token of /v1/authenticate
+	// is for the replica, and the database token of /v1/db/{db}/authenticate is for the
+	// database named in the path.
+	s.addRoute("POST /v1/authenticate", s.Authenticate)
+	s.addRoute("POST /v1/db/{db}/authenticate", s.AuthenticateDatabase)
+
 	// Every resource below belongs to the database named in the path; see database.
 	// Collections resource
 	s.addRoute("GET /v1/db/{db}/clct", s.ListCollections)

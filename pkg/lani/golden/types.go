@@ -20,24 +20,26 @@ const types = "types"
 
 // Type vector types: the name of each Go type that is encoded with lani.
 const (
-	TypeAccessControl  = "AccessControl"
-	TypeCollection     = "Collection"
-	TypeCompression    = "Compression"
-	TypeDatabase       = "Database"
-	TypeEncryption     = "Encryption"
-	TypeField          = "Field"
-	TypeIndex          = "Index"
-	TypeMetadata       = "Metadata"
-	TypePublisher      = "Publisher"
-	TypeScalar         = "Scalar"
-	TypeSchemaVersion  = "SchemaVersion"
-	TypeVersion        = "Version"
-	TypeCountReply     = "CountReply"
-	TypeDetailError    = "DetailError"
-	TypeReply          = "Reply"
-	TypeRestoreRequest = "RestoreRequest"
-	TypeStatusReply    = "StatusReply"
-	TypeStreamStatus   = "StreamStatus"
+	TypeAccessControl       = "AccessControl"
+	TypeCollection          = "Collection"
+	TypeCompression         = "Compression"
+	TypeDatabase            = "Database"
+	TypeEncryption          = "Encryption"
+	TypeField               = "Field"
+	TypeIndex               = "Index"
+	TypeMetadata            = "Metadata"
+	TypePublisher           = "Publisher"
+	TypeScalar              = "Scalar"
+	TypeSchemaVersion       = "SchemaVersion"
+	TypeVersion             = "Version"
+	TypeAuthenticateReply   = "AuthenticateReply"
+	TypeAuthenticateRequest = "AuthenticateRequest"
+	TypeCountReply          = "CountReply"
+	TypeDetailError         = "DetailError"
+	TypeReply               = "Reply"
+	TypeRestoreRequest      = "RestoreRequest"
+	TypeStatusReply         = "StatusReply"
+	TypeStreamStatus        = "StreamStatus"
 )
 
 func init() {
@@ -53,6 +55,8 @@ func init() {
 	framed[lamport.Scalar](TypeScalar)
 	framed[metadata.SchemaVersion](TypeSchemaVersion)
 	framed[metadata.Version](TypeVersion)
+	framed[api.AuthenticateRequest](TypeAuthenticateRequest)
+	framed[api.AuthenticateReply](TypeAuthenticateReply)
 	framed[api.CountReply](TypeCountReply)
 	framed[api.DetailError](TypeDetailError)
 	framed[api.Reply](TypeReply)
@@ -153,6 +157,8 @@ func typeVectors() []Vector {
 		{Name: "DetailError-full", Type: TypeDetailError, Value: fullDetailError(), Description: "a detail error: the field and the error"},
 		{Name: "StatusReply-full", Type: TypeStatusReply, Value: fullStatusReply(), Description: "a status reply with every field set"},
 		{Name: "StatusReply-required", Type: TypeStatusReply, Value: &api.StatusReply{Status: "ok"}, Description: "a status reply with only its required field set"},
+		{Name: "AuthenticateRequest-full", Type: TypeAuthenticateRequest, Value: fullAuthenticateRequest(), Description: "an authentication request: the username and the password as strings"},
+		{Name: "AuthenticateReply-full", Type: TypeAuthenticateReply, Value: fullAuthenticateReply(), Description: "an authentication reply: the token as a string and the expiry as a time"},
 		{Name: "CountReply-full", Type: TypeCountReply, Value: &api.CountReply{Count: 1_000_000}, Description: "a count reply: the count as a uvarint"},
 		{Name: "RestoreRequest-full", Type: TypeRestoreRequest, Value: &api.RestoreRequest{Version: "8.12"}, Description: "a restore request: the version to restore as a string"},
 		{Name: "StreamStatus-full", Type: TypeStreamStatus, Value: fullStreamStatus(), Description: "a stream status with every field set: the code is a uvarint"},
@@ -296,6 +302,17 @@ func fullDetailError() *api.DetailError {
 
 func fullStatusReply() *api.StatusReply {
 	return &api.StatusReply{Status: "ok", Uptime: "72h3m0.5s", Version: "0.6.0-alpha.2"}
+}
+
+func fullAuthenticateRequest() *api.AuthenticateRequest {
+	return &api.AuthenticateRequest{Username: "ada", Password: "lovelace analytical engine"}
+}
+
+func fullAuthenticateReply() *api.AuthenticateReply {
+	return &api.AuthenticateReply{
+		Token:   "eyJhbGciOiJNTC1EU0EtNDQiLCJ0eXAiOiJKV1QiLCJraWQiOiIwMUpaOFYwUTFSMlMzVDRWNVc2WDdZOFo5MCJ9.e30.c2ln",
+		Expires: time.Date(2025, time.October, 31, 18, 21, 32, 0, time.UTC),
+	}
 }
 
 func fullStreamStatus() *api.StreamStatus {
