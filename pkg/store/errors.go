@@ -11,6 +11,9 @@ var (
 	// the one the version belongs to.
 	ErrWrongCollection = errors.New("the version belongs to a different collection")
 
+	// ErrCollectionMismatch is returned when a collection version's ID is not derived from its name.
+	ErrCollectionMismatch = errors.New("the collection ID does not match its name")
+
 	// ErrNoVersion is returned when the metadata applied to an object has no version.
 	ErrNoVersion = errors.New("the object metadata has no version")
 

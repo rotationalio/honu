@@ -1,11 +1,17 @@
 package store
 
 import (
+	"bytes"
+	"fmt"
 	"log/slog"
 
+	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
+	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
 
@@ -110,4 +116,211 @@ func (c *Collection) Apply(meta *metadata.Metadata, data []byte) (outcome Outcom
 		)
 	}
 	return outcome, conflicts, nil
+}
+
+// ApplyCollection stores a version of a collection that a peer changed, exactly as sent,
+// and makes this store's copy of the collection match it. The version is stored only if
+// it is later than the latest stored version of the collection under lamport.Compare;
+// otherwise nothing changes and Skipped is returned.
+//
+// A live version creates the collection's bucket if this store does not have it. An
+// index that the version adds, or changes, is created and filled from the objects that
+// the collection already holds, so a UNIQUE index that those objects violate fails the
+// apply. An index that the version removes, or changes, is deleted with its entries.
+//
+// A tombstone drops the collection: every stored version of its metadata is deleted, the
+// tombstone is stored in their place, and the collection's bucket is deleted with its
+// objects and indexes. A tombstone is stored even if this store never had the collection,
+// so that an older live version from a lagging peer cannot recreate it.
+//
+// The ID must be derived from the name (ErrCollectionMismatch), and the version must be
+// set (ErrNoVersion). A live version must also pass metadata.Collection.Validate.
+func (s *Store) ApplyCollection(info *metadata.Collection) (outcome Outcome, err error) {
+	if s.conf.ReadOnly {
+		return 0, errors.ErrReadOnlyDB
+	}
+
+	if info.Version == nil {
+		return 0, ErrNoVersion
+	}
+
+	if info.ID != CollectionID(info.Name) {
+		return 0, ErrCollectionMismatch
+	}
+
+	if !info.IsTombstone() {
+		if err = info.Validate(); err != nil {
+			return 0, err
+		}
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return 0, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	collections := tx.Bucket(SystemCollections[:])
+
+	var prev *metadata.Collection
+	if prev, err = latestCollectionVersion(collections, info.ID); err != nil {
+		return 0, err
+	}
+
+	outcome = Applied
+	var prevIndexes []*metadata.Index
+	if prev != nil {
+		if lamport.Compare(&info.Version.Scalar, &prev.Version.Scalar) <= 0 {
+			return Skipped, nil
+		}
+
+		if info.Version.Scalar.VID == prev.Version.Scalar.VID {
+			outcome = Stomped
+		}
+
+		if !prev.IsTombstone() {
+			prevIndexes = prev.Indexes
+		}
+	}
+
+	if info.IsTombstone() {
+		err = s.dropFromPeer(tx, collections, info)
+	} else {
+		err = s.changeFromPeer(tx, collections, info, prevIndexes)
+	}
+
+	if err != nil {
+		return 0, err
+	}
+
+	if err = tx.Commit(); err != nil {
+		return 0, fmt.Errorf("could not commit the collection %s: %w", info.Name, err)
+	}
+	return outcome, nil
+}
+
+// Stores the tombstone of a collection that a peer dropped and deletes its bucket.
+func (s *Store) dropFromPeer(tx *bbolt.Tx, collections *bbolt.Bucket, info *metadata.Collection) error {
+	if err := deleteCollectionVersions(collections, info.ID); err != nil {
+		return err
+	}
+
+	if err := putCollectionVersion(collections, info); err != nil {
+		return err
+	}
+
+	// The bucket holds the objects and the index entries. It may not exist if this store
+	// never had the collection.
+	if tx.Bucket(info.ID[:]) == nil {
+		return nil
+	}
+
+	if err := tx.DeleteBucket(info.ID[:]); err != nil {
+		return fmt.Errorf("could not delete collection bucket %s: %w", info.Name, err)
+	}
+	return nil
+}
+
+// Stores a live version of a collection that a peer changed, and brings its indexes in
+// line with the version. prevIndexes are the indexes of the stored version, or nil if
+// the collection was dropped or never stored.
+func (s *Store) changeFromPeer(tx *bbolt.Tx, collections *bbolt.Bucket, info *metadata.Collection, prevIndexes []*metadata.Index) (err error) {
+	if err = putCollectionVersion(collections, info); err != nil {
+		return err
+	}
+
+	var bucket *bbolt.Bucket
+	if bucket, err = tx.CreateBucketIfNotExists(info.ID[:]); err != nil {
+		return fmt.Errorf("could not create collection bucket %s: %w", info.Name, err)
+	}
+
+	// Delete the indexes that the version removes or changes before creating the ones
+	// that it adds or changes, so that a changed index starts empty and is backfilled.
+	deleted, created := diffIndexes(prevIndexes, info.Indexes)
+	for _, idx := range deleted {
+		if bucket.Bucket(idx.ID[:]) == nil {
+			continue
+		}
+
+		if err = bucket.DeleteBucket(idx.ID[:]); err != nil {
+			return fmt.Errorf("could not delete index %s of collection %s: %w", idx.Name, info.Name, err)
+		}
+	}
+
+	if err = createIndexBuckets(bucket, info); err != nil {
+		return err
+	}
+
+	c := &Collection{Collection: *info, bkt: bucket, pid: s.pid, region: s.region}
+	for _, idx := range created {
+		if err = c.backfill(idx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Returns the indexes to delete and the indexes to create to change the indexes of a
+// collection from prev to next. Indexes are matched by name. An index whose type or field
+// differs is both deleted and created, because its entries were computed differently.
+func diffIndexes(prev, next []*metadata.Index) (deleted, created []*metadata.Index) {
+	for _, p := range prev {
+		if n := indexNamed(next, p.Name); n == nil || !sameIndex(p, n) {
+			deleted = append(deleted, p)
+		}
+	}
+
+	for _, n := range next {
+		if p := indexNamed(prev, n.Name); p == nil || !sameIndex(p, n) {
+			created = append(created, n)
+		}
+	}
+	return deleted, created
+}
+
+// Returns the index with the name, or nil if there is none.
+func indexNamed(indexes []*metadata.Index, name string) *metadata.Index {
+	for _, idx := range indexes {
+		if idx.Name == name {
+			return idx
+		}
+	}
+	return nil
+}
+
+// Reports whether two indexes with the same name have the same type and field, so that
+// their entries are computed the same way.
+func sameIndex(a, b *metadata.Index) bool {
+	return a.Type == b.Type && a.Field != nil && b.Field != nil && *a.Field == *b.Field
+}
+
+// Stores the metadata of a collection version exactly as given, under its version key.
+func putCollectionVersion(collections *bbolt.Bucket, info *metadata.Collection) error {
+	data, err := object.MarshalSystem(info)
+	if err != nil {
+		return fmt.Errorf("could not marshal collection metadata %s: %w", info.Name, err)
+	}
+
+	if err = collections.Put(keys.New(info.ID, &info.Version.Scalar), data); err != nil {
+		return fmt.Errorf("could not store collection metadata %s: %w", info.Name, err)
+	}
+	return nil
+}
+
+// Deletes every stored version of the collection's metadata. The keys are collected first
+// because deleting from a bucket while iterating over it with a cursor can skip keys.
+func deleteCollectionVersions(collections *bbolt.Bucket, collectionID ulid.ULID) error {
+	var versions [][]byte
+	prefix := keys.New(collectionID, nil).ObjectPrefix()
+	cursor := collections.Cursor()
+	for key, _ := cursor.Seek(prefix); key != nil && bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
+		versions = append(versions, bytes.Clone(key))
+	}
+
+	for _, key := range versions {
+		if err := collections.Delete(key); err != nil {
+			return fmt.Errorf("could not delete collection version: %w", err)
+		}
+	}
+	return nil
 }

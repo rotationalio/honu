@@ -3,12 +3,14 @@ package store_test
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -352,4 +354,208 @@ func TestCollectionApplyDestroy(t *testing.T) {
 		require.Equal(t, []byte(local), []byte(latestObject(t, b, ducks, id)), "expected the later local update to keep the object")
 		require.Len(t, storedObjectVersions(t, b, ducks, id), 2, "expected the history to be kept when the marker is skipped")
 	})
+}
+
+// Returns the latest stored version of the collection's metadata, which may be a
+// tombstone, read directly from the system collections bucket.
+func latestCollectionStored(t *testing.T, db *store.Store, collectionID ulid.ULID) *metadata.Collection {
+	t.Helper()
+	var info *metadata.Collection
+	err := db.DB().View(func(tx *bbolt.Tx) error {
+		cursor := tx.Bucket(store.SystemCollections[:]).Cursor()
+		for k, v := cursor.Seek(collectionID[:]); k != nil && bytes.HasPrefix(k, collectionID[:]); k, v = cursor.Next() {
+			info = &metadata.Collection{}
+			if err := object.UnmarshalSystem(object.Object(bytes.Clone(v)), info); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err, "could not read the stored collection metadata")
+	require.NotNil(t, info, "expected the collection to have stored metadata")
+	return info
+}
+
+// Reports whether the collection's bucket exists in the store.
+func collectionBucketExists(t *testing.T, db *store.Store, collectionID ulid.ULID) bool {
+	t.Helper()
+	var exists bool
+	err := db.DB().View(func(tx *bbolt.Tx) error {
+		exists = tx.Bucket(collectionID[:]) != nil
+		return nil
+	})
+	require.NoError(t, err, "could not read the collection bucket")
+	return exists
+}
+
+// Returns a version of the collection that a replica with the process ID creates after
+// the latest stored version, with the given indexes.
+func nextCollectionVersion(t *testing.T, latest *metadata.Collection, pid lamport.PID, indexes []*metadata.Index) *metadata.Collection {
+	t.Helper()
+	parent := latest.Version.Scalar
+	next := *latest
+	next.Indexes = indexes
+	next.Version = &metadata.Version{
+		Scalar:  pid.Next(&parent),
+		Region:  testRegion,
+		Parent:  &parent,
+		Created: time.Now(),
+	}
+	return &next
+}
+
+func TestStoreApplyCollection(t *testing.T) {
+	// Creates a "ducks" collection without indexes and returns its ID.
+	createPlain := func(t *testing.T, db *store.Store) ulid.ULID {
+		t.Helper()
+		ducks := &metadata.Collection{Name: "ducks"}
+		require.NoError(t, db.New(ducks), "could not create the ducks collection")
+		return ducks.ID
+	}
+
+	colorIndex := func(collectionID ulid.ULID, indexType metadata.IndexType) *metadata.Index {
+		return &metadata.Index{
+			ID:    store.IndexID(collectionID, "color"),
+			Name:  "color",
+			Type:  indexType,
+			Field: &metadata.Field{Name: "color", Type: metadata.StringField},
+		}
+	}
+
+	t.Run("CreateFromPeer", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		b := openStore(t, 2, testRegion)
+		ducks := createDucks(t, a, metadata.INDEX)
+
+		outcome, err := b.ApplyCollection(latestCollectionStored(t, a, ducks))
+		require.NoError(t, err, "could not apply the collection")
+		require.Equal(t, store.Applied, outcome, "expected a new collection to be applied")
+
+		exists, err := b.Has("ducks")
+		require.NoError(t, err, "could not check whether the collection exists")
+		require.True(t, exists, "expected the applied collection to exist on replica b")
+
+		id := ulid.MakeSecure()
+		createJSON(t, b, ducks, id, `{"color":"red"}`)
+		require.Equal(t, []ulid.ULID{id}, lookupColor(t, b, ducks, "red"), "expected the index of the applied collection to work")
+	})
+
+	t.Run("DropFromPeer", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		b := openStore(t, 2, testRegion)
+		ducks := createDucks(t, a, metadata.INDEX)
+		_, err := b.ApplyCollection(latestCollectionStored(t, a, ducks))
+		require.NoError(t, err, "could not apply the collection")
+
+		id := ulid.MakeSecure()
+		createJSON(t, b, ducks, id, `{"color":"red"}`)
+		live := latestCollectionStored(t, a, ducks)
+
+		require.NoError(t, a.Drop("ducks"), "could not drop the collection on replica a")
+		tombstone := latestCollectionStored(t, a, ducks)
+		require.True(t, tombstone.IsTombstone(), "expected the drop to store a tombstone")
+
+		outcome, err := b.ApplyCollection(tombstone)
+		require.NoError(t, err, "could not apply the tombstone")
+		require.Equal(t, store.Applied, outcome, "expected the drop to be applied")
+		require.False(t, collectionBucketExists(t, b, ducks), "expected the collection bucket to be deleted on replica b")
+
+		exists, err := b.Has("ducks")
+		require.NoError(t, err, "could not check whether the collection exists")
+		require.False(t, exists, "expected the dropped collection not to exist on replica b")
+
+		// A replica that never had the collection stores the tombstone, so that an older live
+		// version cannot recreate it.
+		c := openStore(t, 3, testRegion)
+		require.Equal(t, store.Applied, mustApplyCollection(t, c, tombstone), "expected the tombstone to be stored on a replica without the collection")
+		require.Equal(t, store.Skipped, mustApplyCollection(t, c, live), "expected an older live version not to recreate the dropped collection")
+	})
+
+	t.Run("IndexesFollowPeer", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		b := openStore(t, 2, testRegion)
+		ducks := createPlain(t, a)
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, latestCollectionStored(t, a, ducks)), "expected the collection to be applied")
+
+		id := ulid.MakeSecure()
+		createJSON(t, b, ducks, id, `{"color":"red"}`)
+
+		// A peer adds an index. The objects already on replica b are indexed when it is applied.
+		withIndex := nextCollectionVersion(t, latestCollectionStored(t, a, ducks), 3, []*metadata.Index{colorIndex(ducks, metadata.INDEX)})
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, withIndex), "expected the version with the new index to be applied")
+		require.Equal(t, []ulid.ULID{id}, lookupColor(t, b, ducks, "red"), "expected the existing objects to be indexed by the new index")
+
+		// The peer removes the index, so its lookups are gone.
+		without := nextCollectionVersion(t, withIndex, 3, nil)
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, without), "expected the version without the index to be applied")
+		readCollection(t, b, ducks, func(c *store.Collection) error {
+			_, err := c.Lookup("color", "red")
+			require.ErrorIs(t, err, errors.ErrNoIndex, "expected the removed index to be gone")
+			return nil
+		})
+
+		require.Equal(t, store.Skipped, mustApplyCollection(t, b, withIndex), "expected an older version to be skipped")
+	})
+
+	t.Run("ChangedIndexRebuilt", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		b := openStore(t, 2, testRegion)
+		ducks := createPlain(t, a)
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, latestCollectionStored(t, a, ducks)), "expected the collection to be applied")
+
+		id := ulid.MakeSecure()
+		createJSON(t, b, ducks, id, `{"color":"red"}`)
+
+		// The peer changes the index from INDEX to UNIQUE. Its entries are rebuilt, so the
+		// value of the one object is a unique entry.
+		asIndex := nextCollectionVersion(t, latestCollectionStored(t, a, ducks), 3, []*metadata.Index{colorIndex(ducks, metadata.INDEX)})
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, asIndex), "expected the INDEX version to be applied")
+
+		asUnique := nextCollectionVersion(t, asIndex, 3, []*metadata.Index{colorIndex(ducks, metadata.UNIQUE)})
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, asUnique), "expected the UNIQUE version to be applied")
+		require.Equal(t, []ulid.ULID{id}, lookupColor(t, b, ducks, "red"), "expected the rebuilt UNIQUE index to hold the object")
+	})
+
+	t.Run("UniqueBackfillConflictRejected", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		b := openStore(t, 2, testRegion)
+		ducks := createPlain(t, a)
+		require.Equal(t, store.Applied, mustApplyCollection(t, b, latestCollectionStored(t, a, ducks)), "expected the collection to be applied")
+
+		// Two objects share a color, so a UNIQUE index cannot be built from them.
+		createJSON(t, b, ducks, ulid.MakeSecure(), `{"color":"red"}`)
+		createJSON(t, b, ducks, ulid.MakeSecure(), `{"color":"red"}`)
+
+		prev := latestCollectionStored(t, a, ducks)
+		unique := nextCollectionVersion(t, prev, 3, []*metadata.Index{colorIndex(ducks, metadata.UNIQUE)})
+		_, err := b.ApplyCollection(unique)
+		require.ErrorIs(t, err, errors.ErrUniqueConflict, "expected a UNIQUE index that the objects violate to be rejected")
+
+		// The apply is rolled back, so replica b keeps its previous collection version.
+		require.Equal(t, prev.Version.Scalar, latestCollectionStored(t, b, ducks).Version.Scalar, "expected the failed apply to leave the collection unchanged")
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		a := openStore(t, 1, testRegion)
+		ducks := createPlain(t, a)
+		latest := latestCollectionStored(t, a, ducks)
+
+		noVersion := *latest
+		noVersion.Version = nil
+		_, err := a.ApplyCollection(&noVersion)
+		require.ErrorIs(t, err, store.ErrNoVersion, "expected a collection without a version to be rejected")
+
+		other := nextCollectionVersion(t, latest, 3, nil)
+		other.ID = ulid.MakeSecure()
+		_, err = a.ApplyCollection(other)
+		require.ErrorIs(t, err, store.ErrCollectionMismatch, "expected a collection whose ID is not derived from its name to be rejected")
+	})
+}
+
+// Applies the collection from a peer and fails the test on an error.
+func mustApplyCollection(t *testing.T, db *store.Store, info *metadata.Collection) store.Outcome {
+	t.Helper()
+	outcome, err := db.ApplyCollection(info)
+	require.NoError(t, err, "could not apply the collection")
+	return outcome
 }
