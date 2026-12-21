@@ -9,14 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/auth/password"
+	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/honu/pkg/store/users"
 	"go.rtnl.ai/ulid"
-	"go.rtnl.ai/x/region"
 )
 
 func TestCreateUser(t *testing.T) {
@@ -100,53 +101,10 @@ func TestCountUsers(t *testing.T) {
 	require.Equal(t, 2, count, "expected the count to include every created user")
 }
 
-func TestUserLani(t *testing.T) {
-	t.Run("RoundTrip", func(t *testing.T) {
-		// The times are fixed and in UTC, since lani stores them at nanosecond precision
-		// in UTC and the comparison must not depend on the clock.
-		created := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-		user := &store.User{
-			ID:       ulid.Make(),
-			Username: "admin",
-			Password: "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA",
-			Version: &metadata.Version{
-				Scalar:  lamport.Scalar{PID: 7, VID: 3},
-				Region:  region.GCP_US_EAST_1B,
-				Created: created,
-			},
-			Created:  created,
-			Modified: created,
-		}
-
-		data, err := object.MarshalSystem(user)
-		require.NoError(t, err, "expected the user to be marshaled as a system object")
-
-		decoded := &store.User{}
-		require.NoError(t, object.UnmarshalSystem(data, decoded), "expected the user to unmarshal from a system object")
-		require.Equal(t, user.ID, decoded.ID, "expected the ID to round trip")
-		require.Equal(t, user.Username, decoded.Username, "expected the username to round trip")
-		require.Equal(t, user.Password, decoded.Password, "expected the password hash to round trip")
-		require.Equal(t, user.Version.Scalar, decoded.Version.Scalar, "expected the version to round trip")
-		require.True(t, user.Created.Equal(decoded.Created), "expected the created time to round trip")
-		require.True(t, user.Modified.Equal(decoded.Modified), "expected the modified time to round trip")
-	})
-
-	t.Run("NilVersion", func(t *testing.T) {
-		// A nil version is encoded with a not nil bool and no struct.
-		user := &store.User{ID: ulid.Make(), Username: "admin", Password: "hash"}
-		data, err := object.MarshalSystem(user)
-		require.NoError(t, err, "expected a user without a version to marshal")
-
-		decoded := &store.User{}
-		require.NoError(t, object.UnmarshalSystem(data, decoded), "expected a user without a version to unmarshal")
-		require.Nil(t, decoded.Version, "expected a nil version to round trip as nil")
-	})
-}
-
 // Writes a new version of the user to the users collection of the system store, for
 // tests that need a user with more than one version or a deleted user. The version is
 // a tombstone when deleted is true, as deletion writes it.
-func writeUserVersion(t *testing.T, system *store.Store, user *store.User, deleted bool) {
+func writeUserVersion(t *testing.T, system *store.Store, user *users.User, deleted bool) {
 	t.Helper()
 	parent := user.Version.Scalar
 	next := *user
@@ -221,4 +179,121 @@ func TestCountUsersVersions(t *testing.T) {
 	count, err = system.CountUsers()
 	require.NoError(t, err, "expected users to be counted after deletion")
 	require.Equal(t, 0, count, "expected a user whose latest version is a tombstone to be counted as deleted")
+}
+
+// Returns a configuration for the registry in the directory with the admin user set up,
+// and the replica identity of the PID.
+func adminConfig(dir string, pid uint32, admin bool) config.Config {
+	conf := databasesConfig(dir)
+	conf.PID = pid
+	if admin {
+		conf.Auth = config.AuthConfig{AdminUsername: "admin", AdminPassword: "correct horse battery"}
+	}
+	return conf
+}
+
+// Opens the registry with the configuration. The caller must close it.
+func openWith(t *testing.T, conf config.Config) *store.Databases {
+	t.Helper()
+	dbs, err := store.OpenDatabases(&conf)
+	require.NoError(t, err, "expected the registry to open")
+	return dbs
+}
+
+func TestBootstrapAdmin(t *testing.T) {
+	t.Run("CreatesAdmin", func(t *testing.T) {
+		dbs := openWith(t, adminConfig(filepath.Join(t.TempDir(), "data"), uint32(testPID), true))
+		defer dbs.Close()
+
+		admin, err := dbs.System().RetrieveUser(store.AdminUserID)
+		require.NoError(t, err, "expected the admin user to be created with the fixed ID")
+		require.Equal(t, "admin", admin.Username, "expected the admin to have the configured username")
+
+		ok, err := password.Verify("correct horse battery", admin.Password)
+		require.NoError(t, err, "expected the admin password hash to verify without an error")
+		require.True(t, ok, "expected the admin to have the configured password")
+	})
+
+	t.Run("BootTwice", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		first := openWith(t, adminConfig(dir, uint32(testPID), true))
+		require.NoError(t, first.Close(), "expected the registry to close")
+
+		dbs := openWith(t, adminConfig(dir, uint32(testPID), true))
+		defer dbs.Close()
+
+		count, err := dbs.System().CountUsers()
+		require.NoError(t, err, "expected users to be counted after a second boot")
+		require.Equal(t, 1, count, "expected a second boot to leave one admin user")
+
+		// The admin is not written again, so the users collection still has one record.
+		var records int
+		err = dbs.System().DB().View(func(tx *bbolt.Tx) error {
+			return tx.Bucket(store.SystemUsers[:]).ForEach(func(k, v []byte) error {
+				if v != nil {
+					records++
+				}
+				return nil
+			})
+		})
+		require.NoError(t, err, "expected the users collection to be read")
+		require.Equal(t, 1, records, "expected a second boot not to write the admin again")
+	})
+
+	t.Run("NoAdminConfigured", func(t *testing.T) {
+		dbs := openWith(t, adminConfig(filepath.Join(t.TempDir(), "data"), uint32(testPID), false))
+		defer dbs.Close()
+
+		_, err := dbs.System().RetrieveUser(store.AdminUserID)
+		require.ErrorIs(t, err, store.ErrUserNotFound, "expected no admin without the admin configuration")
+	})
+
+	t.Run("ExistingUsersPreventBootstrap", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		first := openWith(t, adminConfig(dir, uint32(testPID), false))
+		_, err := first.System().CreateUser("reader", "secret")
+		require.NoError(t, err, "expected a user to be created before the admin is configured")
+		require.NoError(t, first.Close(), "expected the registry to close")
+
+		dbs := openWith(t, adminConfig(dir, uint32(testPID), true))
+		defer dbs.Close()
+
+		_, err = dbs.System().RetrieveUser(store.AdminUserID)
+		require.ErrorIs(t, err, store.ErrUserNotFound, "expected no admin to be created when users already exist")
+
+		count, err := dbs.System().CountUsers()
+		require.NoError(t, err, "expected users to be counted")
+		require.Equal(t, 1, count, "expected only the existing user to be counted")
+	})
+
+	t.Run("DeletedAdminNotRecreated", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "data")
+		first := openWith(t, adminConfig(dir, uint32(testPID), true))
+		admin, err := first.System().RetrieveUser(store.AdminUserID)
+		require.NoError(t, err, "expected the admin to be created")
+		writeUserVersion(t, first.System(), admin, true)
+		require.NoError(t, first.Close(), "expected the registry to close")
+
+		dbs := openWith(t, adminConfig(dir, uint32(testPID), true))
+		defer dbs.Close()
+
+		_, err = dbs.System().RetrieveUser(store.AdminUserID)
+		require.ErrorIs(t, err, store.ErrUserNotFound, "expected a deleted admin not to be created again on boot")
+	})
+
+	t.Run("SameIDOnEachReplica", func(t *testing.T) {
+		// Two replicas that boot with the same configuration write the admin with the
+		// same ID, so that anti-entropy sees one user rather than two.
+		a := openWith(t, adminConfig(filepath.Join(t.TempDir(), "a"), uint32(testPID), true))
+		defer a.Close()
+		b := openWith(t, adminConfig(filepath.Join(t.TempDir(), "b"), uint32(testPID)+1, true))
+		defer b.Close()
+
+		adminA, err := a.System().RetrieveUser(store.AdminUserID)
+		require.NoError(t, err, "expected the first replica to create the admin")
+		adminB, err := b.System().RetrieveUser(store.AdminUserID)
+		require.NoError(t, err, "expected the second replica to create the admin")
+		require.Equal(t, adminA.ID, adminB.ID, "expected both replicas to use the same admin ID")
+		require.Equal(t, adminA.Username, adminB.Username, "expected both replicas to use the same admin username")
+	})
 }

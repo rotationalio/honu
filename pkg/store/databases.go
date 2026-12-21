@@ -65,6 +65,15 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 		return nil, fmt.Errorf("could not open the system database: %w", err)
 	}
 
+	// The admin user is created on a fresh replica, so that it can be managed. The
+	// configuration sets the admin username and password together, or neither.
+	if dbs.conf.Auth.AdminUsername != "" {
+		if err = dbs.system.bootstrapAdmin(dbs.conf.Auth.AdminUsername, dbs.conf.Auth.AdminPassword); err != nil {
+			dbs.Close()
+			return nil, fmt.Errorf("could not bootstrap the admin user: %w", err)
+		}
+	}
+
 	// Open the store of every live database in the catalog. A database is only added
 	// to the catalog after its store is created, so its file must exist.
 	var catalog []*metadata.Database

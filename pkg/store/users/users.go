@@ -1,0 +1,155 @@
+package users
+
+import (
+	"time"
+
+	"go.rtnl.ai/honu/pkg/auth/password"
+	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/ulid"
+)
+
+// A User is an account that can authenticate to the replica. Users are stored as
+// versioned system objects in the SystemUsers collection of the system database, in the
+// same way as the database catalog, and are lani-encoded with object.MarshalSystem.
+//
+// Password is the argon2id hash of the user's password in PHC string format, never the
+// plaintext password. Usernames are not yet unique: the unique index that enforces it
+// is tracked separately (see sc-42415).
+type User struct {
+	ID       ulid.ULID
+	Username string
+	Password string
+	Version  *metadata.Version
+	Created  time.Time
+	Modified time.Time
+}
+
+// New returns a new user with the username and the argon2id hash of the secret. If the
+// ID is zero, a new ULID is generated. The version is set on the user, not copied, and
+// its Created time is set to the creation time of the user, so the caller's version is
+// changed. A nil version is replaced by a new version that has only the Created time.
+func New(id ulid.ULID, username, secret string, version *metadata.Version) (u *User, err error) {
+	if id.IsZero() {
+		id = ulid.Make()
+	}
+
+	u = &User{
+		ID:       id,
+		Username: username,
+		Version:  version,
+		Created:  time.Now(),
+	}
+
+	// Align the timestamps
+	u.Modified = u.Created
+	if u.Version != nil {
+		u.Version.Created = u.Created
+	} else {
+		u.Version = &metadata.Version{Created: u.Created}
+	}
+
+	// Create an argon2 hash of the password.
+	if u.Password, err = password.Hash(secret); err != nil {
+		return nil, err
+	}
+
+	return u, nil
+}
+
+// IsTombstone reports whether the latest version of the user is a tombstone, which is
+// written when a user is deleted. A deleted user is not found and is not counted.
+func (u *User) IsTombstone() bool {
+	return u.Version != nil && u.Version.Tombstone
+}
+
+//===========================================================================
+// Lani Encoding
+//===========================================================================
+
+var (
+	_ lani.Encodable = (*User)(nil)
+	_ lani.Decodable = (*User)(nil)
+)
+
+func (u *User) Size() (s int) {
+	// ID (ULID), Username, and Password
+	s = 16 + lani.SizeUvarint(uint64(len(u.Username))) + len(u.Username)
+	s += lani.SizeUvarint(uint64(len(u.Password))) + len(u.Password)
+
+	// The version is nil-able and is encoded with a not nil bool followed by the struct.
+	s += 1
+	if u.Version != nil {
+		s += u.Version.Size()
+	}
+
+	s += lani.SizeTime(u.Created)
+	s += lani.SizeTime(u.Modified)
+	return s
+}
+
+func (u *User) Encode(e *lani.Encoder) (n int, err error) {
+	var m int
+	if m, err = e.EncodeULID(u.ID); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeString(u.Username); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeString(u.Password); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeStruct(u.Version); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeTime(u.Created); err != nil {
+		return n + m, err
+	}
+	n += m
+
+	if m, err = e.EncodeTime(u.Modified); err != nil {
+		return n + m, err
+	}
+	n += m
+	return n, nil
+}
+
+func (u *User) Decode(d *lani.Decoder) (err error) {
+	u.Version = &metadata.Version{}
+
+	if u.ID, err = d.DecodeULID(); err != nil {
+		return err
+	}
+
+	if u.Username, err = d.DecodeString(); err != nil {
+		return err
+	}
+
+	if u.Password, err = d.DecodeString(); err != nil {
+		return err
+	}
+
+	var isNil bool
+	if isNil, err = d.DecodeStruct(u.Version); err != nil {
+		return err
+	} else if isNil {
+		u.Version = nil
+	}
+
+	if u.Created, err = d.DecodeTime(); err != nil {
+		return err
+	}
+
+	if u.Modified, err = d.DecodeTime(); err != nil {
+		return err
+	}
+	return nil
+}
