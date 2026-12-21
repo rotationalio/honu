@@ -21,3 +21,18 @@ var (
 	// in the catalog of the system database.
 	ErrNotInCatalog = errors.New("open database is not in the catalog")
 )
+
+var (
+	// ErrNotSystem is returned when a system-only operation, such as managing users, is
+	// called on the store of a database rather than the system store.
+	ErrNotSystem = errors.New("the operation is only valid on the system store")
+
+	// ErrNoUsers is returned when the users collection is missing from the system store.
+	ErrNoUsers = errors.New("the users collection does not exist in the system database")
+
+	// ErrUserNotFound is returned when no user has the ID or username.
+	ErrUserNotFound = errors.New("user does not exist")
+)
+
+// errStopScan stops a scan of the users early, without reporting an error to the caller.
+var errStopScan = errors.New("stop scanning users")
