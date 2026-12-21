@@ -49,6 +49,9 @@ type Conflict struct {
 // If the version is stored, the indexes of the collection are updated in the same
 // transaction, as for Create and Update.
 //
+// A destroy marker that is later than the latest stored version removes the object's
+// stored history, as Destroy does, and is stored in its place.
+//
 // A UNIQUE value that another object already holds does not reject the version. The
 // later of the two objects keeps the value, and each such conflict is returned in
 // conflicts and logged. Only the outcome Applied can come with conflicts.
@@ -82,6 +85,15 @@ func (c *Collection) Apply(meta *metadata.Metadata, data []byte) (outcome Outcom
 
 		if meta.Version.Scalar.VID == prev.Version.Scalar.VID {
 			outcome = Stomped
+		}
+	}
+
+	// A destroy marker removes the object's history from this replica, as Destroy does,
+	// so that only the marker is stored. It is stored even if this replica never had the
+	// object, so that an older live version from a lagging replica cannot recreate it.
+	if meta.IsDestroyed() {
+		if err = c.removeVersions(meta); err != nil {
+			return 0, nil, err
 		}
 	}
 

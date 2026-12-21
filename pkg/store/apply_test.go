@@ -116,6 +116,14 @@ func deleteObject(t *testing.T, db *store.Store, collectionID, id ulid.ULID) {
 	require.NoError(t, err, "could not delete the object")
 }
 
+func destroyObject(t *testing.T, db *store.Store, collectionID, id ulid.ULID) {
+	t.Helper()
+	err := writeObject(t, db, collectionID, func(c *store.Collection) error {
+		return c.Destroy(id)
+	})
+	require.NoError(t, err, "could not destroy the object")
+}
+
 func lookupColor(t *testing.T, db *store.Store, collectionID ulid.ULID, color string) []ulid.ULID {
 	t.Helper()
 	return readCollection(t, db, collectionID, func(c *store.Collection) []ulid.ULID {
@@ -287,5 +295,61 @@ func TestCollectionApplyConflicts(t *testing.T) {
 
 		require.Equal(t, []ulid.ULID{winner}, lookupColor(t, a, ducks, "red"), "expected replica a to index the winner")
 		require.Equal(t, []ulid.ULID{winner}, lookupColor(t, c, ducks, "red"), "expected replica c to index the winner")
+	})
+}
+
+func TestCollectionApplyDestroy(t *testing.T) {
+	t.Run("MarkerRemovesHistory", func(t *testing.T) {
+		a, b, ducks := openReplicas(t, metadata.INDEX)
+		id := ulid.MakeSecure()
+		createJSON(t, a, ducks, id, `{"color":"green"}`)
+		green := latestObject(t, a, ducks, id)
+		updateJSON(t, a, ducks, id, `{"color":"teal"}`)
+		teal := latestObject(t, a, ducks, id)
+
+		require.Equal(t, store.Applied, applyObject(t, b, ducks, green), "expected the first version to be applied")
+		require.Equal(t, store.Applied, applyObject(t, b, ducks, teal), "expected the second version to be applied")
+		require.Len(t, storedObjectVersions(t, b, ducks, id), 2, "expected replica b to hold both versions before the destroy")
+
+		destroyObject(t, a, ducks, id)
+		marker := latestStoredObject(t, a, ducks, id)
+		require.Equal(t, store.Applied, applyObject(t, b, ducks, marker), "expected the destroy marker to be applied")
+		require.Len(t, storedObjectVersions(t, b, ducks, id), 1, "expected only the destroy marker to remain on replica b")
+		require.Equal(t, []byte(marker), []byte(latestStoredObject(t, b, ducks, id)), "expected the destroy marker to be stored exactly as sent")
+		require.Empty(t, lookupColor(t, b, ducks, "teal"), "expected the destroyed object to have no index entries")
+	})
+
+	t.Run("MarkerForUnknownObject", func(t *testing.T) {
+		a, b, ducks := openReplicas(t, metadata.INDEX)
+		id := ulid.MakeSecure()
+		createJSON(t, a, ducks, id, `{"color":"green"}`)
+		green := latestObject(t, a, ducks, id)
+		destroyObject(t, a, ducks, id)
+		marker := latestStoredObject(t, a, ducks, id)
+
+		// Replica b never had the object, but it stores the marker so that the older live
+		// version from replica a is skipped and cannot recreate the object.
+		require.Equal(t, store.Applied, applyObject(t, b, ducks, marker), "expected the destroy marker to be stored on a replica without the object")
+		require.Equal(t, store.Skipped, applyObject(t, b, ducks, green), "expected an older live version not to recreate the destroyed object")
+		require.Len(t, storedObjectVersions(t, b, ducks, id), 1, "expected only the destroy marker to remain on replica b")
+	})
+
+	t.Run("LaterUpdateKeepsObject", func(t *testing.T) {
+		a, b, ducks := openReplicas(t, metadata.INDEX)
+		id := ulid.MakeSecure()
+		createJSON(t, a, ducks, id, `{"color":"green"}`)
+		require.Equal(t, store.Applied, applyObject(t, b, ducks, latestObject(t, a, ducks, id)), "expected the first version to be applied")
+
+		destroyObject(t, a, ducks, id)
+		marker := latestStoredObject(t, a, ducks, id)
+
+		// Replica b updates the object after it applied the first version. Its new version
+		// has the same version ID as the marker but a higher process ID, so it is later.
+		updateJSON(t, b, ducks, id, `{"color":"teal"}`)
+		local := latestObject(t, b, ducks, id)
+
+		require.Equal(t, store.Skipped, applyObject(t, b, ducks, marker), "expected a destroy marker that is older than a local update to be skipped")
+		require.Equal(t, []byte(local), []byte(latestObject(t, b, ducks, id)), "expected the later local update to keep the object")
+		require.Len(t, storedObjectVersions(t, b, ducks, id), 2, "expected the history to be kept when the marker is skipped")
 	})
 }

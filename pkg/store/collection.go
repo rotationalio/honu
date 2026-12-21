@@ -390,10 +390,23 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 		return errors.ErrNotFound
 	}
 
+	meta.Destroy(c.pid, c.region)
+	if err = c.removeVersions(meta); err != nil {
+		return err
+	}
+	return c.put(meta, nil)
+}
+
+// Removes the index entries of the object and deletes every stored version of it, so
+// that only the destroy marker in marker is stored after it. The entries are removed
+// first, because they are computed from the latest stored version, which is deleted
+// below.
+func (c *Collection) removeVersions(marker *metadata.Metadata) (err error) {
+	id := marker.ObjectID
+
 	// Remove the index entries while the latest version they were computed from is
 	// still stored; the destroy marker then has no entries to change.
-	meta.Destroy(c.pid, c.region)
-	if _, err = c.updateIndexes(meta, nil, false); err != nil {
+	if _, err = c.updateIndexes(marker, nil, false); err != nil {
 		return err
 	}
 
@@ -413,8 +426,7 @@ func (c *Collection) Destroy(id ulid.ULID) (err error) {
 			return fmt.Errorf("could not delete a version of object %s: %w", id, err)
 		}
 	}
-
-	return c.put(meta, nil)
+	return nil
 }
 
 //===========================================================================

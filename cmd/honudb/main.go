@@ -15,6 +15,7 @@ import (
 )
 
 func main() {
+	// cSpell:ignore dotenv godotenv
 	// If a dotenv file exists load it for configuration
 	godotenv.Load()
 
