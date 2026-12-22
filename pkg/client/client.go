@@ -128,6 +128,7 @@ func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
 		if c.transport.set() || c.timeout != nil || !dsnCertFiles(d).empty() {
 			return nil, ErrClientTransport
 		}
+		c.attachCredentials(d)
 		return c, nil
 	}
 
@@ -152,6 +153,7 @@ func NewDSN(d *dsn.DSN, opts ...ClientOption) (_ Client, err error) {
 	if c.timeout != nil {
 		c.client.Timeout = *c.timeout
 	}
+	c.attachCredentials(d)
 	return c, nil
 }
 
@@ -165,6 +167,8 @@ type APIv1 struct {
 	format    mime.MIME       // the format of request and reply bodies, see WithFormat
 	transport transportConfig // the transport options of the default client
 	timeout   *time.Duration  // the timeout of every request, nil for no timeout
+	session   *session        // the credentials and tokens, nil if the DSN has no username
+	plain     *http.Client    // sends the authenticate requests, set with session
 }
 
 // Ensure the APIv1 implements the Client interface

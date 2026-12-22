@@ -9,7 +9,7 @@ A client connects to a Honu replica with a DSN (data source name), a URL that gi
 honu://host[:port][/database][?option=value&...]
 ```
 
-The scheme is `honu`, or its alias `honudb`, and is not case sensitive. The port defaults to 3264, the default port of a Honu replica. A username and password can be given in the DSN, as in `honu://user:password@host/reef`, for authenticating with the replica.
+The scheme is `honu`, or its alias `honudb`, and is not case sensitive. The port defaults to 3264, the default port of a Honu replica. A username and password can be given in the DSN, as in `honu://user:password@host/reef`, to authenticate the client with the replica (see [Authentication](#authentication)).
 
 The path of the DSN names the [database](/architecture/databases/) that the client works in: every collection, object, and index that the client reads or writes belongs to that database. Database names are not case sensitive. There is no default database, so a client whose DSN has no path can manage databases but returns `ErrNoDatabase` for anything inside one. Any client can list, create, retrieve, and drop databases, including databases other than its own; to work with the collections of another database, create a client whose DSN names it.
 
@@ -28,6 +28,53 @@ with honu.Client("honu://honu.example.com/reef?tlsmode=mutual&tlschain=/etc/honu
     client.wait_for_ready()
     print(client.status())
 ```
+
+## Authentication
+
+A DSN with a username and password authenticates the client with the replica:
+
+```text
+honu://admin:correct%20horse@honu.example.com/reef?tlsmode=verify
+```
+
+Percent-encode any reserved character in the username or password, such as `@` as `%40`, `:` as `%3A`, and `/` as `%2F`. The client sends the credentials only to the replica's authenticate routes, and exchanges them for a token. A DSN without a username sends no credentials.
+
+The Go client gets a token the first time it sends a request, and sends the token with each request after that. A token has an audience, which is the part of the replica it is for:
+
+- The replica's token authorizes the database catalog: listing, creating, retrieving, and dropping databases.
+- A database's token authorizes that database's collections, objects, and indexes. The client gets a token for each database that a request names the first time it needs one.
+
+The replica sets how long a token lasts with `HONU_AUTH_TOKEN_LIFETIME`, which defaults to one hour. The client keeps its tokens in memory, and they are lost when it exits.
+
+The client refreshes tokens as they expire:
+
+- Before each request, if the token expires within one minute, the client gets a new token first.
+- If the replica replies 401 to a request, the client gets a new token and sends the request once more. If the second request also gets a 401, or the new token cannot be obtained, the 401 is returned to the caller. The client does not retry again.
+- A request that rejects its credentials, such as a wrong password, returns the replica's 401 and is not retried.
+- Requests that run at the same time share a token. When a token is refreshed, one new token serves all of them, so the replica is not asked for a token once per request.
+- A request that is waiting for a token stops waiting when its context is done.
+
+In Go, a client with credentials is created in the same way as any other client:
+
+```go
+cli, err := client.New("honu://admin:correct%20horse@honu.example.com/reef?tlsmode=verify&tlscacert=/etc/honu/ca.pem")
+if err != nil {
+	return err
+}
+```
+
+A 401 returned to the caller is a status error with the code 401, which `errors.As` finds in the error.
+
+### Credentials and TLS
+
+The client sends the password with each request for a token, and the token with each request, so anyone who can read the connection can read the credentials. The connection is only protected if the client uses TLS, and the `tlsmode` option decides when it does:
+
+- `disable` never uses TLS. The password and tokens are sent in cleartext.
+- `prefer`, the default, uses TLS only if the replica offers it. A replica without TLS, or an attacker who makes the connection look like one, receives the password and tokens in cleartext.
+- `require` encrypts the connection, but does not verify the replica's certificate. An attacker who can impersonate the replica receives the password.
+- `verify` and `mutual` encrypt the connection and verify the replica's certificate, so the password is sent only to the replica.
+
+Use `verify` or `mutual` for every connection that carries credentials. The default stays `prefer` so that existing DSNs keep working, so a DSN with credentials must set `tlsmode` itself. A captured token is accepted until it expires, and a captured password until it is changed.
 
 ## Databases
 
