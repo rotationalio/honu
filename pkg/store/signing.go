@@ -13,7 +13,7 @@ import (
 	"go.rtnl.ai/ulid"
 )
 
-// SigningKeys returns the public records of every signing key in the SystemKeys
+// SigningKeys returns the public records of every signing key in the SystemSigning
 // collection, including the keys of other replicas. The seeds are not stored here.
 // ErrNotSystem is returned for any store but the system store.
 func (s *Store) SigningKeys() (list []*sign.Key, err error) {
@@ -27,7 +27,7 @@ func (s *Store) SigningKeys() (list []*sign.Key, err error) {
 	}
 	defer tx.Rollback()
 
-	bkt := tx.Bucket(SystemKeys[:])
+	bkt := tx.Bucket(SystemSigning[:])
 	if bkt == nil {
 		return nil, ErrNoSigningKeys
 	}
@@ -64,7 +64,7 @@ func (s *Store) RetrieveSigningKey(id ulid.ULID) (key *sign.Key, err error) {
 	}
 	defer tx.Rollback()
 
-	bkt := tx.Bucket(SystemKeys[:])
+	bkt := tx.Bucket(SystemSigning[:])
 	if bkt == nil {
 		return nil, ErrNoSigningKeys
 	}
@@ -161,7 +161,7 @@ func (s *Store) newSigningKey(secretDir string, notBefore time.Time, lifetime ti
 	return s.createSigningKey(key)
 }
 
-// Stores the record of the signing key in the SystemKeys collection.
+// Stores the record of the signing key in the SystemSigning collection.
 func (s *Store) createSigningKey(key *sign.Key) (err error) {
 	if s.conf.ReadOnly {
 		return errors.ErrReadOnlyDB
@@ -173,7 +173,7 @@ func (s *Store) createSigningKey(key *sign.Key) (err error) {
 	}
 	defer tx.Rollback()
 
-	bkt := tx.Bucket(SystemKeys[:])
+	bkt := tx.Bucket(SystemSigning[:])
 	if bkt == nil {
 		return ErrNoSigningKeys
 	}

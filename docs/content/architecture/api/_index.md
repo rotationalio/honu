@@ -129,6 +129,10 @@ Lists of objects and versions, and query results for indexes, are streamed as on
 
 Every stream ends with one status frame. Its code is 200 if every object was sent, or the status of the error that ended the stream early. A client can therefore tell a complete stream from one that was cut short.
 
+### Authentication
+
+Every route except the status route, the health probes, and the authenticate routes requires an `Authorization: Bearer` header with a token. A request without a valid token receives 401, and a token for the wrong database or the wrong audience receives 403. The [authentication](/architecture/auth/) page describes the tokens, the audiences, and the authenticate routes.
+
 ### Errors
 
 An error reply has the status code of the failure and a body that holds the reply's `error` field, in the negotiated format. A client that accepts none of the formats receives the message as plain text. The [error replies](/architecture/errors/) page describes the reply's fields and the status codes.

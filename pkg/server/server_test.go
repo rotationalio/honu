@@ -46,7 +46,7 @@ func TestServeFromEnvironment(t *testing.T) {
 		"HONU_STORE_READONLY":      "false",
 		"HONU_DATA_DIR":            dataDir,
 		"HONU_AUTH_ADMIN_USERNAME": "admin",
-		"HONU_AUTH_ADMIN_PASSWORD": "server test admin password",
+		"HONU_AUTH_ADMIN_PASSWORD": "flies berries france brilliant flock broke",
 	}.Set())
 
 	srv, err := New(nil)
@@ -176,7 +176,7 @@ func testConfig(t *testing.T, opts ...func(*config.Config)) config.Config {
 			DataDir: t.TempDir(),
 		},
 		// The admin user is the user that the tests send tokens for (see bearerToken).
-		Auth: config.AuthConfig{AdminUsername: "admin", AdminPassword: "server test admin password"},
+		Auth: config.AuthConfig{AdminUsername: "admin", AdminPassword: "theeaglefliesatmidnight"},
 	}
 
 	for _, opt := range opts {

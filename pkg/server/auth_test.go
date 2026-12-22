@@ -76,7 +76,7 @@ func TestAuthenticatedRoutes(t *testing.T) {
 	notYetValid := adminClaims(testDatabase)
 	notYetValid.NotBefore = notYetValid.NotBefore.Add(time.Hour)
 
-	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:server test admin password"))
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:supersecret"))
 
 	tests := []struct {
 		name   string
