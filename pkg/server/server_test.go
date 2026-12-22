@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/confire/contest"
+	"go.rtnl.ai/honu/pkg/auth/token"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -34,13 +37,15 @@ func TestServeFromEnvironment(t *testing.T) {
 	// Every setting that affects the test is set, so that honu settings in the
 	// developer's environment cannot change the result.
 	t.Cleanup(contest.Env{
-		"HONU_PID":            "24",
-		"HONU_REGION":         "gcp-us-east-1b",
-		"HONU_MAINTENANCE":    "false",
-		"HONU_BIND_ADDR":      "127.0.0.1:0",
-		"HONU_LOG_LEVEL":      "error",
-		"HONU_STORE_READONLY": "false",
-		"HONU_DATA_DIR":       dataDir,
+		"HONU_PID":                 "24",
+		"HONU_REGION":              "gcp-us-east-1b",
+		"HONU_MAINTENANCE":         "false",
+		"HONU_BIND_ADDR":           "127.0.0.1:0",
+		"HONU_LOG_LEVEL":           "error",
+		"HONU_STORE_READONLY":      "false",
+		"HONU_DATA_DIR":            dataDir,
+		"HONU_AUTH_ADMIN_USERNAME": "admin",
+		"HONU_AUTH_ADMIN_PASSWORD": "server test admin password",
 	}.Set())
 
 	srv, err := New(nil)
@@ -58,7 +63,12 @@ func TestServeFromEnvironment(t *testing.T) {
 	body, err := json.Marshal(&metadata.Collection{Name: "ducks"})
 	require.NoError(t, err, "could not marshal the collection request")
 
-	rep, err := client.Post(srv.URL()+clctPath, "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, srv.URL()+clctPath, bytes.NewReader(body))
+	require.NoError(t, err, "could not create the create collection request")
+	req.Header.Set("Content-Type", "application/json")
+	authorize(t, srv, req)
+
+	rep, err := client.Do(req)
 	require.NoError(t, err, "expected the server to respond to the create collection request")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusCreated, rep.StatusCode, "expected the collection to be created")
@@ -164,6 +174,8 @@ func testConfig(t *testing.T, opts ...func(*config.Config)) config.Config {
 		Store: config.StoreConfig{
 			DataDir: t.TempDir(),
 		},
+		// The admin user is the user that the tests send tokens for (see bearerToken).
+		Auth: config.AuthConfig{AdminUsername: "admin", AdminPassword: "server test admin password"},
 	}
 
 	for _, opt := range opts {
@@ -226,4 +238,36 @@ func requireStoreClosed(t *testing.T, path string) {
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: time.Second})
 	require.NoError(t, err, "expected the store to be closed so that its database file is unlocked")
 	require.NoError(t, db.Close(), "could not close the database file after checking that it is unlocked")
+}
+
+// Returns a bearer token for the admin user, issued for the audience and signed with the
+// signing key of the test server. Tests use it to call the routes that need a token.
+func bearerToken(t *testing.T, srv *Server, audience string) string {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	key, err := srv.dbs.SigningKey(now)
+	require.NoError(t, err, "expected the test server to have a signing key")
+
+	compact, err := token.Sign(key, token.Claims{
+		Subject:   store.AdminUserID.String(),
+		Issuer:    strconv.FormatUint(uint64(srv.conf.PID), 10),
+		Audience:  audience,
+		IssuedAt:  now,
+		NotBefore: now,
+		ExpiresAt: now.Add(time.Hour),
+	})
+	require.NoError(t, err, "expected the test token to be signed")
+	return compact
+}
+
+// Sets the bearer token of the admin user on the request. The audience is the database
+// that the path names, or the replica for a path of the replica's own resources.
+func authorize(t *testing.T, srv *Server, req *http.Request) {
+	t.Helper()
+	audience := metadata.SystemDatabase
+	if parts := strings.Split(req.URL.Path, "/"); len(parts) > 4 && parts[1] == "v1" && parts[2] == "db" {
+		audience = parts[3]
+	}
+	req.Header.Set("Authorization", "Bearer "+bearerToken(t, srv, audience))
 }

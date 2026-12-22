@@ -40,6 +40,11 @@ const (
 	// its DSN names.
 	Database = "honutest"
 
+	// AdminUsername and AdminPassword are the credentials of the admin user that every
+	// test server creates. The DSN of the server has them, so its clients authenticate.
+	AdminUsername = "admin"
+	AdminPassword = "theeaglefliesatmidnight"
+
 	// ShutdownTimeout is how long a test server waits for requests to finish when it
 	// is shut down at the end of a test.
 	ShutdownTimeout = 5 * time.Second
@@ -129,6 +134,9 @@ func New(t testing.TB, opts ...Option) *Server {
 		mode: client.TLSDisable,
 	}
 
+	// The admin user is bootstrapped when the server opens its databases.
+	s.Config.Auth = config.AuthConfig{AdminUsername: AdminUsername, AdminPassword: AdminPassword}
+
 	if o.tls {
 		s.CA = certstest.NewCA(t, 1)
 		s.Chain = s.CA.Issue(t)
@@ -185,7 +193,8 @@ func New(t testing.TB, opts ...Option) *Server {
 	if err != nil {
 		t.Fatalf("could not parse the url of the honu server: %s", err)
 	}
-	s.DSN = "honu://" + u.Host + "/" + Database + "?tlsmode=" + string(s.mode)
+	credentials := url.UserPassword(AdminUsername, AdminPassword).String()
+	s.DSN = "honu://" + credentials + "@" + u.Host + "/" + Database + "?tlsmode=" + string(s.mode)
 	return s
 }
 

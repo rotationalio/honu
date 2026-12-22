@@ -200,3 +200,11 @@ func TestRecorderPattern(t *testing.T) {
 	rec.SetPattern("GET /v1/collections/{collectionID}")
 	require.Equal(t, "GET /v1/collections/{collectionID}", rec.Pattern(), "expected the recorder to return the pattern the server recorded")
 }
+
+func TestRecorderSubject(t *testing.T) {
+	rec := New(httptest.NewRecorder())
+	require.Empty(t, rec.Subject(), "expected no subject before a token authenticates the request")
+
+	rec.SetSubject("01JABCDEFGHJKMNPQRSTVWXYZ0")
+	require.Equal(t, "01JABCDEFGHJKMNPQRSTVWXYZ0", rec.Subject(), "expected the recorder to return the subject the server recorded")
+}

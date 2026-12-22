@@ -20,6 +20,7 @@ const (
 	HTTPRequestKey  = "httpRequest"
 	RequestIDKey    = "request_id"
 	RoutePatternKey = "pattern"
+	SubjectKey      = "user"
 	AbortedKey      = "aborted"
 
 	requestMethodKey = "requestMethod"
@@ -139,6 +140,10 @@ func logRequest(r *http.Request, rec *response.Recorder, slot *accessLevel, abor
 
 	if requestID, ok := tracing.RequestID(r.Context()); ok {
 		attrs = append(attrs, slog.String(RequestIDKey, requestID))
+	}
+
+	if subject := rec.Subject(); subject != "" {
+		attrs = append(attrs, slog.String(SubjectKey, subject))
 	}
 
 	if aborted {

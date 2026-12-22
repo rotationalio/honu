@@ -21,7 +21,7 @@ func (s *Server) setupRoutes() (err error) {
 
 	// API Routes
 	// Status/Heartbeat endpoint
-	s.addRoute("GET /v1/status", s.Status)
+	s.addPublic("GET /v1/status", s.Status)
 
 	// Databases resource. The system database is not listed and cannot be reached by
 	// name, created, or dropped.
@@ -33,8 +33,8 @@ func (s *Server) setupRoutes() (err error) {
 	// Authentication issues a token for a user. The management token of /v1/authenticate
 	// is for the replica, and the database token of /v1/db/{db}/authenticate is for the
 	// database named in the path.
-	s.addRoute("POST /v1/authenticate", s.Authenticate)
-	s.addRoute("POST /v1/db/{db}/authenticate", s.AuthenticateDatabase)
+	s.addPublic("POST /v1/authenticate", s.Authenticate)
+	s.addPublic("POST /v1/db/{db}/authenticate", s.AuthenticateDatabase)
 
 	// Every resource below belongs to the database named in the path; see database.
 	// Collections resource
@@ -88,6 +88,12 @@ func (s *Server) database(r *http.Request) (*store.Store, error) {
 // Registers the handler for the pattern, which includes the method, such as
 // "GET /v1/db/{db}/clct/{clct}", wrapped in the middleware.
 func (s *Server) addRoute(pattern string, h handler.Func, m ...middleware.Middleware) {
+	s.router.Handle(pattern, middleware.Chain(h, append([]middleware.Middleware{s.authenticated}, m...)...))
+}
+
+// Registers the handler for the pattern without authentication, for the routes that
+// need no token: the status of the replica and the routes that issue tokens.
+func (s *Server) addPublic(pattern string, h handler.Func, m ...middleware.Middleware) {
 	s.router.Handle(pattern, middleware.Chain(h, m...))
 }
 

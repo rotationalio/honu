@@ -24,6 +24,7 @@ type Recorder struct {
 	written int64
 	start   time.Time
 	pattern string
+	subject string
 }
 
 // New wraps w and starts the request timer.
@@ -118,6 +119,18 @@ func (rec *Recorder) SetPattern(pattern string) {
 // matched no route.
 func (rec *Recorder) Pattern() string {
 	return rec.pattern
+}
+
+// SetSubject records the subject of the token that authenticated the request, which is
+// the ID of the user. It is called by the authentication middleware.
+func (rec *Recorder) SetSubject(subject string) {
+	rec.subject = subject
+}
+
+// Subject returns the subject of the token that authenticated the request, or an empty
+// string if the request was not authenticated.
+func (rec *Recorder) Subject() string {
+	return rec.subject
 }
 
 // Duration returns the time since the recorder was created at the start of the

@@ -338,6 +338,7 @@ func TestObjectRoutes(t *testing.T) {
 				req, err := http.NewRequest(http.MethodPost, srv.URL()+objects, body)
 				require.NoError(t, err, "could not create the request")
 				req.Header.Set("Content-Type", "text/plain")
+				authorize(t, srv, req)
 
 				rep, err := http.DefaultClient.Do(req)
 				require.NoError(t, err, "could not send the request")
@@ -806,6 +807,7 @@ func doRequest(t *testing.T, srv *Server, method, path string, body []byte, head
 		}
 	}
 
+	authorize(t, srv, req)
 	rep, err := http.DefaultClient.Do(req)
 	require.NoError(t, err, "could not send the request")
 	t.Cleanup(func() { rep.Body.Close() })

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/auth/sign"
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
 
@@ -55,6 +56,19 @@ func TestSigningKeyLookup(t *testing.T) {
 	t.Run("NoValidKeyAfterExpiry", func(t *testing.T) {
 		_, err := dbs.SigningKey(own.NotAfter.Add(time.Hour))
 		require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key to be found once every key of the replica has expired")
+	})
+
+	t.Run("RetrieveByID", func(t *testing.T) {
+		key, err := dbs.System().RetrieveSigningKey(own.ID)
+		require.NoError(t, err, "expected the replica's own key to be retrieved by its ID")
+		require.Equal(t, own.ID, key.ID, "expected the retrieved key to have the requested ID")
+		require.Equal(t, own.Replica, key.Replica, "expected the retrieved key to belong to the same replica")
+
+		_, err = key.Signer()
+		require.Error(t, err, "expected a retrieved key to have no seed, so that it cannot sign")
+
+		_, err = dbs.System().RetrieveSigningKey(ulid.Make())
+		require.ErrorIs(t, err, ErrSigningKeyNotFound, "expected a key that does not exist to be not found")
 	})
 
 	t.Run("IgnoresOtherReplicas", func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/object"
+	"go.rtnl.ai/ulid"
 )
 
 // SigningKeys returns the public records of every signing key in the SystemKeys
@@ -46,6 +47,39 @@ func (s *Store) SigningKeys() (list []*sign.Key, err error) {
 		return nil
 	})
 	return list, err
+}
+
+// RetrieveSigningKey returns the public record of the signing key with the ID, which
+// may belong to any replica. The seed is not stored, so the key cannot sign. It returns
+// ErrSigningKeyNotFound if no key has the ID, and ErrNotSystem for any store but the
+// system store.
+func (s *Store) RetrieveSigningKey(id ulid.ULID) (key *sign.Key, err error) {
+	if !s.system {
+		return nil, ErrNotSystem
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemKeys[:])
+	if bkt == nil {
+		return nil, ErrNoSigningKeys
+	}
+
+	// Keys are written once, so the latest version is the record of the key.
+	_, data := latestVersion(bkt, id)
+	if data == nil {
+		return nil, ErrSigningKeyNotFound
+	}
+
+	key = &sign.Key{}
+	if err = object.UnmarshalSystem(object.Object(data), key); err != nil {
+		return nil, fmt.Errorf("could not decode signing key %s: %w", id, err)
+	}
+	return key, nil
 }
 
 // EnsureSigningKey makes sure that this replica has a signing key that is valid at now.

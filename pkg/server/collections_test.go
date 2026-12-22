@@ -343,6 +343,7 @@ func (c *collectionsClient) send(t *testing.T, method, path string, body any, he
 		req.Header[key] = values
 	}
 
+	authorize(t, c.srv, req)
 	rep, err := http.DefaultClient.Do(req)
 	require.NoError(t, err, "expected the server to respond to %s %s", method, path)
 	t.Cleanup(func() { rep.Body.Close() })
