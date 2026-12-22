@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"go.rtnl.ai/honu/pkg/auth/token"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/server/handler"
 	"go.rtnl.ai/honu/pkg/server/response"
 	"go.rtnl.ai/honu/pkg/store"
@@ -40,7 +42,11 @@ var errMissingToken = errors.New("the request has no bearer token")
 // belong to a user that exists. A request without a valid token receives 401 with a
 // WWW-Authenticate header, and its reply does not say why the token was rejected.
 //
-// The subject of the token is recorded for the access log of the request.
+// A valid token must also have the audience that the path requires; see requiredAudience.
+// A token with any other audience receives 403.
+//
+// The subject of the token is recorded for the access log of the request, including when
+// the audience is refused.
 func (s *Server) authenticated(next http.Handler) http.Handler {
 	return handler.Func(func(w http.ResponseWriter, r *http.Request) error {
 		claims, err := s.verifyToken(r)
@@ -59,9 +65,29 @@ func (s *Server) authenticated(next http.Handler) http.Handler {
 			rec.SetSubject(claims.Subject)
 		}
 
+		if want := requiredAudience(r.URL.Path); claims.Audience != want {
+			logger.Debug("request refused: token audience does not match the resource", slog.String("audience", claims.Audience), slog.String("required", want))
+			return errors.ErrAccessDenied
+		}
+
 		next.ServeHTTP(w, r)
 		return nil
 	})
+}
+
+// Returns the audience that a token must have to use the path. The resources of a
+// database under /v1/db/{db}/ require a database token for that database, which is
+// matched by its canonical name. Every other path, including /v1/db and /v1/db/{db}
+// and the routes of the replica, requires the management token of the replica. This
+// matches the audience that the Go client sends for each path.
+func requiredAudience(path string) string {
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) > 3 && parts[0] == "v1" && parts[1] == "db" {
+		if name := metadata.CanonicalName(parts[2]); name != metadata.SystemDatabase {
+			return name
+		}
+	}
+	return metadata.SystemDatabase
 }
 
 // Verifies the bearer token of the request and returns its claims. A token that is

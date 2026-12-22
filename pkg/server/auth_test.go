@@ -15,6 +15,7 @@ import (
 	"go.rtnl.ai/honu/pkg/auth/token"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/ulid"
@@ -192,4 +193,69 @@ func accessLogUser(t *testing.T, logs string) string {
 	}
 	require.Fail(t, "expected an access log line for the request")
 	return ""
+}
+
+// Each path requires the audience that the Go client sends for it: the database named in
+// the path for the resources of a database, and the management audience for everything
+// else. The management audience is the replica's own system database.
+func TestRequiredAudience(t *testing.T) {
+	tests := []struct {
+		path string
+		want string
+	}{
+		{"/v1/db", metadata.SystemDatabase},
+		{"/v1/db/reef", metadata.SystemDatabase},
+		{"/v1/db/reef/clct", "reef"},
+		{"/v1/db/reef/clct/geese/obj/ducks", "reef"},
+		{"/v1/db/Reef/clct", "reef"},
+		{"/v1/db/honu/clct", metadata.SystemDatabase},
+		{"/v1/status", metadata.SystemDatabase},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			require.Equal(t, tc.want, requiredAudience(tc.path), "expected the path to require the audience of its resource")
+		})
+	}
+}
+
+// A valid token is served only for the resource it was issued for: a management token
+// cannot use the resources of a database, a database token cannot use the management
+// routes or another database, and each refusal is a 403 that names no reason.
+func TestAudienceRoutes(t *testing.T) {
+	srv, _ := newServer(t)
+	srv.SetStatus(true, true)
+
+	tests := []struct {
+		name     string
+		method   string
+		path     string
+		audience string
+		status   int
+	}{
+		{"ManagementOnManagement", http.MethodGet, "/v1/db", metadata.SystemDatabase, http.StatusOK},
+		{"ManagementOnDatabaseRoute", http.MethodGet, clctPath, metadata.SystemDatabase, http.StatusForbidden},
+		{"DatabaseOnSameDatabase", http.MethodGet, clctPath, testDatabase, http.StatusOK},
+		{"DatabaseOnManagement", http.MethodGet, "/v1/db", testDatabase, http.StatusForbidden},
+		{"DatabaseOnOtherDatabase", http.MethodGet, clctPath, "other", http.StatusForbidden},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set("Accept", mime.JSON.ContentType())
+			r.Header.Set("Authorization", "Bearer "+bearerToken(t, srv, tc.audience))
+			srv.rootHandler().ServeHTTP(w, r)
+			require.Equal(t, tc.status, w.Code, "the token should be served or refused for the path")
+
+			if tc.status != http.StatusForbidden {
+				return
+			}
+
+			var reply api.Reply
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply), "the refusal should be a JSON reply")
+			require.Equal(t, errors.ErrAccessDenied.Message, reply.Error, "every refusal should have the same message")
+		})
+	}
 }

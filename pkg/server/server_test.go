@@ -261,13 +261,14 @@ func bearerToken(t *testing.T, srv *Server, audience string) string {
 	return compact
 }
 
-// Sets the bearer token of the admin user on the request. The audience is the database
-// that the path names, or the replica for a path of the replica's own resources.
+// Sets the bearer token of the admin user on the request. The audience is the canonical
+// name of the database that the path names, or the replica for a path of the replica's
+// own resources, which is the audience that the server requires for the path.
 func authorize(t *testing.T, srv *Server, req *http.Request) {
 	t.Helper()
 	audience := metadata.SystemDatabase
 	if parts := strings.Split(req.URL.Path, "/"); len(parts) > 4 && parts[1] == "v1" && parts[2] == "db" {
-		audience = parts[3]
+		audience = metadata.CanonicalName(parts[3])
 	}
 	req.Header.Set("Authorization", "Bearer "+bearerToken(t, srv, audience))
 }
