@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/confire/contest"
+	_ "go.rtnl.ai/honu/pkg/auth/password/passwordtest"
 	"go.rtnl.ai/honu/pkg/auth/token"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"

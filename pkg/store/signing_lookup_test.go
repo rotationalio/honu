@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	_ "go.rtnl.ai/honu/pkg/auth/password/passwordtest"
 	"go.rtnl.ai/honu/pkg/auth/sign"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/ulid"

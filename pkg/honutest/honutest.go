@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	_ "go.rtnl.ai/honu/pkg/auth/password/passwordtest"
 	"go.rtnl.ai/honu/pkg/certs/certstest"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/config"
