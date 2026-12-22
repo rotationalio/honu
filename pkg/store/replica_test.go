@@ -12,6 +12,7 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -35,7 +36,8 @@ func openReplica(t *testing.T, pid uint32) *Databases {
 
 // Copies every record of a system collection from one replica to another, as the
 // anti-entropy of the replication transport does. Records are copied as stored, so the
-// destination keeps the versions of the source and its own.
+// destination keeps the versions of the source and its own. Signing keys are stored
+// through putSigningKey, so that their index entries are copied with them.
 func replicate(t *testing.T, from, to *Store, collection ulid.ULID) {
 	t.Helper()
 
@@ -58,6 +60,13 @@ func replicate(t *testing.T, from, to *Store, collection ulid.ULID) {
 	bkt := dst.Bucket(collection[:])
 	require.NotNil(t, bkt, "expected the destination replica to have the collection")
 	for _, r := range records {
+		if collection == SystemSigning {
+			// A signing key is stored with its index entry, as every write of a key is.
+			key := &sign.Key{}
+			require.NoError(t, object.UnmarshalSystem(object.Object(r.value), key), "expected the copied signing key to decode")
+			require.NoError(t, putSigningKey(dst, key), "expected the copied signing key to be stored with its index entry")
+			continue
+		}
 		require.NoError(t, bkt.Put(r.key, r.value), "expected the record to be stored in the destination")
 	}
 	require.NoError(t, dst.Commit(), "expected the copied records to commit")

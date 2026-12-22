@@ -116,29 +116,14 @@ func (dbs *Databases) System() *Store {
 }
 
 // SigningKey returns the key that this replica signs tokens with at now: the key of this
-// replica that is valid at now and has the latest not before time, with its seed read
+// replica that is valid at now and has the latest not before time, breaking ties by the
+// greater key ID. The key is found through the signing key index, and its seed is read
 // from the secret directory. Keys of other replicas are not used, since their seeds are
 // not held here. ErrNoSigningKeys is returned if no key of this replica is valid, which
 // does not happen while the replica is running because OpenDatabases ensures one.
 func (dbs *Databases) SigningKey(now time.Time) (key *sign.Key, err error) {
-	var list []*sign.Key
-	if list, err = dbs.system.SigningKeys(); err != nil {
+	if key, err = dbs.system.signingKeyAt(dbs.conf.PID, now); err != nil {
 		return nil, err
-	}
-
-	// This scans every key. An index by replica and expiry would find the key directly
-	// (see sc-42419).
-	for _, candidate := range list {
-		if candidate.Replica != dbs.conf.PID || !candidate.Valid(now) {
-			continue
-		}
-		if key == nil || candidate.NotBefore.After(key.NotBefore) {
-			key = candidate
-		}
-	}
-
-	if key == nil {
-		return nil, ErrNoSigningKeys
 	}
 
 	if err = key.ReadSeed(dbs.secretDirectory()); err != nil {

@@ -106,3 +106,139 @@ func TestSigningIndex(t *testing.T) {
 		}
 	})
 }
+
+// The reference for the indexed lookup: it lists every key and picks the key of the
+// replica that is valid at now with the latest not before time, breaking ties by the
+// greater key ID. It returns nil if no key is valid. The indexed lookup must agree with it.
+func scanSigningKey(t *testing.T, s *Store, replica uint32, now time.Time) *sign.Key {
+	t.Helper()
+
+	list, err := s.SigningKeys()
+	require.NoError(t, err, "expected the signing keys to be listed for the reference scan")
+
+	var key *sign.Key
+	for _, candidate := range list {
+		if candidate.Replica != replica || !candidate.Valid(now) {
+			continue
+		}
+		if key == nil || candidate.NotBefore.After(key.NotBefore) || (candidate.NotBefore.Equal(key.NotBefore) && bytes.Compare(candidate.ID[:], key.ID[:]) > 0) {
+			key = candidate
+		}
+	}
+	return key
+}
+
+// The indexed lookup finds the same key as the scan of every key, for the replicas and
+// times that the keys make interesting, and the keys it finds are valid at the time.
+func TestSigningKeyAt(t *testing.T) {
+	s := openReplica(t, 3).System()
+
+	// The boot key of replica 3 is valid from its not before time for the default lifetime.
+	base := scanSigningKey(t, s, 3, time.Now())
+	require.NotNil(t, base, "expected replica 3 to have a valid signing key at boot")
+
+	// An overlapping key of replica 3 has a later not before time than the boot key, so
+	// it wins wherever both are valid. The key after it starts at the expiry of the boot key.
+	overlap, err := sign.Generate(3, base.NotBefore.Add(24*time.Hour), 16*24*time.Hour, nil)
+	require.NoError(t, err, "expected an overlapping key of replica 3 to be generated")
+	successor, err := sign.Generate(3, base.NotAfter, 16*24*time.Hour, nil)
+	require.NoError(t, err, "expected the successor key of replica 3 to be generated")
+
+	// Keys of another replica, which the lookup for replica 3 must never return.
+	other, err := sign.Generate(9, base.NotBefore, 48*time.Hour, nil)
+	require.NoError(t, err, "expected a key of replica 9 to be generated")
+
+	// Two keys of replica 5 with the same not before time, so the tie is broken by the ID.
+	tieA, err := sign.Generate(5, base.NotBefore, 24*time.Hour, nil)
+	require.NoError(t, err, "expected the first tied key of replica 5 to be generated")
+	tieB, err := sign.Generate(5, base.NotBefore, 24*time.Hour, nil)
+	require.NoError(t, err, "expected the second tied key of replica 5 to be generated")
+
+	tx, err := s.begin(true)
+	require.NoError(t, err, "expected a write transaction on the system store")
+	for _, key := range []*sign.Key{overlap, successor, other, tieA, tieB} {
+		require.NoError(t, putSigningKey(tx, key), "expected the key %s to be stored with its index entry", key.ID)
+	}
+	require.NoError(t, tx.Commit(), "expected the keys to commit")
+
+	t.Run("MatchesScan", func(t *testing.T) {
+		list, err := s.SigningKeys()
+		require.NoError(t, err, "expected the signing keys to be listed")
+
+		// Each boundary of each key, one nanosecond either side, and a time after every key.
+		var times []time.Time
+		for _, key := range list {
+			times = append(times, key.NotBefore.Add(-time.Nanosecond), key.NotBefore, key.NotBefore.Add(time.Nanosecond))
+			times = append(times, key.NotAfter.Add(-time.Nanosecond), key.NotAfter, key.NotAfter.Add(time.Nanosecond))
+		}
+		times = append(times, time.Now(), base.NotAfter.Add(time.Hour*24*365))
+
+		for _, replica := range []uint32{3, 5, 7, 9} {
+			for _, at := range times {
+				want := scanSigningKey(t, s, replica, at)
+				got, err := s.signingKeyAt(replica, at)
+				if want == nil {
+					require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica %d at %s", replica, at)
+					continue
+				}
+				require.NoError(t, err, "expected a key of replica %d at %s", replica, at)
+				require.Equal(t, want.ID, got.ID, "expected the indexed lookup to find the scanned key of replica %d at %s", replica, at)
+			}
+		}
+	})
+
+	t.Run("LatestNotBeforeWins", func(t *testing.T) {
+		at := overlap.NotBefore.Add(time.Hour)
+		key, err := s.signingKeyAt(3, at)
+		require.NoError(t, err, "expected a key of replica 3 where the overlapping keys are both valid")
+		require.Equal(t, overlap.ID, key.ID, "expected the key with the latest not before time to win where keys overlap")
+	})
+
+	t.Run("OtherReplicaNotReturned", func(t *testing.T) {
+		key, err := s.signingKeyAt(9, other.NotBefore)
+		require.NoError(t, err, "expected replica 9 to have its key at its not before time")
+		require.Equal(t, other.ID, key.ID, "expected the lookup for replica 9 to find its own key")
+
+		key, err = s.signingKeyAt(3, other.NotBefore)
+		require.NoError(t, err, "expected replica 3 to have a key at the time of the key of replica 9")
+		require.NotEqual(t, other.ID, key.ID, "expected the key of replica 9 not to be returned for replica 3")
+	})
+
+	t.Run("TieBreaksByGreaterID", func(t *testing.T) {
+		greater := tieA
+		if bytes.Compare(tieB.ID[:], tieA.ID[:]) > 0 {
+			greater = tieB
+		}
+
+		key, err := s.signingKeyAt(5, base.NotBefore)
+		require.NoError(t, err, "expected a key of replica 5 where the tied keys are valid")
+		require.Equal(t, greater.ID, key.ID, "expected the tie on not before time to be broken by the greater key ID")
+	})
+
+	t.Run("ExpiredNotReturned", func(t *testing.T) {
+		// After every key of replica 3 has expired, the lookup must not return any of them.
+		at := successor.NotAfter
+		_, err := s.signingKeyAt(3, at)
+		require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica 3 once every key has expired")
+
+		// A replica with no keys at all has no key at any time.
+		_, err = s.signingKeyAt(7, base.NotBefore)
+		require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica 7, which has no keys")
+	})
+
+	t.Run("ReplicatedKeysAreIndexed", func(t *testing.T) {
+		// A replica that copies the signing keys of replica 3 finds them through its index
+		// as well, since the copies are stored with their index entries.
+		b := openReplica(t, 4).System()
+		replicate(t, s, b, SystemSigning)
+
+		for _, at := range []time.Time{overlap.NotBefore.Add(time.Hour), successor.NotBefore.Add(time.Hour)} {
+			want := scanSigningKey(t, b, 3, at)
+			require.NotNil(t, want, "expected the copied keys to hold a key of replica 3 at %s", at)
+
+			got, err := b.signingKeyAt(3, at)
+			require.NoError(t, err, "expected the copied index to find a key of replica 3 at %s", at)
+			require.Equal(t, want.ID, got.ID, "expected the copied index to find the same key as the scan at %s", at)
+		}
+	})
+}

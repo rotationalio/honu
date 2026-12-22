@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
@@ -189,6 +190,68 @@ func putSigningKey(tx *bbolt.Tx, key *sign.Key) (err error) {
 		return fmt.Errorf("could not index signing key %s: %w", key.ID, err)
 	}
 	return nil
+}
+
+// Returns the key of the replica that is valid at now and has the latest not before time,
+// breaking ties by the greater key ID. The index is sorted by replica, then expiry, so the
+// lookup seeks to the first key of the replica that expires at or after now and reads the
+// keys of the replica forward from there. ErrNoSigningKeys is returned if no key of the
+// replica is valid at now, and ErrNotSystem for any store but the system store.
+func (s *Store) signingKeyAt(replica uint32, now time.Time) (key *sign.Key, err error) {
+	if !s.system {
+		return nil, ErrNotSystem
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemSigning[:])
+	if bkt == nil {
+		return nil, ErrNoSigningKeys
+	}
+
+	index := bkt.Bucket(SystemSigningIndex[:])
+	if index == nil {
+		return nil, ErrNoSigningKeys
+	}
+
+	// A key with a zero ID sorts before every key that expires at now, so the seek starts
+	// at the first key of the replica that has not expired by now.
+	seeks, _ := (&sign.Key{Replica: replica, NotAfter: now}).Keys(nil)
+	seek := seeks[0]
+	prefix := seek[:4]
+
+	cursor := index.Cursor()
+	for k, v := cursor.Seek(seek); k != nil && bytes.HasPrefix(k, prefix); k, v = cursor.Next() {
+		var id ulid.ULID
+		copy(id[:], v)
+
+		_, data := latestVersion(bkt, id)
+		if data == nil {
+			return nil, fmt.Errorf("signing key %s is indexed but has no record: %w", id, ErrSigningKeyNotFound)
+		}
+
+		candidate := &sign.Key{}
+		if err = object.UnmarshalSystem(object.Object(data), candidate); err != nil {
+			return nil, fmt.Errorf("could not decode signing key %s: %w", id, err)
+		}
+
+		if !candidate.Valid(now) {
+			continue
+		}
+
+		if key == nil || candidate.NotBefore.After(key.NotBefore) || (candidate.NotBefore.Equal(key.NotBefore) && bytes.Compare(candidate.ID[:], key.ID[:]) > 0) {
+			key = candidate
+		}
+	}
+
+	if key == nil {
+		return nil, ErrNoSigningKeys
+	}
+	return key, nil
 }
 
 // Stores the record of the signing key and its index entry in the SystemSigning
