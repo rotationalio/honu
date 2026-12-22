@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/auth/sign"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
@@ -65,6 +66,23 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 		return nil, fmt.Errorf("could not open the system database: %w", err)
 	}
 
+	// The admin user is created on a fresh replica, so that it can be managed. The
+	// configuration sets the admin username and password together, or neither.
+	if dbs.conf.Auth.AdminUsername != "" {
+		if err = dbs.system.bootstrapAdmin(dbs.conf.Auth.AdminUsername, dbs.conf.Auth.AdminPassword); err != nil {
+			dbs.Close()
+			return nil, fmt.Errorf("could not bootstrap the admin user: %w", err)
+		}
+	}
+
+	// The replica signs tokens with its own key, which is created when it has none that
+	// is valid, or when its current key is near expiry. The seeds of the keys are kept in
+	// the secret directory of the system database, which is not replicated.
+	if err = dbs.system.EnsureSigningKey(dbs.secretDirectory(), time.Now(), dbs.conf.Auth.GetKeyLifetime(), dbs.conf.Auth.GetKeyLeadTime()); err != nil {
+		dbs.Close()
+		return nil, fmt.Errorf("could not ensure the signing key: %w", err)
+	}
+
 	// Open the store of every live database in the catalog. A database is only added
 	// to the catalog after its store is created, so its file must exist.
 	var catalog []*metadata.Database
@@ -95,6 +113,44 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 // belong to the whole replica.
 func (dbs *Databases) System() *Store {
 	return dbs.system
+}
+
+// SigningKey returns the key that this replica signs tokens with at now: the key of this
+// replica that is valid at now and has the latest not before time, with its seed read
+// from the secret directory. Keys of other replicas are not used, since their seeds are
+// not held here. ErrNoSigningKeys is returned if no key of this replica is valid, which
+// does not happen while the replica is running because OpenDatabases ensures one.
+func (dbs *Databases) SigningKey(now time.Time) (key *sign.Key, err error) {
+	var list []*sign.Key
+	if list, err = dbs.system.SigningKeys(); err != nil {
+		return nil, err
+	}
+
+	// This scans every key. An index by replica and expiry would find the key directly
+	// (see sc-42419).
+	for _, candidate := range list {
+		if candidate.Replica != dbs.conf.PID || !candidate.Valid(now) {
+			continue
+		}
+		if key == nil || candidate.NotBefore.After(key.NotBefore) {
+			key = candidate
+		}
+	}
+
+	if key == nil {
+		return nil, ErrNoSigningKeys
+	}
+
+	if err = key.ReadSeed(dbs.secretDirectory()); err != nil {
+		return nil, fmt.Errorf("could not read the seed of signing key %s: %w", key.ID, err)
+	}
+	return key, nil
+}
+
+// The directory that holds the seeds of the signing keys of this replica. The seeds are
+// kept beside the system database, which is not replicated, rather than in the store.
+func (dbs *Databases) secretDirectory() string {
+	return filepath.Join(dbs.databaseDir(metadata.SystemDatabase), "secret")
 }
 
 // Get returns the store of the database with the name, which is matched by its

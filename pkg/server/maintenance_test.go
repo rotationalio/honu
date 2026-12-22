@@ -41,6 +41,7 @@ func TestMaintenance(t *testing.T) {
 			req, err := http.NewRequest(tc.method, srv.URL()+tc.path, nil)
 			require.NoError(t, err, "could not create the request")
 			req.Header.Set("Accept", tc.accept)
+			authorize(t, srv, req)
 
 			rep, err := http.DefaultClient.Do(req)
 			require.NoError(t, err, "expected the server to respond in maintenance mode")

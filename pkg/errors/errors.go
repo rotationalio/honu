@@ -84,7 +84,10 @@ var (
 
 // Access control errors
 var (
-	ErrAccessDenied = Status(http.StatusForbidden, "permission denied")
+	ErrAccessDenied       = Status(http.StatusForbidden, "permission denied")
+	ErrInvalidCredentials = Status(http.StatusUnauthorized, "invalid username or password")
+	ErrNotAuthenticated   = Status(http.StatusUnauthorized, "a valid bearer token is required to use this resource")
+	ErrAuthBusy           = Status(http.StatusServiceUnavailable, "too many authentication requests are in progress, try again")
 )
 
 // Iteration Errors

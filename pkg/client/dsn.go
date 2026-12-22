@@ -14,10 +14,15 @@ import (
 //	honu[+driver]://[username[:password]@]host[:port][/db][?option=value&...]
 //
 // The provider is case-insensitive, and honudb is an alias of honu (see dsn.DSN.IsProvider).
-// The port defaults to 3264, the default port of the Honu server. The username,
-// password, database, and driver are reserved for later use (authentication is added in
-// sc-42038); a DSN with a driver is rejected so that drivers can be added without
-// changing the meaning of an existing DSN.
+// The port defaults to 3264, the default port of the Honu server. The username and
+// password authenticate the client with the replica: the client exchanges them for a
+// token on its first request and refreshes the token as it expires (see authTransport).
+// A DSN without a username sends no credentials. Credentials are sent in cleartext unless
+// the connection uses TLS, and the default tlsmode, prefer, does not require TLS, so a DSN
+// with a password should set tlsmode to verify or mutual (see the Authentication section
+// of the client documentation). The driver is reserved for later use;
+// a DSN with a driver is rejected so that drivers can be added without changing the
+// meaning of an existing DSN.
 //
 // The tlsmode option (see TLSMode) configures TLS, and defaults to prefer. The
 // tlschain, tlscert, tlskey, and tlscacert options locate the certificates of the

@@ -450,6 +450,7 @@ func TestStreamHTTP2(t *testing.T) {
 				req, err := http.NewRequest(http.MethodGet, srv.URL()+clctPath+"/herons/obj", nil)
 				require.NoError(t, err, "could not create the request")
 				req.Header.Set("Accept", "application/honu+lani")
+				authorize(t, srv, req)
 
 				rep, err := client.Do(req)
 				require.NoError(t, err, "expected the stream to start")

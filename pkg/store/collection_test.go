@@ -1588,7 +1588,7 @@ func TestCollectionRetrieve(t *testing.T) {
 
 	// Returns the document that writeHistory stores for the color.
 	doc := func(color string) []byte {
-		return []byte(fmt.Sprintf(`{"color":%q}`, color))
+		return fmt.Appendf(nil, `{"color":%q}`, color)
 	}
 
 	var (
@@ -2023,7 +2023,7 @@ func writeHistory(t *testing.T, db *store.Store, collectionID ulid.ULID, history
 
 		var data []byte
 		if entry != "" {
-			data = []byte(fmt.Sprintf(`{"color":%q}`, entry))
+			data = fmt.Appendf(nil, `{"color":%q}`, entry)
 		}
 
 		err := writeObject(t, db, collectionID, func(c *store.Collection) error {

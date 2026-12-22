@@ -35,8 +35,9 @@ func TestStreamExtendsWriteDeadline(t *testing.T) {
 	clientTLS := &tls.Config{RootCAs: chain.RootPool()}
 
 	for _, srv := range []*Server{cleartext, secure} {
-		srv.addRoute("GET /test/stream", streamHandler(t, true))
-		srv.addRoute("GET /test/stream/cutoff", streamHandler(t, false))
+		// The streams test the write deadline, not authentication, so they are public.
+		srv.addPublic("GET /test/stream", streamHandler(t, true))
+		srv.addPublic("GET /test/stream/cutoff", streamHandler(t, false))
 	}
 	serve(t, cleartext)
 	serveWith(t, secure, newClient(t, clientTLS, 2))

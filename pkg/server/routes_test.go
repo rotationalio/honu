@@ -59,6 +59,7 @@ func TestUnmatchedRoutes(t *testing.T) {
 				req.Header.Set("Accept", tc.accept)
 			}
 
+			authorize(t, srv, req)
 			rep, err := http.DefaultClient.Do(req)
 			require.NoError(t, err, "expected the server to respond to an unmatched request")
 			defer rep.Body.Close()
@@ -96,7 +97,10 @@ func TestTrailingSlash(t *testing.T) {
 
 	// Without following, the redirect is permanent and keeps the query.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	rep, err = client.Get(srv.URL() + clctPath + "/?q=ducks")
+	req, err := http.NewRequest(http.MethodGet, srv.URL()+clctPath+"/?q=ducks", nil)
+	require.NoError(t, err, "could not create the request")
+	authorize(t, srv, req)
+	rep, err = client.Do(req)
 	require.NoError(t, err, "expected the server to respond to a path with a trailing slash")
 	defer rep.Body.Close()
 	require.Equal(t, http.StatusMovedPermanently, rep.StatusCode, "expected a permanent redirect for a GET request")
@@ -162,6 +166,7 @@ func TestMiddlewareObservesRequest(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(tc.method, tc.path, nil)
 			r.Header.Set("Accept", "application/json")
+			authorize(t, s, r)
 			h.ServeHTTP(w, r)
 
 			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
@@ -205,13 +210,16 @@ func TestRequestIDHeader(t *testing.T) {
 			h := tc.server.rootHandler()
 
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			authorize(t, tc.server, r)
+			h.ServeHTTP(w, r)
 			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
 			_, err := ulid.Parse(w.Header().Get(tracing.RequestIDHeader))
 			require.NoError(t, err, "expected a generated request ID when the client sends none")
 
 			w = httptest.NewRecorder()
-			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r = httptest.NewRequest(tc.method, tc.path, nil)
+			authorize(t, tc.server, r)
 			r.Header.Set(tracing.RequestIDHeader, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3")
 			h.ServeHTTP(w, r)
 			require.Equal(t, "01KC5Q4ZJ2Y3M9N8P7R6S5T4V3", w.Header().Get(tracing.RequestIDHeader), "expected the client's request ID to be sent back")
@@ -255,7 +263,9 @@ func TestAccessLogOneLinePerRequest(t *testing.T) {
 			logs := captureLogs(t)
 
 			w := httptest.NewRecorder()
-			tc.server.rootHandler().ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			authorize(t, tc.server, r)
+			tc.server.rootHandler().ServeHTTP(w, r)
 			require.Equal(t, tc.status, w.Code, "the response should have the expected status code")
 
 			var lines []map[string]any

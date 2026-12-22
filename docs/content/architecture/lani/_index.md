@@ -456,6 +456,24 @@ These types are sent in request and reply bodies. A reply in lani is the frame o
 | --- | --- | --- | --- |
 | 1 | Version | `version` | string, the version to restore in the form `PID.VID` |
 
+### AuthenticateRequest
+
+`AuthenticateRequest` is the body of a request for a token. It is sent to the authenticate routes as JSON, MessagePack, or lani.
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | Username | `username` | string |
+| 2 | Password | `password` | string |
+
+### AuthenticateReply
+
+`AuthenticateReply` is the token issued to a user who authenticated, and the time that the token expires.
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | Token | `token` | string, the compact signed token |
+| 2 | Expires | `expires` | time, the expiry in nanoseconds since the Unix epoch |
+
 ### StreamStatus
 
 `StreamStatus` is the last frame of an [object stream](#object-streams).
