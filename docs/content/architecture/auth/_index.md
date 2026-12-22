@@ -13,7 +13,7 @@ When a replica boots and the users collection is empty, it creates the admin use
 
 ## Signing keys
 
-Each replica signs its tokens with its own [`ML-DSA-44`](https://quantumsequrity.com/blog/ml-dsa-44-deep-dive) signing key. A signing key record in the `keys` collection of the `honu` system database holds the key's ID, the replica that created it, its algorithm, its public key, and its `NotBefore` and `NotAfter` times. The 32-byte private seed is written to a file in the replica's data directory with mode `0600`, and it is never replicated. Other replicas use only the public key to verify the tokens of the replica that created it.
+Each replica signs its tokens with its own [`ML-DSA-44`](https://quantumsequrity.com/blog/ml-dsa-44-deep-dive) signing key. A signing key record in the `signing` collection of the `honu` system database holds the key's ID, the replica that created it, its algorithm, its public key, and its `NotBefore` and `NotAfter` times. The collection also indexes the keys by replica and expiry, so a replica finds its current key without reading every key. The 32-byte private seed is written to a file in the replica's data directory with mode `0600`, and it is never replicated. Other replicas use only the public key to verify the tokens of the replica that created it.
 
 A replica with no valid key creates one that is valid immediately. Before its current key comes within `HONU_AUTH_KEY_LEAD_TIME` of expiring, the replica creates the next key, valid from the expiry of the current key, so that the new record replicates before it is needed. Keys last `HONU_AUTH_KEY_LIFETIME`, which defaults to 16 days.
 
