@@ -161,18 +161,10 @@ func (s *Store) newSigningKey(secretDir string, notBefore time.Time, lifetime ti
 	return s.createSigningKey(key)
 }
 
-// Stores the record of the signing key in the SystemSigning collection.
-func (s *Store) createSigningKey(key *sign.Key) (err error) {
-	if s.conf.ReadOnly {
-		return errors.ErrReadOnlyDB
-	}
-
-	var tx *bbolt.Tx
-	if tx, err = s.begin(true); err != nil {
-		return fmt.Errorf("could not begin transaction: %w", err)
-	}
-	defer tx.Rollback()
-
+// putSigningKey stores the record of the signing key in the SystemSigning collection and
+// its entry in the index, in the transaction. Every write of a signing key goes through
+// it, so the index holds an entry for every record.
+func putSigningKey(tx *bbolt.Tx, key *sign.Key) (err error) {
 	bkt := tx.Bucket(SystemSigning[:])
 	if bkt == nil {
 		return ErrNoSigningKeys
@@ -185,6 +177,35 @@ func (s *Store) createSigningKey(key *sign.Key) (err error) {
 
 	if err = bkt.Put(keys.New(key.ID, &key.Version.Scalar), data); err != nil {
 		return fmt.Errorf("could not store signing key %s: %w", key.ID, err)
+	}
+
+	var index *bbolt.Bucket
+	if index, err = bkt.CreateBucketIfNotExists(SystemSigningIndex[:]); err != nil {
+		return fmt.Errorf("could not create the signing key index: %w", err)
+	}
+
+	signingIndexKey, _ := key.Keys(nil)
+	if err = index.Put(signingIndexKey[0], key.ID[:]); err != nil {
+		return fmt.Errorf("could not index signing key %s: %w", key.ID, err)
+	}
+	return nil
+}
+
+// Stores the record of the signing key and its index entry in the SystemSigning
+// collection, in one transaction.
+func (s *Store) createSigningKey(key *sign.Key) (err error) {
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err = putSigningKey(tx, key); err != nil {
+		return err
 	}
 
 	if err = tx.Commit(); err != nil {
