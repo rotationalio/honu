@@ -66,7 +66,7 @@ go test -race ./...
 If you change how a type is encoded in lani, or add a vector, regenerate the [lani golden test vectors](https://honudb.dev/architecture/lani/golden-vectors/), which clients in other languages use to test their encoders; a test fails if the checked-in archive is out of date:
 
 ```
-go run ./cmd/lani golden -o docs/static/lani/golden.zip
+go run ./cmd/golden -format lani
 ```
 
 ### Work on the documentation
@@ -91,7 +91,7 @@ To update Hextra, run `hugo mod get -u github.com/imfing/hextra` and then `hugo 
 | Path | Contents |
 | ---- | -------- |
 | `cmd/honudb` | The `honudb` command, which runs a replica (`serve`) and prints its configuration (`config`) |
-| `cmd/lani` | The `lani` command, which generates the lani golden test vectors (`golden`) |
+| `cmd/golden` | Generates the golden test vectors that clients in other languages test their encodings against |
 | `pkg/server` | The HTTP/2 REST API: routes, handlers, streamed lists, and TLS; `handler`, `middleware`, `render`, and `response` hold its building blocks |
 | `pkg/store` | The storage engine on bbolt: collections, objects, and their versions; `iterator`, `keys`, `lamport`, `object`, and `options` hold its parts |
 | `pkg/api/v1` | The types that the server and client send over the wire |

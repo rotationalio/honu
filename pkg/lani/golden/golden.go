@@ -4,7 +4,7 @@ and a manifest that describes them, so that clients in other languages can check
 they encode and decode lani exactly as Honu does. The archive is published on the
 documentation site at https://honudb.dev/lani/golden.zip and is regenerated with:
 
-	go run ./cmd/lani golden -o docs/static/lani/golden.zip
+	go run ./cmd/golden -format lani
 
 The contents of the archive are deterministic: the same vectors always produce the same
 files, in the same order, with the same bytes. Only the zip headers, such as the time

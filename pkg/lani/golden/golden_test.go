@@ -19,7 +19,7 @@ import (
 // The archive that is checked in and published on the documentation site.
 var published = filepath.Join("..", "..", "..", "docs", "static", "lani", "golden.zip")
 
-const regenerate = "regenerate the archive with: go run ./cmd/lani golden -o docs/static/lani/golden.zip"
+const regenerate = "regenerate the archive with: go run ./cmd/golden -format lani"
 
 // Reads the manifest and the vector files of an archive, checking that the files
 // are in the order of the manifest.

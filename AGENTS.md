@@ -21,7 +21,7 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
 - Spellcheck: `cspell`, or `npx cspell <files>` to check only the files you changed
   (a full run reports words that are already in the repository).
 - Hugo build (run from `docs/`): `cd docs && hugo --gc --minify --panicOnWarning --renderToMemory`
-- Lani golden vectors: `go run ./cmd/lani golden -o docs/static/lani/golden.zip`
+- Golden vectors: `go run ./cmd/golden` (add `-format lani` to write one format)
 
 ## Go Conventions
 
