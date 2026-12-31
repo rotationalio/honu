@@ -16,7 +16,7 @@ func TestRegionsEncoding(t *testing.T) {
 	testCases := []struct {
 		name     string
 		regions  region.Regions
-		expected region.Regions
+		expected []region.Region
 	}{
 		{"Nil", nil, nil},
 		{"Empty", region.Regions{}, nil},

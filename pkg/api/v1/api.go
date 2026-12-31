@@ -42,7 +42,7 @@ const (
 type Reply struct {
 	Success     bool        `json:"success" msg:"success"`
 	Error       string      `json:"error,omitempty" msg:"error,omitempty"`
-	ErrorDetail ErrorDetail `json:"errors,omitempty" msg:"errors,omitempty"`
+	ErrorDetail ErrorDetail `json:"errors,omitempty" msg:"errors,omitzero"`
 }
 
 // Size returns the number of bytes that Encode writes for the reply.
@@ -175,6 +175,12 @@ func (s *StatusReply) Decode(d *lani.Decoder) (err error) {
 //===========================================================================
 
 type ErrorDetail []*DetailError
+
+// IsZero reports whether there are no detail errors. msgp calls it for fields tagged
+// omitzero, so that an empty list is omitted, as it is in JSON.
+func (e ErrorDetail) IsZero() bool {
+	return len(e) == 0
+}
 
 type DetailError struct {
 	Field string `json:"field" msg:"field"`

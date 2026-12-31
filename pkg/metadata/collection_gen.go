@@ -74,57 +74,32 @@ func (z *Collection) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 		case "acl":
-			var zb0002 uint32
-			zb0002, err = dc.ReadArrayHeader()
+			err = z.ACL.DecodeMsg(dc)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
 			}
-			if cap(z.ACL) >= int(zb0002) {
-				z.ACL = (z.ACL)[:zb0002]
-			} else {
-				z.ACL = make([]*AccessControl, zb0002)
-			}
-			for za0007 := range z.ACL {
-				if dc.IsNil() {
-					err = dc.ReadNil()
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-					z.ACL[za0007] = nil
-				} else {
-					if z.ACL[za0007] == nil {
-						z.ACL[za0007] = new(AccessControl)
-					}
-					err = z.ACL[za0007].DecodeMsg(dc)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
-			}
 		case "write_regions":
-			var zb0003 uint32
-			zb0003, err = dc.ReadArrayHeader()
+			var zb0002 uint32
+			zb0002, err = dc.ReadArrayHeader()
 			if err != nil {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
 			}
-			if cap(z.WriteRegions) >= int(zb0003) {
-				z.WriteRegions = (z.WriteRegions)[:zb0003]
+			if cap(z.WriteRegions) >= int(zb0002) {
+				z.WriteRegions = (z.WriteRegions)[:zb0002]
 			} else {
-				z.WriteRegions = make([]region.Region, zb0003)
+				z.WriteRegions = make(RegionList, zb0002)
 			}
-			for za0008 := range z.WriteRegions {
+			for za0007 := range z.WriteRegions {
 				{
-					var zb0004 uint32
-					zb0004, err = dc.ReadUint32()
+					var zb0003 uint32
+					zb0003, err = dc.ReadUint32()
 					if err != nil {
-						err = msgp.WrapError(err, "WriteRegions", za0008)
+						err = msgp.WrapError(err, "WriteRegions", za0007)
 						return
 					}
-					z.WriteRegions[za0008] = region.Region(zb0004)
+					z.WriteRegions[za0007] = region.Region(zb0003)
 				}
 			}
 		case "publisher":
@@ -206,35 +181,10 @@ func (z *Collection) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 		case "indexes":
-			var zb0005 uint32
-			zb0005, err = dc.ReadArrayHeader()
+			err = z.Indexes.DecodeMsg(dc)
 			if err != nil {
 				err = msgp.WrapError(err, "Indexes")
 				return
-			}
-			if cap(z.Indexes) >= int(zb0005) {
-				z.Indexes = (z.Indexes)[:zb0005]
-			} else {
-				z.Indexes = make([]*Index, zb0005)
-			}
-			for za0009 := range z.Indexes {
-				if dc.IsNil() {
-					err = dc.ReadNil()
-					if err != nil {
-						err = msgp.WrapError(err, "Indexes", za0009)
-						return
-					}
-					z.Indexes[za0009] = nil
-				} else {
-					if z.Indexes[za0009] == nil {
-						z.Indexes[za0009] = new(Index)
-					}
-					err = z.Indexes[za0009].DecodeMsg(dc)
-					if err != nil {
-						err = msgp.WrapError(err, "Indexes", za0009)
-						return
-					}
-				}
 			}
 		case "created":
 			z.Created, err = dc.ReadTimeUTC()
@@ -269,11 +219,11 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x20
 	}
-	if z.ACL == nil {
+	if z.ACL.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x40
 	}
-	if z.WriteRegions == nil {
+	if z.WriteRegions.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x80
 	}
@@ -297,7 +247,7 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x1000
 	}
-	if z.Indexes == nil {
+	if z.Indexes.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x2000
 	}
@@ -392,24 +342,10 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteArrayHeader(uint32(len(z.ACL)))
+			err = z.ACL.EncodeMsg(en)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
-			}
-			for za0007 := range z.ACL {
-				if z.ACL[za0007] == nil {
-					err = en.WriteNil()
-					if err != nil {
-						return
-					}
-				} else {
-					err = z.ACL[za0007].EncodeMsg(en)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
 			}
 		}
 		if (zb0001Mask & 0x80) == 0 { // if not omitted
@@ -423,10 +359,10 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
 			}
-			for za0008 := range z.WriteRegions {
-				err = en.WriteUint32(uint32(z.WriteRegions[za0008]))
+			for za0007 := range z.WriteRegions {
+				err = en.WriteUint32(uint32(z.WriteRegions[za0007]))
 				if err != nil {
-					err = msgp.WrapError(err, "WriteRegions", za0008)
+					err = msgp.WrapError(err, "WriteRegions", za0007)
 					return
 				}
 			}
@@ -525,24 +461,10 @@ func (z *Collection) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteArrayHeader(uint32(len(z.Indexes)))
+			err = z.Indexes.EncodeMsg(en)
 			if err != nil {
 				err = msgp.WrapError(err, "Indexes")
 				return
-			}
-			for za0009 := range z.Indexes {
-				if z.Indexes[za0009] == nil {
-					err = en.WriteNil()
-					if err != nil {
-						return
-					}
-				} else {
-					err = z.Indexes[za0009].EncodeMsg(en)
-					if err != nil {
-						err = msgp.WrapError(err, "Indexes", za0009)
-						return
-					}
-				}
 			}
 		}
 		if (zb0001Mask & 0x4000) == 0 { // if not omitted
@@ -584,11 +506,11 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 		zb0001Len--
 		zb0001Mask |= 0x20
 	}
-	if z.ACL == nil {
+	if z.ACL.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x40
 	}
-	if z.WriteRegions == nil {
+	if z.WriteRegions.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x80
 	}
@@ -612,7 +534,7 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 		zb0001Len--
 		zb0001Mask |= 0x1000
 	}
-	if z.Indexes == nil {
+	if z.Indexes.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x2000
 	}
@@ -660,25 +582,18 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 		if (zb0001Mask & 0x40) == 0 { // if not omitted
 			// string "acl"
 			o = append(o, 0xa3, 0x61, 0x63, 0x6c)
-			o = msgp.AppendArrayHeader(o, uint32(len(z.ACL)))
-			for za0007 := range z.ACL {
-				if z.ACL[za0007] == nil {
-					o = msgp.AppendNil(o)
-				} else {
-					o, err = z.ACL[za0007].MarshalMsg(o)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
+			o, err = z.ACL.MarshalMsg(o)
+			if err != nil {
+				err = msgp.WrapError(err, "ACL")
+				return
 			}
 		}
 		if (zb0001Mask & 0x80) == 0 { // if not omitted
 			// string "write_regions"
 			o = append(o, 0xad, 0x77, 0x72, 0x69, 0x74, 0x65, 0x5f, 0x72, 0x65, 0x67, 0x69, 0x6f, 0x6e, 0x73)
 			o = msgp.AppendArrayHeader(o, uint32(len(z.WriteRegions)))
-			for za0008 := range z.WriteRegions {
-				o = msgp.AppendUint32(o, uint32(z.WriteRegions[za0008]))
+			for za0007 := range z.WriteRegions {
+				o = msgp.AppendUint32(o, uint32(z.WriteRegions[za0007]))
 			}
 		}
 		if (zb0001Mask & 0x100) == 0 { // if not omitted
@@ -741,17 +656,10 @@ func (z *Collection) MarshalMsg(b []byte) (o []byte, err error) {
 		if (zb0001Mask & 0x2000) == 0 { // if not omitted
 			// string "indexes"
 			o = append(o, 0xa7, 0x69, 0x6e, 0x64, 0x65, 0x78, 0x65, 0x73)
-			o = msgp.AppendArrayHeader(o, uint32(len(z.Indexes)))
-			for za0009 := range z.Indexes {
-				if z.Indexes[za0009] == nil {
-					o = msgp.AppendNil(o)
-				} else {
-					o, err = z.Indexes[za0009].MarshalMsg(o)
-					if err != nil {
-						err = msgp.WrapError(err, "Indexes", za0009)
-						return
-					}
-				}
+			o, err = z.Indexes.MarshalMsg(o)
+			if err != nil {
+				err = msgp.WrapError(err, "Indexes")
+				return
 			}
 		}
 		if (zb0001Mask & 0x4000) == 0 { // if not omitted
@@ -834,56 +742,32 @@ func (z *Collection) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				return
 			}
 		case "acl":
-			var zb0002 uint32
-			zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			bts, err = z.ACL.UnmarshalMsg(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
 			}
-			if cap(z.ACL) >= int(zb0002) {
-				z.ACL = (z.ACL)[:zb0002]
-			} else {
-				z.ACL = make([]*AccessControl, zb0002)
-			}
-			for za0007 := range z.ACL {
-				if msgp.IsNil(bts) {
-					bts, err = msgp.ReadNilBytes(bts)
-					if err != nil {
-						return
-					}
-					z.ACL[za0007] = nil
-				} else {
-					if z.ACL[za0007] == nil {
-						z.ACL[za0007] = new(AccessControl)
-					}
-					bts, err = z.ACL[za0007].UnmarshalMsg(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
-			}
 		case "write_regions":
-			var zb0003 uint32
-			zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			var zb0002 uint32
+			zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
 			}
-			if cap(z.WriteRegions) >= int(zb0003) {
-				z.WriteRegions = (z.WriteRegions)[:zb0003]
+			if cap(z.WriteRegions) >= int(zb0002) {
+				z.WriteRegions = (z.WriteRegions)[:zb0002]
 			} else {
-				z.WriteRegions = make([]region.Region, zb0003)
+				z.WriteRegions = make(RegionList, zb0002)
 			}
-			for za0008 := range z.WriteRegions {
+			for za0007 := range z.WriteRegions {
 				{
-					var zb0004 uint32
-					zb0004, bts, err = msgp.ReadUint32Bytes(bts)
+					var zb0003 uint32
+					zb0003, bts, err = msgp.ReadUint32Bytes(bts)
 					if err != nil {
-						err = msgp.WrapError(err, "WriteRegions", za0008)
+						err = msgp.WrapError(err, "WriteRegions", za0007)
 						return
 					}
-					z.WriteRegions[za0008] = region.Region(zb0004)
+					z.WriteRegions[za0007] = region.Region(zb0003)
 				}
 			}
 		case "publisher":
@@ -961,34 +845,10 @@ func (z *Collection) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				return
 			}
 		case "indexes":
-			var zb0005 uint32
-			zb0005, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			bts, err = z.Indexes.UnmarshalMsg(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Indexes")
 				return
-			}
-			if cap(z.Indexes) >= int(zb0005) {
-				z.Indexes = (z.Indexes)[:zb0005]
-			} else {
-				z.Indexes = make([]*Index, zb0005)
-			}
-			for za0009 := range z.Indexes {
-				if msgp.IsNil(bts) {
-					bts, err = msgp.ReadNilBytes(bts)
-					if err != nil {
-						return
-					}
-					z.Indexes[za0009] = nil
-				} else {
-					if z.Indexes[za0009] == nil {
-						z.Indexes[za0009] = new(Index)
-					}
-					bts, err = z.Indexes[za0009].UnmarshalMsg(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "Indexes", za0009)
-						return
-					}
-				}
 			}
 		case "created":
 			z.Created, bts, err = msgp.ReadTimeUTCBytes(bts)
@@ -1022,15 +882,7 @@ func (z *Collection) Msgsize() (s int) {
 	} else {
 		s += z.Version.Msgsize()
 	}
-	s += 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size + 4 + msgp.ArrayHeaderSize
-	for za0007 := range z.ACL {
-		if z.ACL[za0007] == nil {
-			s += msgp.NilSize
-		} else {
-			s += z.ACL[za0007].Msgsize()
-		}
-	}
-	s += 14 + msgp.ArrayHeaderSize + (len(z.WriteRegions) * (msgp.Uint32Size)) + 10
+	s += 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size + 4 + z.ACL.Msgsize() + 14 + msgp.ArrayHeaderSize + (len(z.WriteRegions) * (msgp.Uint32Size)) + 10
 	if z.Publisher == nil {
 		s += msgp.NilSize
 	} else {
@@ -1054,14 +906,94 @@ func (z *Collection) Msgsize() (s int) {
 	} else {
 		s += z.Compression.Msgsize()
 	}
-	s += 6 + msgp.Uint8Size + 8 + msgp.ArrayHeaderSize
-	for za0009 := range z.Indexes {
-		if z.Indexes[za0009] == nil {
-			s += msgp.NilSize
-		} else {
-			s += z.Indexes[za0009].Msgsize()
+	s += 6 + msgp.Uint8Size + 8 + z.Indexes.Msgsize() + 8 + msgp.TimeSize + 9 + msgp.TimeSize
+	return
+}
+
+// DecodeMsg implements msgp.Decodable
+func (z *RegionList) DecodeMsg(dc *msgp.Reader) (err error) {
+	var zb0002 uint32
+	zb0002, err = dc.ReadArrayHeader()
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if cap((*z)) >= int(zb0002) {
+		(*z) = (*z)[:zb0002]
+	} else {
+		(*z) = make(RegionList, zb0002)
+	}
+	for zb0001 := range *z {
+		{
+			var zb0003 uint32
+			zb0003, err = dc.ReadUint32()
+			if err != nil {
+				err = msgp.WrapError(err, zb0001)
+				return
+			}
+			(*z)[zb0001] = region.Region(zb0003)
 		}
 	}
-	s += 8 + msgp.TimeSize + 9 + msgp.TimeSize
+	return
+}
+
+// EncodeMsg implements msgp.Encodable
+func (z RegionList) EncodeMsg(en *msgp.Writer) (err error) {
+	err = en.WriteArrayHeader(uint32(len(z)))
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	for zb0004 := range z {
+		err = en.WriteUint32(uint32(z[zb0004]))
+		if err != nil {
+			err = msgp.WrapError(err, zb0004)
+			return
+		}
+	}
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z RegionList) MarshalMsg(b []byte) (o []byte, err error) {
+	o = msgp.Require(b, z.Msgsize())
+	o = msgp.AppendArrayHeader(o, uint32(len(z)))
+	for zb0004 := range z {
+		o = msgp.AppendUint32(o, uint32(z[zb0004]))
+	}
+	return
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *RegionList) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	var zb0002 uint32
+	zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if cap((*z)) >= int(zb0002) {
+		(*z) = (*z)[:zb0002]
+	} else {
+		(*z) = make(RegionList, zb0002)
+	}
+	for zb0001 := range *z {
+		{
+			var zb0003 uint32
+			zb0003, bts, err = msgp.ReadUint32Bytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, zb0001)
+				return
+			}
+			(*z)[zb0001] = region.Region(zb0003)
+		}
+	}
+	o = bts
+	return
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z RegionList) Msgsize() (s int) {
+	s = msgp.ArrayHeaderSize + (len(z) * (msgp.Uint32Size))
 	return
 }

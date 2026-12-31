@@ -7,6 +7,58 @@ import (
 )
 
 // DecodeMsg implements msgp.Decodable
+func (z *Bytes) DecodeMsg(dc *msgp.Reader) (err error) {
+	{
+		var zb0001 []byte
+		zb0001, err = dc.ReadBytes([]byte((*z)))
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+		(*z) = Bytes(zb0001)
+	}
+	return
+}
+
+// EncodeMsg implements msgp.Encodable
+func (z Bytes) EncodeMsg(en *msgp.Writer) (err error) {
+	err = en.WriteBytes([]byte(z))
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z Bytes) MarshalMsg(b []byte) (o []byte, err error) {
+	o = msgp.Require(b, z.Msgsize())
+	o = msgp.AppendBytes(o, []byte(z))
+	return
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *Bytes) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	{
+		var zb0001 []byte
+		zb0001, bts, err = msgp.ReadBytesBytes(bts, []byte((*z)))
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+		(*z) = Bytes(zb0001)
+	}
+	o = bts
+	return
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z Bytes) Msgsize() (s int) {
+	s = msgp.BytesPrefixSize + len([]byte(z))
+	return
+}
+
+// DecodeMsg implements msgp.Decodable
 func (z *Encryption) DecodeMsg(dc *msgp.Reader) (err error) {
 	var field []byte
 	_ = field
@@ -31,52 +83,64 @@ func (z *Encryption) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 		case "encryption_key":
-			z.EncryptionKey, err = dc.ReadBytes(z.EncryptionKey)
-			if err != nil {
-				err = msgp.WrapError(err, "EncryptionKey")
-				return
+			{
+				var zb0002 []byte
+				zb0002, err = dc.ReadBytes([]byte(z.EncryptionKey))
+				if err != nil {
+					err = msgp.WrapError(err, "EncryptionKey")
+					return
+				}
+				z.EncryptionKey = Bytes(zb0002)
 			}
 		case "hmac_secret":
-			z.HMACSecret, err = dc.ReadBytes(z.HMACSecret)
-			if err != nil {
-				err = msgp.WrapError(err, "HMACSecret")
-				return
+			{
+				var zb0003 []byte
+				zb0003, err = dc.ReadBytes([]byte(z.HMACSecret))
+				if err != nil {
+					err = msgp.WrapError(err, "HMACSecret")
+					return
+				}
+				z.HMACSecret = Bytes(zb0003)
 			}
 		case "signature":
-			z.Signature, err = dc.ReadBytes(z.Signature)
-			if err != nil {
-				err = msgp.WrapError(err, "Signature")
-				return
+			{
+				var zb0004 []byte
+				zb0004, err = dc.ReadBytes([]byte(z.Signature))
+				if err != nil {
+					err = msgp.WrapError(err, "Signature")
+					return
+				}
+				z.Signature = Bytes(zb0004)
 			}
 		case "sealing_algorithm":
 			{
-				var zb0002 uint8
-				zb0002, err = dc.ReadUint8()
+				var zb0005 uint8
+				zb0005, err = dc.ReadUint8()
 				if err != nil {
 					err = msgp.WrapError(err, "SealingAlgorithm")
 					return
 				}
-				z.SealingAlgorithm = EncryptionAlgorithm(zb0002)
+				z.SealingAlgorithm = EncryptionAlgorithm(zb0005)
 			}
 		case "encryption_algorithm":
 			{
-				var zb0003 uint8
-				zb0003, err = dc.ReadUint8()
+				var zb0006 uint8
+				zb0006, err = dc.ReadUint8()
 				if err != nil {
 					err = msgp.WrapError(err, "EncryptionAlgorithm")
 					return
 				}
-				z.EncryptionAlgorithm = EncryptionAlgorithm(zb0003)
+				z.EncryptionAlgorithm = EncryptionAlgorithm(zb0006)
 			}
 		case "signature_algorithm":
 			{
-				var zb0004 uint8
-				zb0004, err = dc.ReadUint8()
+				var zb0007 uint8
+				zb0007, err = dc.ReadUint8()
 				if err != nil {
 					err = msgp.WrapError(err, "SignatureAlgorithm")
 					return
 				}
-				z.SignatureAlgorithm = EncryptionAlgorithm(zb0004)
+				z.SignatureAlgorithm = EncryptionAlgorithm(zb0007)
 			}
 		default:
 			err = dc.Skip()
@@ -99,15 +163,15 @@ func (z *Encryption) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x1
 	}
-	if z.EncryptionKey == nil {
+	if z.EncryptionKey.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x2
 	}
-	if z.HMACSecret == nil {
+	if z.HMACSecret.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x4
 	}
-	if z.Signature == nil {
+	if z.Signature.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x8
 	}
@@ -145,7 +209,7 @@ func (z *Encryption) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteBytes(z.EncryptionKey)
+			err = en.WriteBytes([]byte(z.EncryptionKey))
 			if err != nil {
 				err = msgp.WrapError(err, "EncryptionKey")
 				return
@@ -157,7 +221,7 @@ func (z *Encryption) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteBytes(z.HMACSecret)
+			err = en.WriteBytes([]byte(z.HMACSecret))
 			if err != nil {
 				err = msgp.WrapError(err, "HMACSecret")
 				return
@@ -169,7 +233,7 @@ func (z *Encryption) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteBytes(z.Signature)
+			err = en.WriteBytes([]byte(z.Signature))
 			if err != nil {
 				err = msgp.WrapError(err, "Signature")
 				return
@@ -224,15 +288,15 @@ func (z *Encryption) MarshalMsg(b []byte) (o []byte, err error) {
 		zb0001Len--
 		zb0001Mask |= 0x1
 	}
-	if z.EncryptionKey == nil {
+	if z.EncryptionKey.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x2
 	}
-	if z.HMACSecret == nil {
+	if z.HMACSecret.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x4
 	}
-	if z.Signature == nil {
+	if z.Signature.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x8
 	}
@@ -257,17 +321,17 @@ func (z *Encryption) MarshalMsg(b []byte) (o []byte, err error) {
 		if (zb0001Mask & 0x2) == 0 { // if not omitted
 			// string "encryption_key"
 			o = append(o, 0xae, 0x65, 0x6e, 0x63, 0x72, 0x79, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x6b, 0x65, 0x79)
-			o = msgp.AppendBytes(o, z.EncryptionKey)
+			o = msgp.AppendBytes(o, []byte(z.EncryptionKey))
 		}
 		if (zb0001Mask & 0x4) == 0 { // if not omitted
 			// string "hmac_secret"
 			o = append(o, 0xab, 0x68, 0x6d, 0x61, 0x63, 0x5f, 0x73, 0x65, 0x63, 0x72, 0x65, 0x74)
-			o = msgp.AppendBytes(o, z.HMACSecret)
+			o = msgp.AppendBytes(o, []byte(z.HMACSecret))
 		}
 		if (zb0001Mask & 0x8) == 0 { // if not omitted
 			// string "signature"
 			o = append(o, 0xa9, 0x73, 0x69, 0x67, 0x6e, 0x61, 0x74, 0x75, 0x72, 0x65)
-			o = msgp.AppendBytes(o, z.Signature)
+			o = msgp.AppendBytes(o, []byte(z.Signature))
 		}
 		if (zb0001Mask & 0x10) == 0 { // if not omitted
 			// string "sealing_algorithm"
@@ -311,52 +375,64 @@ func (z *Encryption) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				return
 			}
 		case "encryption_key":
-			z.EncryptionKey, bts, err = msgp.ReadBytesBytes(bts, z.EncryptionKey)
-			if err != nil {
-				err = msgp.WrapError(err, "EncryptionKey")
-				return
+			{
+				var zb0002 []byte
+				zb0002, bts, err = msgp.ReadBytesBytes(bts, []byte(z.EncryptionKey))
+				if err != nil {
+					err = msgp.WrapError(err, "EncryptionKey")
+					return
+				}
+				z.EncryptionKey = Bytes(zb0002)
 			}
 		case "hmac_secret":
-			z.HMACSecret, bts, err = msgp.ReadBytesBytes(bts, z.HMACSecret)
-			if err != nil {
-				err = msgp.WrapError(err, "HMACSecret")
-				return
+			{
+				var zb0003 []byte
+				zb0003, bts, err = msgp.ReadBytesBytes(bts, []byte(z.HMACSecret))
+				if err != nil {
+					err = msgp.WrapError(err, "HMACSecret")
+					return
+				}
+				z.HMACSecret = Bytes(zb0003)
 			}
 		case "signature":
-			z.Signature, bts, err = msgp.ReadBytesBytes(bts, z.Signature)
-			if err != nil {
-				err = msgp.WrapError(err, "Signature")
-				return
+			{
+				var zb0004 []byte
+				zb0004, bts, err = msgp.ReadBytesBytes(bts, []byte(z.Signature))
+				if err != nil {
+					err = msgp.WrapError(err, "Signature")
+					return
+				}
+				z.Signature = Bytes(zb0004)
 			}
 		case "sealing_algorithm":
 			{
-				var zb0002 uint8
-				zb0002, bts, err = msgp.ReadUint8Bytes(bts)
+				var zb0005 uint8
+				zb0005, bts, err = msgp.ReadUint8Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "SealingAlgorithm")
 					return
 				}
-				z.SealingAlgorithm = EncryptionAlgorithm(zb0002)
+				z.SealingAlgorithm = EncryptionAlgorithm(zb0005)
 			}
 		case "encryption_algorithm":
 			{
-				var zb0003 uint8
-				zb0003, bts, err = msgp.ReadUint8Bytes(bts)
+				var zb0006 uint8
+				zb0006, bts, err = msgp.ReadUint8Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "EncryptionAlgorithm")
 					return
 				}
-				z.EncryptionAlgorithm = EncryptionAlgorithm(zb0003)
+				z.EncryptionAlgorithm = EncryptionAlgorithm(zb0006)
 			}
 		case "signature_algorithm":
 			{
-				var zb0004 uint8
-				zb0004, bts, err = msgp.ReadUint8Bytes(bts)
+				var zb0007 uint8
+				zb0007, bts, err = msgp.ReadUint8Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "SignatureAlgorithm")
 					return
 				}
-				z.SignatureAlgorithm = EncryptionAlgorithm(zb0004)
+				z.SignatureAlgorithm = EncryptionAlgorithm(zb0007)
 			}
 		default:
 			bts, err = msgp.Skip(bts)
@@ -372,7 +448,7 @@ func (z *Encryption) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *Encryption) Msgsize() (s int) {
-	s = 1 + 14 + msgp.StringPrefixSize + len(z.PublicKeyID) + 15 + msgp.BytesPrefixSize + len(z.EncryptionKey) + 12 + msgp.BytesPrefixSize + len(z.HMACSecret) + 10 + msgp.BytesPrefixSize + len(z.Signature) + 18 + msgp.Uint8Size + 21 + msgp.Uint8Size + 20 + msgp.Uint8Size
+	s = 1 + 14 + msgp.StringPrefixSize + len(z.PublicKeyID) + 15 + msgp.BytesPrefixSize + len([]byte(z.EncryptionKey)) + 12 + msgp.BytesPrefixSize + len([]byte(z.HMACSecret)) + 10 + msgp.BytesPrefixSize + len([]byte(z.Signature)) + 18 + msgp.Uint8Size + 21 + msgp.Uint8Size + 20 + msgp.Uint8Size
 	return
 }
 

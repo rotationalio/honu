@@ -113,7 +113,7 @@ func TestDatabaseTombstone(t *testing.T) {
 		Group:        ulid.MakeSecure(),
 		Permissions:  0o64,
 		ACL:          []*metadata.AccessControl{{ClientID: ulid.MakeSecure(), Permissions: 1}},
-		WriteRegions: region.Regions{region.DEVELOPMENT},
+		WriteRegions: metadata.RegionList{region.DEVELOPMENT},
 		Encryption:   &metadata.Encryption{EncryptionAlgorithm: metadata.AES256_GCM},
 		Compression:  &metadata.Compression{Algorithm: metadata.ZSTD},
 		Flags:        0x01,

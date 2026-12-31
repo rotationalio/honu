@@ -450,7 +450,7 @@ func (z *Reply) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x2
 	}
-	if z.ErrorDetail == nil {
+	if z.ErrorDetail.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x4
 	}
@@ -541,7 +541,7 @@ func (z *Reply) MarshalMsg(b []byte) (o []byte, err error) {
 		zb0001Len--
 		zb0001Mask |= 0x2
 	}
-	if z.ErrorDetail == nil {
+	if z.ErrorDetail.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x4
 	}

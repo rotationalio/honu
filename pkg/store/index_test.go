@@ -50,7 +50,7 @@ func TestCreateIndex(t *testing.T) {
 
 	info, err := db.Collection("turtles")
 	require.NoError(t, err, "could not read the collection")
-	require.Equal(t, []*metadata.Index{tag, length}, info.Indexes, "the indexes must be stored in the collection metadata")
+	require.Equal(t, metadata.IndexList{tag, length}, info.Indexes, "the indexes must be stored in the collection metadata")
 	require.True(t, prev.Version.Scalar.Before(&info.Version.Scalar), "creating an index must write a new version of the collection")
 
 	create(t, db, turtles.ID, oid(6), `{"tag": "f", "length": 40}`)

@@ -26,7 +26,7 @@ const maxPreallocate = 64
 
 // Returns the number of bytes that encodeRegions writes for the list of regions: the
 // uvarint length of the list followed by the uvarint of each region code.
-func sizeRegions(regions region.Regions) (s int) {
+func sizeRegions(regions []region.Region) (s int) {
 	s = lani.SizeUvarint(uint64(len(regions)))
 	for _, r := range regions {
 		s += lani.SizeUvarint(uint64(r))
@@ -36,7 +36,7 @@ func sizeRegions(regions region.Regions) (s int) {
 
 // Encodes a list of regions as its length followed by the code of each region. The
 // region package does not depend on lani, so the list encoding is defined here.
-func encodeRegions(e *lani.Encoder, regions region.Regions) (n int, err error) {
+func encodeRegions(e *lani.Encoder, regions []region.Region) (n int, err error) {
 	var m int
 	if m, err = e.EncodeUint64(uint64(len(regions))); err != nil {
 		return n + m, err
@@ -55,7 +55,7 @@ func encodeRegions(e *lani.Encoder, regions region.Regions) (n int, err error) {
 // Decodes a list of regions written by encodeRegions. An empty list is decoded as nil
 // so that a nil list round trips. Region codes are not validated so that a replica
 // can store regions that were added in a newer version of the region package.
-func decodeRegions(d *lani.Decoder) (regions region.Regions, err error) {
+func decodeRegions(d *lani.Decoder) (regions []region.Region, err error) {
 	var length uint64
 	if length, err = d.DecodeUint64(); err != nil {
 		return nil, err

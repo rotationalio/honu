@@ -7,6 +7,7 @@ import (
 )
 
 //go:generate msgp
+//msgp:timezone utc
 
 var (
 	_ lani.Encodable = (*AuthenticateRequest)(nil)

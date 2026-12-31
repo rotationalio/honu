@@ -31,19 +31,19 @@ const SystemDatabase = "honu"
 // version is compared by replication and is the ETag of the database; the created and
 // modified times are for people to read.
 type Database struct {
-	ID           ulid.ULID        `json:"id" msg:"id"`
-	Name         string           `json:"name" msg:"name"`
-	Version      *Version         `json:"version" msg:"version"`
-	Owner        ulid.ULID        `json:"owner" msg:"owner"`
-	Group        ulid.ULID        `json:"group" msg:"group"`
-	Permissions  uint8            `json:"permissions,omitempty" msg:"permissions,omitempty"`
-	ACL          []*AccessControl `json:"acl,omitempty" msg:"acl,omitempty"`
-	WriteRegions []region.Region  `json:"write_regions,omitempty" msg:"write_regions,omitempty"`
-	Encryption   *Encryption      `json:"encryption,omitempty" msg:"encryption,omitempty"`
-	Compression  *Compression     `json:"compression,omitempty" msg:"compression,omitempty"`
-	Flags        uint8            `json:"flags,omitempty" msg:"flags,omitempty"`
-	Created      time.Time        `json:"created,omitzero" msg:"created,omitzero"`
-	Modified     time.Time        `json:"modified,omitzero" msg:"modified,omitzero"`
+	ID           ulid.ULID    `json:"id" msg:"id"`
+	Name         string       `json:"name" msg:"name"`
+	Version      *Version     `json:"version" msg:"version"`
+	Owner        ulid.ULID    `json:"owner" msg:"owner"`
+	Group        ulid.ULID    `json:"group" msg:"group"`
+	Permissions  uint8        `json:"permissions,omitempty" msg:"permissions,omitempty"`
+	ACL          AccessList   `json:"acl,omitempty" msg:"acl,omitzero"`
+	WriteRegions RegionList   `json:"write_regions,omitempty" msg:"write_regions,omitzero"`
+	Encryption   *Encryption  `json:"encryption,omitempty" msg:"encryption,omitempty"`
+	Compression  *Compression `json:"compression,omitempty" msg:"compression,omitempty"`
+	Flags        uint8        `json:"flags,omitempty" msg:"flags,omitempty"`
+	Created      time.Time    `json:"created,omitzero" msg:"created,omitzero"`
+	Modified     time.Time    `json:"modified,omitzero" msg:"modified,omitzero"`
 }
 
 var (

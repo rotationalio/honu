@@ -16,6 +16,15 @@ import (
 // Encryption
 //===========================================================================
 
+// Bytes is binary data, such as a key or a signature.
+type Bytes []byte
+
+// IsZero reports whether there are no bytes. msgp calls it for fields tagged
+// omitzero, so that empty data is omitted, as it is in JSON.
+func (b Bytes) IsZero() bool {
+	return len(b) == 0
+}
+
 // EncryptionAlgorithm names the algorithm a client used for one of the three roles
 // of an Encryption: sealing the data key with a public key, encrypting the document
 // with the data key, or signing the document. The code of each algorithm is in the
@@ -106,9 +115,9 @@ var encryptionAlgorithmNames = map[EncryptionAlgorithm]string{
 
 type Encryption struct {
 	PublicKeyID         string              `json:"public_key_id,omitempty" msg:"public_key_id,omitempty"`
-	EncryptionKey       []byte              `json:"encryption_key,omitempty" msg:"encryption_key,omitempty"`
-	HMACSecret          []byte              `json:"hmac_secret,omitempty" msg:"hmac_secret,omitempty"`
-	Signature           []byte              `json:"signature,omitempty" msg:"signature,omitempty"`
+	EncryptionKey       Bytes               `json:"encryption_key,omitempty" msg:"encryption_key,omitzero"`
+	HMACSecret          Bytes               `json:"hmac_secret,omitempty" msg:"hmac_secret,omitzero"`
+	Signature           Bytes               `json:"signature,omitempty" msg:"signature,omitzero"`
 	SealingAlgorithm    EncryptionAlgorithm `json:"sealing_algorithm,omitempty" msg:"sealing_algorithm,omitempty"`
 	EncryptionAlgorithm EncryptionAlgorithm `json:"encryption_algorithm" msg:"encryption_algorithm"`
 	SignatureAlgorithm  EncryptionAlgorithm `json:"signature_algorithm,omitempty" msg:"signature_algorithm,omitempty"`
