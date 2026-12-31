@@ -100,6 +100,8 @@ The `Content-Type` of a request with a body selects how the server decodes it:
 | `application/msgpack` | msgpack |
 | `application/honu+lani` | lani |
 
+The [msgpack](/architecture/msgpack/) and [lani](/architecture/lani/) pages describe how each type is encoded.
+
 A request with a missing or unsupported `Content-Type` is rejected with 415. A body that is not a document is limited to 10 MiB.
 
 An object's document is different: its body is any bytes, and its `Content-Type` is stored as the object's MIME type. A document request without a valid `Content-Type` is rejected with 415. The MIME type is what the document is served as later, so it should be the document's real type, such as `text/plain` or `application/json`.

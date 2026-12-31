@@ -3,7 +3,7 @@ title: Golden Vectors
 weight: 10
 ---
 
-The golden test vectors are a zip archive of encoded values, published at [https://honudb.dev/lani/golden.zip](/lani/golden.zip). Each file in the archive holds the encoding of one value, and a manifest describes the values in JSON. To test an implementation, decode each vector's file, compare the result with the value in the manifest, and check that encoding it again gives the same bytes.
+The golden test vectors are a zip archive of encoded values, published at [https://honudb.dev/lani/golden.zip](/lani/golden.zip). Each file in the archive holds the encoding of one value, and a manifest describes the values in JSON. To test an implementation, decode each vector's file, compare the result with the value in the manifest, and check that encoding it again gives the same bytes. Honu also publishes [msgpack golden vectors](/architecture/msgpack/#golden-vectors).
 
 ### Layout
 

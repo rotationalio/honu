@@ -78,6 +78,7 @@
     "msgp",
     "msgpackable",
     "oids",
+    "omitempty",
     "omitzero",
     "Println",
     "protodelim",

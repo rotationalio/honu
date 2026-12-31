@@ -38,8 +38,11 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
   }
   ```
 - Changing a type that is encoded on the wire or on disk (in `pkg/api/v1` or
-  `pkg/metadata`) requires updating the lani spec in `docs/content/architecture/lani/`
-  and the golden vectors in `pkg/lani/golden` (then regenerate the archive).
+  `pkg/metadata`) requires updating the specs in `docs/content/architecture/lani/` and
+  `docs/content/architecture/msgpack/`, and the golden vectors in `pkg/lani/golden` and
+  `pkg/msgpack/golden` (then regenerate the archives).
+- msgpack omits the fields that JSON omits. msgp's `omitempty` only omits a nil slice,
+  so give a slice field a named type with an `IsZero` method and tag it `omitzero`.
 - Update this file when project conventions change.
 
 ### Errors
