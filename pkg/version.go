@@ -11,10 +11,10 @@ import (
 // Version component constants for the current build.
 const (
 	VersionMajor         = 0
-	VersionMinor         = 8
-	VersionPatch         = 1
+	VersionMinor         = 9
+	VersionPatch         = 0
 	VersionReleaseLevel  = "alpha"
-	VersionReleaseNumber = 5
+	VersionReleaseNumber = 6
 )
 
 // ServiceName is used for telemetry.
