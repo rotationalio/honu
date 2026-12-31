@@ -23,35 +23,46 @@ func run(args ...string) (string, error) {
 
 func TestGenerate(t *testing.T) {
 	tests := []struct {
-		name string
-		args []string
+		name    string
+		args    []string
+		written []string
+		skipped []string
 	}{
-		{"all formats", nil},
-		{"one format", []string{"-format", "lani"}},
+		{"all formats", nil, []string{"lani", "msgpack"}, nil},
+		{"lani", []string{"-format", "lani"}, []string{"lani"}, []string{"msgpack"}},
+		{"msgpack", []string{"-format", "msgpack"}, []string{"msgpack"}, []string{"lani"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			path := filepath.Join(dir, "lani", archive)
 			args := append([]string{"-o", dir}, tc.args...)
 
 			out, err := run(args...)
 			require.NoError(t, err, "the archives must be written")
-			require.Contains(t, out, "wrote "+path, "the command must say what it wrote")
-			require.FileExists(t, path, "the archive must be in the directory of its format")
+			for _, name := range tc.skipped {
+				require.NoDirExists(t, filepath.Join(dir, name), "only the requested format must be written")
+			}
 
 			// An archive with the same contents is not rewritten.
 			modified := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-			require.NoError(t, os.Chtimes(path, modified, modified), "the modification time must be set")
+			for _, name := range tc.written {
+				path := filepath.Join(dir, name, archive)
+				require.Contains(t, out, "wrote "+path, "the command must say what it wrote")
+				require.FileExists(t, path, "the archive must be in the directory of its format")
+				require.NoError(t, os.Chtimes(path, modified, modified), "the modification time must be set")
+			}
 
 			out, err = run(args...)
 			require.NoError(t, err, "the archives must be checked")
-			require.Contains(t, out, path+" is up to date", "the command must say that nothing changed")
+			for _, name := range tc.written {
+				path := filepath.Join(dir, name, archive)
+				require.Contains(t, out, path+" is up to date", "the command must say that nothing changed")
 
-			info, err := os.Stat(path)
-			require.NoError(t, err, "the archive must still exist")
-			require.True(t, info.ModTime().Equal(modified), "an unchanged archive must be left as it is")
+				info, err := os.Stat(path)
+				require.NoError(t, err, "the archive must still exist")
+				require.True(t, info.ModTime().Equal(modified), "an unchanged archive must be left as it is")
+			}
 		})
 	}
 }

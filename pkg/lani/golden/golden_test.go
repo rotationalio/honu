@@ -183,6 +183,12 @@ func TestWriteErrors(t *testing.T) {
 	}
 }
 
+func TestWriteArchiveFileCount(t *testing.T) {
+	manifest := Manifest{Format: FormatVersion, Vectors: []Entry{{Name: "a", File: "types/a.bin"}}}
+	err := WriteArchive(io.Discard, manifest, nil)
+	require.ErrorIs(t, err, ErrFileCount, "a manifest must not be written without the files that it lists")
+}
+
 // Spot checks the bytes of a few vectors against encodings worked out by hand, so
 // that the vectors are checked against the specification and not only against the
 // encoder that generates them.

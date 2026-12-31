@@ -148,6 +148,17 @@ func Write(w io.Writer, vectors []Vector) (err error) {
 		files = append(files, data)
 	}
 
+	return WriteArchive(w, manifest, files)
+}
+
+// WriteArchive writes an archive to w: the manifest first and then the contents of the
+// file of each of its vectors, where files are in the order of the vectors. It is also
+// how the golden vectors of other encodings are written.
+func WriteArchive(w io.Writer, manifest Manifest, files [][]byte) (err error) {
+	if len(files) != len(manifest.Vectors) {
+		return errors.Fmt("%w: %d files for %d vectors", ErrFileCount, len(files), len(manifest.Vectors))
+	}
+
 	var data []byte
 	if data, err = json.MarshalIndent(manifest, "", "  "); err != nil {
 		return err

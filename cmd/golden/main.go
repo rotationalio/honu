@@ -20,7 +20,8 @@ import (
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/errors"
-	"go.rtnl.ai/honu/pkg/lani/golden"
+	lani "go.rtnl.ai/honu/pkg/lani/golden"
+	msgpack "go.rtnl.ai/honu/pkg/msgpack/golden"
 
 	"github.com/urfave/cli/v2"
 )
@@ -34,7 +35,8 @@ type format struct {
 
 // Every format, in the order that their archives are written.
 var formats = []format{
-	{name: "lani", generate: golden.Generate},
+	{name: "lani", generate: lani.Generate},
+	{name: "msgpack", generate: msgpack.Generate},
 }
 
 // The name of the archive in the directory of each format.
@@ -104,7 +106,7 @@ func write(log io.Writer, f format, path string) (err error) {
 	// Regenerating the archive changes the modification times in its zip headers, so
 	// an archive whose files are unchanged is left as it is rather than rewritten.
 	if existing, err := os.ReadFile(path); err == nil {
-		if same, _ := golden.SameContents(existing, buf.Bytes()); same {
+		if same, _ := lani.SameContents(existing, buf.Bytes()); same {
 			fmt.Fprintf(log, "%s is up to date\n", path)
 			return nil
 		}
