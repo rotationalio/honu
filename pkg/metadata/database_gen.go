@@ -4,7 +4,6 @@ package metadata
 
 import (
 	"github.com/tinylib/msgp/msgp"
-	"go.rtnl.ai/x/region"
 )
 
 // DecodeMsg implements msgp.Decodable
@@ -74,58 +73,16 @@ func (z *Database) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 		case "acl":
-			var zb0002 uint32
-			zb0002, err = dc.ReadArrayHeader()
+			err = z.ACL.DecodeMsg(dc)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
 			}
-			if cap(z.ACL) >= int(zb0002) {
-				z.ACL = (z.ACL)[:zb0002]
-			} else {
-				z.ACL = make([]*AccessControl, zb0002)
-			}
-			for za0007 := range z.ACL {
-				if dc.IsNil() {
-					err = dc.ReadNil()
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-					z.ACL[za0007] = nil
-				} else {
-					if z.ACL[za0007] == nil {
-						z.ACL[za0007] = new(AccessControl)
-					}
-					err = z.ACL[za0007].DecodeMsg(dc)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
-			}
 		case "write_regions":
-			var zb0003 uint32
-			zb0003, err = dc.ReadArrayHeader()
+			err = z.WriteRegions.DecodeMsg(dc)
 			if err != nil {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
-			}
-			if cap(z.WriteRegions) >= int(zb0003) {
-				z.WriteRegions = (z.WriteRegions)[:zb0003]
-			} else {
-				z.WriteRegions = make([]region.Region, zb0003)
-			}
-			for za0008 := range z.WriteRegions {
-				{
-					var zb0004 uint32
-					zb0004, err = dc.ReadUint32()
-					if err != nil {
-						err = msgp.WrapError(err, "WriteRegions", za0008)
-						return
-					}
-					z.WriteRegions[za0008] = region.Region(zb0004)
-				}
 			}
 		case "encryption":
 			if dc.IsNil() {
@@ -202,11 +159,11 @@ func (z *Database) EncodeMsg(en *msgp.Writer) (err error) {
 		zb0001Len--
 		zb0001Mask |= 0x20
 	}
-	if z.ACL == nil {
+	if z.ACL.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x40
 	}
-	if z.WriteRegions == nil {
+	if z.WriteRegions.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x80
 	}
@@ -313,24 +270,10 @@ func (z *Database) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteArrayHeader(uint32(len(z.ACL)))
+			err = z.ACL.EncodeMsg(en)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
-			}
-			for za0007 := range z.ACL {
-				if z.ACL[za0007] == nil {
-					err = en.WriteNil()
-					if err != nil {
-						return
-					}
-				} else {
-					err = z.ACL[za0007].EncodeMsg(en)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
 			}
 		}
 		if (zb0001Mask & 0x80) == 0 { // if not omitted
@@ -339,17 +282,10 @@ func (z *Database) EncodeMsg(en *msgp.Writer) (err error) {
 			if err != nil {
 				return
 			}
-			err = en.WriteArrayHeader(uint32(len(z.WriteRegions)))
+			err = z.WriteRegions.EncodeMsg(en)
 			if err != nil {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
-			}
-			for za0008 := range z.WriteRegions {
-				err = en.WriteUint32(uint32(z.WriteRegions[za0008]))
-				if err != nil {
-					err = msgp.WrapError(err, "WriteRegions", za0008)
-					return
-				}
 			}
 		}
 		if (zb0001Mask & 0x100) == 0 { // if not omitted
@@ -441,11 +377,11 @@ func (z *Database) MarshalMsg(b []byte) (o []byte, err error) {
 		zb0001Len--
 		zb0001Mask |= 0x20
 	}
-	if z.ACL == nil {
+	if z.ACL.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x40
 	}
-	if z.WriteRegions == nil {
+	if z.WriteRegions.IsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x80
 	}
@@ -505,25 +441,19 @@ func (z *Database) MarshalMsg(b []byte) (o []byte, err error) {
 		if (zb0001Mask & 0x40) == 0 { // if not omitted
 			// string "acl"
 			o = append(o, 0xa3, 0x61, 0x63, 0x6c)
-			o = msgp.AppendArrayHeader(o, uint32(len(z.ACL)))
-			for za0007 := range z.ACL {
-				if z.ACL[za0007] == nil {
-					o = msgp.AppendNil(o)
-				} else {
-					o, err = z.ACL[za0007].MarshalMsg(o)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
+			o, err = z.ACL.MarshalMsg(o)
+			if err != nil {
+				err = msgp.WrapError(err, "ACL")
+				return
 			}
 		}
 		if (zb0001Mask & 0x80) == 0 { // if not omitted
 			// string "write_regions"
 			o = append(o, 0xad, 0x77, 0x72, 0x69, 0x74, 0x65, 0x5f, 0x72, 0x65, 0x67, 0x69, 0x6f, 0x6e, 0x73)
-			o = msgp.AppendArrayHeader(o, uint32(len(z.WriteRegions)))
-			for za0008 := range z.WriteRegions {
-				o = msgp.AppendUint32(o, uint32(z.WriteRegions[za0008]))
+			o, err = z.WriteRegions.MarshalMsg(o)
+			if err != nil {
+				err = msgp.WrapError(err, "WriteRegions")
+				return
 			}
 		}
 		if (zb0001Mask & 0x100) == 0 { // if not omitted
@@ -637,57 +567,16 @@ func (z *Database) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				return
 			}
 		case "acl":
-			var zb0002 uint32
-			zb0002, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			bts, err = z.ACL.UnmarshalMsg(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "ACL")
 				return
 			}
-			if cap(z.ACL) >= int(zb0002) {
-				z.ACL = (z.ACL)[:zb0002]
-			} else {
-				z.ACL = make([]*AccessControl, zb0002)
-			}
-			for za0007 := range z.ACL {
-				if msgp.IsNil(bts) {
-					bts, err = msgp.ReadNilBytes(bts)
-					if err != nil {
-						return
-					}
-					z.ACL[za0007] = nil
-				} else {
-					if z.ACL[za0007] == nil {
-						z.ACL[za0007] = new(AccessControl)
-					}
-					bts, err = z.ACL[za0007].UnmarshalMsg(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "ACL", za0007)
-						return
-					}
-				}
-			}
 		case "write_regions":
-			var zb0003 uint32
-			zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			bts, err = z.WriteRegions.UnmarshalMsg(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "WriteRegions")
 				return
-			}
-			if cap(z.WriteRegions) >= int(zb0003) {
-				z.WriteRegions = (z.WriteRegions)[:zb0003]
-			} else {
-				z.WriteRegions = make([]region.Region, zb0003)
-			}
-			for za0008 := range z.WriteRegions {
-				{
-					var zb0004 uint32
-					zb0004, bts, err = msgp.ReadUint32Bytes(bts)
-					if err != nil {
-						err = msgp.WrapError(err, "WriteRegions", za0008)
-						return
-					}
-					z.WriteRegions[za0008] = region.Region(zb0004)
-				}
 			}
 		case "encryption":
 			if msgp.IsNil(bts) {
@@ -761,15 +650,7 @@ func (z *Database) Msgsize() (s int) {
 	} else {
 		s += z.Version.Msgsize()
 	}
-	s += 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size + 4 + msgp.ArrayHeaderSize
-	for za0007 := range z.ACL {
-		if z.ACL[za0007] == nil {
-			s += msgp.NilSize
-		} else {
-			s += z.ACL[za0007].Msgsize()
-		}
-	}
-	s += 14 + msgp.ArrayHeaderSize + (len(z.WriteRegions) * (msgp.Uint32Size)) + 11
+	s += 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size + 4 + z.ACL.Msgsize() + 14 + z.WriteRegions.Msgsize() + 11
 	if z.Encryption == nil {
 		s += msgp.NilSize
 	} else {

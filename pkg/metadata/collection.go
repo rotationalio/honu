@@ -18,26 +18,35 @@ import (
 //msgp:replace ulid.ULID with:[16]byte
 //msgp:replace region.Region with:uint32
 
+// RegionList is a list of regions, such as the regions that something was written from.
+type RegionList []region.Region
+
+// IsZero reports whether the list is empty. msgp calls it for fields tagged omitzero,
+// so that an empty list is omitted, as it is in JSON.
+func (r RegionList) IsZero() bool {
+	return len(r) == 0
+}
+
 // Collections are subsets of the Store that allow access to related objects. Each
 // object in a collection is prefixed by the collection ID, ensuring that the objects
 // are grouped together and can be accessed efficiently.
 type Collection struct {
-	ID           ulid.ULID        `json:"id" msg:"id"`
-	Name         string           `json:"name" msg:"name"`
-	Version      *Version         `json:"version" msg:"version"`
-	Owner        ulid.ULID        `json:"owner" msg:"owner"`
-	Group        ulid.ULID        `json:"group" msg:"group"`
-	Permissions  uint8            `json:"permissions,omitempty" msg:"permissions,omitempty"`
-	ACL          []*AccessControl `json:"acl,omitempty" msg:"acl,omitempty"`
-	WriteRegions []region.Region  `json:"write_regions,omitempty" msg:"write_regions,omitempty"`
-	Publisher    *Publisher       `json:"publisher,omitempty" msg:"publisher,omitempty"`
-	Schema       *SchemaVersion   `json:"schema,omitempty" msg:"schema,omitempty"`
-	Encryption   *Encryption      `json:"encryption,omitempty" msg:"encryption,omitempty"`
-	Compression  *Compression     `json:"compression,omitempty" msg:"compression,omitempty"`
-	Flags        uint8            `json:"flags,omitempty" msg:"flags,omitempty"`
-	Indexes      []*Index         `json:"indexes,omitempty" msg:"indexes,omitempty"`
-	Created      time.Time        `json:"created,omitzero" msg:"created,omitzero"`
-	Modified     time.Time        `json:"modified,omitzero" msg:"modified,omitzero"`
+	ID           ulid.ULID      `json:"id" msg:"id"`
+	Name         string         `json:"name" msg:"name"`
+	Version      *Version       `json:"version" msg:"version"`
+	Owner        ulid.ULID      `json:"owner" msg:"owner"`
+	Group        ulid.ULID      `json:"group" msg:"group"`
+	Permissions  uint8          `json:"permissions,omitempty" msg:"permissions,omitempty"`
+	ACL          AccessList     `json:"acl,omitempty" msg:"acl,omitzero"`
+	WriteRegions RegionList     `json:"write_regions,omitempty" msg:"write_regions,omitzero"`
+	Publisher    *Publisher     `json:"publisher,omitempty" msg:"publisher,omitempty"`
+	Schema       *SchemaVersion `json:"schema,omitempty" msg:"schema,omitempty"`
+	Encryption   *Encryption    `json:"encryption,omitempty" msg:"encryption,omitempty"`
+	Compression  *Compression   `json:"compression,omitempty" msg:"compression,omitempty"`
+	Flags        uint8          `json:"flags,omitempty" msg:"flags,omitempty"`
+	Indexes      IndexList      `json:"indexes,omitempty" msg:"indexes,omitzero"`
+	Created      time.Time      `json:"created,omitzero" msg:"created,omitzero"`
+	Modified     time.Time      `json:"modified,omitzero" msg:"modified,omitzero"`
 }
 
 var (

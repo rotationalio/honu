@@ -20,6 +20,15 @@ type AccessControl struct {
 	Permissions uint8     `json:"permissions" msg:"permissions"`
 }
 
+// AccessList is a list of access control entries.
+type AccessList []*AccessControl
+
+// IsZero reports whether the list is empty. msgp calls it for fields tagged omitzero,
+// so that an empty list is omitted, as it is in JSON.
+func (a AccessList) IsZero() bool {
+	return len(a) == 0
+}
+
 var (
 	_ lani.Encodable             = (*AccessControl)(nil)
 	_ lani.Decodable             = (*AccessControl)(nil)

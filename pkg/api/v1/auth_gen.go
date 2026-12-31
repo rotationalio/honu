@@ -31,7 +31,7 @@ func (z *AuthenticateReply) DecodeMsg(dc *msgp.Reader) (err error) {
 				return
 			}
 		case "expires":
-			z.Expires, err = dc.ReadTime()
+			z.Expires, err = dc.ReadTimeUTC()
 			if err != nil {
 				err = msgp.WrapError(err, "Expires")
 				return
@@ -111,7 +111,7 @@ func (z *AuthenticateReply) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				return
 			}
 		case "expires":
-			z.Expires, bts, err = msgp.ReadTimeBytes(bts)
+			z.Expires, bts, err = msgp.ReadTimeUTCBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Expires")
 				return

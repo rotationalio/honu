@@ -19,7 +19,7 @@ import (
 // The archive that is checked in and published on the documentation site.
 var published = filepath.Join("..", "..", "..", "docs", "static", "lani", "golden.zip")
 
-const regenerate = "regenerate the archive with: go run ./cmd/lani golden -o docs/static/lani/golden.zip"
+const regenerate = "regenerate the archive with: go run ./cmd/golden -format lani"
 
 // Reads the manifest and the vector files of an archive, checking that the files
 // are in the order of the manifest.
@@ -181,6 +181,12 @@ func TestWriteErrors(t *testing.T) {
 			require.ErrorIs(t, err, tc.err, "invalid vectors must not be written to the archive")
 		})
 	}
+}
+
+func TestWriteArchiveFileCount(t *testing.T) {
+	manifest := Manifest{Format: FormatVersion, Vectors: []Entry{{Name: "a", File: "types/a.bin"}}}
+	err := WriteArchive(io.Discard, manifest, nil)
+	require.ErrorIs(t, err, ErrFileCount, "a manifest must not be written without the files that it lists")
 }
 
 // Spot checks the bytes of a few vectors against encodings worked out by hand, so

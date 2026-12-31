@@ -14,6 +14,15 @@ import (
 //go:generate msgp
 //msgp:replace ulid.ULID with:[16]byte
 
+// IndexList is a list of indexes.
+type IndexList []*Index
+
+// IsZero reports whether the list is empty. msgp calls it for fields tagged omitzero,
+// so that an empty list is omitted, as it is in JSON.
+func (i IndexList) IsZero() bool {
+	return len(i) == 0
+}
+
 // Indexes are nested btree buckets inside of collections that allow for efficient
 // lookups of objects based on specific attributes and aid in querying and retrieval.
 // Index metadata defines how the index is structured and what it contains.

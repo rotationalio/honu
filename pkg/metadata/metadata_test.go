@@ -291,3 +291,57 @@ func msgpackKeys(t *testing.T, data []byte) []string {
 	}
 	return keys
 }
+
+// Empty lists and byte slices are left out of msgpack whether they are nil or not, as
+// they are left out of JSON, so that a client can encode the same bytes from the JSON.
+func TestOmitEmptyListsMsgpack(t *testing.T) {
+	tests := []struct {
+		name  string
+		unset msgp.Marshaler
+		empty msgp.Marshaler
+		set   msgp.Marshaler
+		keys  []string
+	}{
+		{
+			"Collection",
+			&Collection{},
+			&Collection{ACL: AccessList{}, WriteRegions: RegionList{}, Indexes: IndexList{}},
+			&Collection{ACL: AccessList{{}}, WriteRegions: RegionList{region.DEVELOPMENT}, Indexes: IndexList{{}}},
+			[]string{"acl", "write_regions", "indexes"},
+		},
+		{
+			"Database",
+			&Database{},
+			&Database{ACL: AccessList{}, WriteRegions: RegionList{}},
+			&Database{ACL: AccessList{{}}, WriteRegions: RegionList{region.DEVELOPMENT}},
+			[]string{"acl", "write_regions"},
+		},
+		{
+			"Encryption",
+			&Encryption{},
+			&Encryption{EncryptionKey: Bytes{}, HMACSecret: Bytes{}, Signature: Bytes{}},
+			&Encryption{EncryptionKey: Bytes{1}, HMACSecret: Bytes{2}, Signature: Bytes{3}},
+			[]string{"encryption_key", "hmac_secret", "signature"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			unset, err := tc.unset.MarshalMsg(nil)
+			require.NoError(t, err, "a value with nil slices must encode as msgpack")
+
+			empty, err := tc.empty.MarshalMsg(nil)
+			require.NoError(t, err, "a value with empty slices must encode as msgpack")
+			require.Equal(t, unset, empty, "empty and nil slices must encode as the same bytes")
+
+			set, err := tc.set.MarshalMsg(nil)
+			require.NoError(t, err, "a value with set slices must encode as msgpack")
+
+			omitted, written := msgpackKeys(t, empty), msgpackKeys(t, set)
+			for _, key := range tc.keys {
+				require.NotContains(t, omitted, key, "an empty slice must be left out of the msgpack")
+				require.Contains(t, written, key, "a set slice must be written")
+			}
+		})
+	}
+}

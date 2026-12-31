@@ -133,3 +133,208 @@ func (z *AccessControl) Msgsize() (s int) {
 	s = 1 + 10 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size
 	return
 }
+
+// DecodeMsg implements msgp.Decodable
+func (z *AccessList) DecodeMsg(dc *msgp.Reader) (err error) {
+	var zb0003 uint32
+	zb0003, err = dc.ReadArrayHeader()
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if cap((*z)) >= int(zb0003) {
+		(*z) = (*z)[:zb0003]
+	} else {
+		(*z) = make(AccessList, zb0003)
+	}
+	for zb0001 := range *z {
+		if dc.IsNil() {
+			err = dc.ReadNil()
+			if err != nil {
+				err = msgp.WrapError(err, zb0001)
+				return
+			}
+			(*z)[zb0001] = nil
+		} else {
+			if (*z)[zb0001] == nil {
+				(*z)[zb0001] = new(AccessControl)
+			}
+			var field []byte
+			_ = field
+			var zb0004 uint32
+			zb0004, err = dc.ReadMapHeader()
+			if err != nil {
+				err = msgp.WrapError(err, zb0001)
+				return
+			}
+			for zb0004 > 0 {
+				zb0004--
+				field, err = dc.ReadMapKeyPtr()
+				if err != nil {
+					err = msgp.WrapError(err, zb0001)
+					return
+				}
+				switch msgp.UnsafeString(field) {
+				case "client_id":
+					err = dc.ReadExactBytes(((*z)[zb0001].ClientID)[:])
+					if err != nil {
+						err = msgp.WrapError(err, zb0001, "ClientID")
+						return
+					}
+				case "permissions":
+					(*z)[zb0001].Permissions, err = dc.ReadUint8()
+					if err != nil {
+						err = msgp.WrapError(err, zb0001, "Permissions")
+						return
+					}
+				default:
+					err = dc.Skip()
+					if err != nil {
+						err = msgp.WrapError(err, zb0001)
+						return
+					}
+				}
+			}
+		}
+	}
+	return
+}
+
+// EncodeMsg implements msgp.Encodable
+func (z AccessList) EncodeMsg(en *msgp.Writer) (err error) {
+	err = en.WriteArrayHeader(uint32(len(z)))
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	for zb0005 := range z {
+		if z[zb0005] == nil {
+			err = en.WriteNil()
+			if err != nil {
+				return
+			}
+		} else {
+			// map header, size 2
+			// write "client_id"
+			err = en.Append(0x82, 0xa9, 0x63, 0x6c, 0x69, 0x65, 0x6e, 0x74, 0x5f, 0x69, 0x64)
+			if err != nil {
+				return
+			}
+			err = en.WriteBytes((z[zb0005].ClientID)[:])
+			if err != nil {
+				err = msgp.WrapError(err, zb0005, "ClientID")
+				return
+			}
+			// write "permissions"
+			err = en.Append(0xab, 0x70, 0x65, 0x72, 0x6d, 0x69, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x73)
+			if err != nil {
+				return
+			}
+			err = en.WriteUint8(z[zb0005].Permissions)
+			if err != nil {
+				err = msgp.WrapError(err, zb0005, "Permissions")
+				return
+			}
+		}
+	}
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z AccessList) MarshalMsg(b []byte) (o []byte, err error) {
+	o = msgp.Require(b, z.Msgsize())
+	o = msgp.AppendArrayHeader(o, uint32(len(z)))
+	for zb0005 := range z {
+		if z[zb0005] == nil {
+			o = msgp.AppendNil(o)
+		} else {
+			// map header, size 2
+			// string "client_id"
+			o = append(o, 0x82, 0xa9, 0x63, 0x6c, 0x69, 0x65, 0x6e, 0x74, 0x5f, 0x69, 0x64)
+			o = msgp.AppendBytes(o, (z[zb0005].ClientID)[:])
+			// string "permissions"
+			o = append(o, 0xab, 0x70, 0x65, 0x72, 0x6d, 0x69, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x73)
+			o = msgp.AppendUint8(o, z[zb0005].Permissions)
+		}
+	}
+	return
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *AccessList) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	var zb0003 uint32
+	zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if cap((*z)) >= int(zb0003) {
+		(*z) = (*z)[:zb0003]
+	} else {
+		(*z) = make(AccessList, zb0003)
+	}
+	for zb0001 := range *z {
+		if msgp.IsNil(bts) {
+			bts, err = msgp.ReadNilBytes(bts)
+			if err != nil {
+				return
+			}
+			(*z)[zb0001] = nil
+		} else {
+			if (*z)[zb0001] == nil {
+				(*z)[zb0001] = new(AccessControl)
+			}
+			var field []byte
+			_ = field
+			var zb0004 uint32
+			zb0004, bts, err = msgp.ReadMapHeaderBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, zb0001)
+				return
+			}
+			for zb0004 > 0 {
+				zb0004--
+				field, bts, err = msgp.ReadMapKeyZC(bts)
+				if err != nil {
+					err = msgp.WrapError(err, zb0001)
+					return
+				}
+				switch msgp.UnsafeString(field) {
+				case "client_id":
+					bts, err = msgp.ReadExactBytes(bts, ((*z)[zb0001].ClientID)[:])
+					if err != nil {
+						err = msgp.WrapError(err, zb0001, "ClientID")
+						return
+					}
+				case "permissions":
+					(*z)[zb0001].Permissions, bts, err = msgp.ReadUint8Bytes(bts)
+					if err != nil {
+						err = msgp.WrapError(err, zb0001, "Permissions")
+						return
+					}
+				default:
+					bts, err = msgp.Skip(bts)
+					if err != nil {
+						err = msgp.WrapError(err, zb0001)
+						return
+					}
+				}
+			}
+		}
+	}
+	o = bts
+	return
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z AccessList) Msgsize() (s int) {
+	s = msgp.ArrayHeaderSize
+	for zb0005 := range z {
+		if z[zb0005] == nil {
+			s += msgp.NilSize
+		} else {
+			s += 1 + 10 + msgp.ArrayHeaderSize + (16 * (msgp.ByteSize)) + 12 + msgp.Uint8Size
+		}
+	}
+	return
+}
