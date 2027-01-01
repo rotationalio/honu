@@ -278,6 +278,12 @@ func (dbs *Databases) copyDatabases(ctx context.Context, opts BackupOptions) (ba
 	return backup, nil
 }
 
+// Deadline returns when the backup times out, after which it cannot be written.
+func (b *Backup) Deadline() time.Time {
+	deadline, _ := b.job.ctx.Deadline()
+	return deadline
+}
+
 // WriteTo writes the backup to w as a gzipped tar archive, which holds the manifest
 // followed by the file of each database at the same path that it has in a data
 // directory, e.g. reef/reef.db. It returns the number of compressed bytes written.
