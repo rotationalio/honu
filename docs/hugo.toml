@@ -94,6 +94,15 @@ enableRobotsTXT = true
   externalLinkDecoration = true
   displayUpdatedDate = false
 
+  # The languages of the user guide, in the order of the links between them. Each one
+  # has its pages in content/user-guide/<id>/.
+  [[params.userGuide.languages]]
+    id = "python"
+    name = "Python"
+  [[params.userGuide.languages]]
+    id = "go"
+    name = "Go"
+
   [params.navbar]
     displayTitle = true
     displayLogo = true

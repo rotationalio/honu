@@ -3,7 +3,7 @@ title: Authentication
 weight: 26
 ---
 
-Every route of the API except the status route, the health probes, and the two authenticate routes requires a token. A client exchanges a username and password for a token, and sends the token with each request. This page describes how the replica stores the users and keys, how it issues and verifies tokens, and which token a route accepts. The [API](/architecture/api/) page describes the routes, and the [client](/client/#authentication) page describes how the Go client uses credentials.
+Every route of the API except the status route, the health probes, and the two authenticate routes requires a token. A client exchanges a username and password for a token, and sends the token with each request. This page describes how the replica stores the users and keys, how it issues and verifies tokens, and which token a route accepts. The [API](/architecture/api/) page describes the routes, and [Connecting to Honu](/user-guide/connecting/#authentication) describes how the clients use credentials.
 
 ## Users
 
@@ -64,4 +64,4 @@ The access log of an authenticated request has a `user` field with the ID of the
 - There is no API for managing users yet. The only user is the bootstrap admin, which is created from configuration. Adding and removing users, and changing passwords, are planned for a later release.
 - Permissions are not enforced. A token lets its user use every route for its audience, and the owner, group, and permission fields of the metadata are not checked yet.
 - Replicas do not authenticate each other yet. Replication routes are not part of this version, and the transport will decide how peers are authenticated.
-- Credentials are sent as part of the request. Use TLS to protect them in transit; see [the client's credentials and TLS](/client/#credentials-and-tls).
+- Credentials are sent as part of the request. Use TLS to protect them in transit; see [the client's credentials and TLS](/user-guide/connecting/#credentials-and-tls).

@@ -1,0 +1,32 @@
+{{- /*
+Links between the languages of the user guide, shown under the title of every page in
+/user-guide/. This overrides the empty Hextra partial of the same name.
+
+A page under /user-guide/<id>/ links to the page with the same name in each language
+that has it, and marks the current language. A page that all languages share, such as
+Connecting to Honu, links to the overview of each language.
+
+To add a language, add it to params.userGuide.languages in hugo.toml and create its
+pages in content/user-guide/<id>/, with the same file names as the other languages.
+*/ -}}
+{{- $page := . -}}
+{{- if or (eq .Path "/user-guide") (hasPrefix .Path "/user-guide/") -}}
+  {{- $languages := site.Params.userGuide.languages -}}
+  {{- $current := "" -}}
+  {{- $suffix := "" -}}
+  {{- range $languages -}}
+    {{- $root := printf "/user-guide/%s" .id -}}
+    {{- if or (eq $page.Path $root) (hasPrefix $page.Path (printf "%s/" $root)) -}}
+      {{- $current = .id -}}
+      {{- $suffix = strings.TrimPrefix $root $page.Path -}}
+    {{- end -}}
+  {{- end -}}
+  <nav class="honu-languages" aria-label="Programming language">
+    {{- range $languages -}}
+      {{- $language := . -}}
+      {{- with site.GetPage (printf "/user-guide/%s%s" .id $suffix) -}}
+        <a href="{{ .RelPermalink }}"{{ if eq $language.id $current }} aria-current="page"{{ end }}>{{ $language.name }}</a>
+      {{- end -}}
+    {{- end -}}
+  </nav>
+{{- end -}}

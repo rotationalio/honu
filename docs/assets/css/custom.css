@@ -104,3 +104,31 @@ mark {
   -webkit-line-clamp: unset;
   line-clamp: unset;
 }
+
+/* The links between the languages of the user guide. */
+.honu-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+}
+
+.content .honu-languages a {
+  padding: 0.25rem 0.875rem;
+  border: 1px solid var(--honu-blue-tint);
+  border-radius: 9999px;
+  color: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.content .honu-languages a:hover {
+  border-color: var(--honu-blue);
+}
+
+.content .honu-languages a[aria-current="page"] {
+  border-color: var(--honu-blue);
+  background-color: var(--honu-blue-tint);
+}

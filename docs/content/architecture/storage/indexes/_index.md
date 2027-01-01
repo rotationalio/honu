@@ -45,7 +45,7 @@ The server checks every index before it changes anything, so a rejected write st
 
 ### Managing indexes
 
-An index can be added to or dropped from a collection at any time; the Go client's methods for these routes are described in [Indexes and Queries](/client/indexes/). Each route names the database by its name, and the collection and the index by their IDs or their names (see [Databases](/architecture/databases/#routes) for the routes of every resource):
+An index can be added to or dropped from a collection at any time; the Go client's methods for these routes are described in [Indexes and Queries](/user-guide/go/indexes/). Each route names the database by its name, and the collection and the index by their IDs or their names (see [Databases](/architecture/databases/#routes) for the routes of every resource):
 
 | Route | Action | Reply |
 | ----- | ------ | ----- |

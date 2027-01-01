@@ -58,4 +58,6 @@ These classes in `custom.css` apply the brand colors on the home page:
 | `honu-feature-green`, `honu-feature-blue` | Green or blue glow behind a feature card; alternate them |
 | `honu-badges`         | Lays out the status badges in one row                          |
 
+The user guide shows one more component, the language links under the title of each page (`honu-languages`, from [`layouts/_partials/custom/content-begin.html`](layouts/_partials/custom/content-begin.html)). Each link is a pill with a blue tint border. The current language, marked with `aria-current`, is also filled with the blue tint. The text keeps the color of the body text, so that it is readable in both modes.
+
 `<mark>` and selected text use the green tint as their background.

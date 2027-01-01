@@ -1,6 +1,8 @@
 ---
 title: Indexes and Queries
-weight: 10
+weight: 3
+aliases:
+  - /client/indexes/
 ---
 
 An index finds the objects of a collection by the value of a field of their documents. The Go client creates and manages indexes, and queries them for the objects that match a value, a prefix, or a range. The replica computes the index entries from the documents it stores, so the client only stores documents. How indexes work on the replica is described in [Indexes](/architecture/storage/indexes/).
