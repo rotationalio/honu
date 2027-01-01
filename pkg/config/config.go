@@ -85,6 +85,10 @@ func (c Config) Validate() (err error) {
 		err = confire.Join(err, confire.Invalid("", "maxDocumentSize", "must not be negative"))
 	}
 
+	if c.Store.InitialMmapSize < 0 {
+		err = confire.Join(err, confire.Invalid("store", "initialMmapSize", "must not be negative"))
+	}
+
 	if aerr := c.Auth.Validate(); aerr != nil {
 		err = confire.Join(err, aerr)
 	}

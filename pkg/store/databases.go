@@ -64,6 +64,13 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 		stores: make(map[string]*Store),
 	}
 
+	// A replica must not start with only some of the databases of a restore.
+	if unfinished, err := exists(filepath.Join(dbs.dir, restoreMarker)); err != nil {
+		return nil, err
+	} else if unfinished {
+		return nil, ErrUnfinishedRestore
+	}
+
 	if err = os.MkdirAll(dbs.databaseDir(metadata.SystemDatabase), 0700); err != nil {
 		return nil, fmt.Errorf("could not create the system database directory: %w", err)
 	}
@@ -134,7 +141,13 @@ func (dbs *Databases) System() *Store {
 // not held here. ErrNoSigningKeys is returned if no key of this replica is valid, which
 // does not happen while the replica is running because OpenDatabases ensures one.
 func (dbs *Databases) SigningKey(now time.Time) (key *sign.Key, err error) {
-	if key, err = dbs.system.signingKeyAt(dbs.conf.PID, now); err != nil {
+	// A key without a seed, such as one from before the replica was restored from a
+	// backup, cannot sign.
+	usable := func(key *sign.Key) (bool, error) {
+		return hasSeed(key, dbs.secretDirectory())
+	}
+
+	if key, err = dbs.system.signingKeyAt(dbs.conf.PID, now, usable); err != nil {
 		return nil, err
 	}
 

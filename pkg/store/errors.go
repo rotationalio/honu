@@ -17,6 +17,21 @@ var (
 	// ErrNoVersion is returned when the metadata applied to an object has no version.
 	ErrNoVersion = errors.New("the object metadata has no version")
 
+	// ErrInvalidBackup is returned when an archive cannot be restored.
+	ErrInvalidBackup = errors.New("the backup is not valid")
+
+	// ErrDataNotEmpty is returned when a backup of a whole replica is restored into a
+	// data directory that has databases.
+	ErrDataNotEmpty = errors.New("the data directory is not empty")
+
+	// ErrDataInUse is returned when a database is restored into a data directory whose
+	// databases another process has open.
+	ErrDataInUse = errors.New("the databases are in use")
+
+	// ErrUnfinishedRestore is returned when a data directory is opened after a restore
+	// into it did not finish.
+	ErrUnfinishedRestore = errors.New("a restore did not finish: run it again")
+
 	// ErrNotInCatalog is returned when a database has an open store but no live record
 	// in the catalog of the system database.
 	ErrNotInCatalog = errors.New("open database is not in the catalog")

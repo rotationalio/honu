@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"time"
 
 	"go.etcd.io/bbolt"
@@ -114,7 +115,12 @@ func (s *Store) EnsureSigningKey(secretDir string, now time.Time, lifetime, lead
 			continue
 		}
 
-		if current == nil || key.NotBefore.After(current.NotBefore) {
+		var seeded bool
+		if seeded, err = hasSeed(key, secretDir); err != nil {
+			return err
+		}
+
+		if seeded && (current == nil || key.NotBefore.After(current.NotBefore)) {
 			current = key
 		}
 	}
@@ -132,11 +138,25 @@ func (s *Store) EnsureSigningKey(secretDir string, now time.Time, lifetime, lead
 	// this replica starts there.
 	for _, key := range all {
 		if key.Replica == replica && key.NotBefore.Equal(current.NotAfter) {
-			return nil
+			if seeded, err := hasSeed(key, secretDir); err != nil || seeded {
+				return err
+			}
 		}
 	}
 
 	return s.newSigningKey(secretDir, current.NotAfter, lifetime)
+}
+
+// Reports whether the secret directory has the seed of the key, which is needed to
+// sign with it. A seed that exists but cannot be read is an error.
+func hasSeed(key *sign.Key, secretDir string) (bool, error) {
+	if err := key.ReadSeed(secretDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("could not read the seed of signing key %s: %w", key.ID, err)
+	}
+	return true, nil
 }
 
 // Creates a signing key for this replica that is valid from notBefore for the lifetime,
@@ -195,9 +215,16 @@ func putSigningKey(tx *bbolt.Tx, key *sign.Key) (err error) {
 // Returns the key of the replica that is valid at now and has the latest not before time,
 // breaking ties by the greater key ID. The index is sorted by replica, then expiry, so the
 // lookup seeks to the first key of the replica that expires at or after now and reads the
-// keys of the replica forward from there. ErrNoSigningKeys is returned if no key of the
-// replica is valid at now, and ErrNotSystem for any store but the system store.
-func (s *Store) signingKeyAt(replica uint32, now time.Time) (key *sign.Key, err error) {
+// keys of the replica forward from there.
+//
+// If usable is not nil, it is called with each valid key, and the keys for which it
+// returns false are skipped, such as a key that this replica has no seed to sign with. An
+// error from usable stops the lookup and is returned. If usable is nil, every valid key is
+// considered.
+//
+// ErrNoSigningKeys is returned if no key of the replica is both valid at now and usable,
+// and ErrNotSystem for any store but the system store.
+func (s *Store) signingKeyAt(replica uint32, now time.Time, usable func(*sign.Key) (bool, error)) (key *sign.Key, err error) {
 	if !s.system {
 		return nil, ErrNotSystem
 	}
@@ -241,6 +268,14 @@ func (s *Store) signingKeyAt(replica uint32, now time.Time) (key *sign.Key, err 
 
 		if !candidate.Valid(now) {
 			continue
+		}
+
+		if usable != nil {
+			if ok, err := usable(candidate); err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
 		}
 
 		if key == nil || candidate.NotBefore.After(key.NotBefore) || (candidate.NotBefore.Equal(key.NotBefore) && bytes.Compare(candidate.ID[:], key.ID[:]) > 0) {
