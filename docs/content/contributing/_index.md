@@ -60,5 +60,6 @@ Before you change anything, read the `AGENTS.md` file at the root of each reposi
 
 - [honu/AGENTS.md](https://github.com/rotationalio/honu/blob/main/AGENTS.md)
 - [pyhonu/AGENTS.md](https://github.com/rotationalio/pyhonu/blob/main/AGENTS.md)
+- [helm-charts/AGENTS.md](https://github.com/rotationalio/helm-charts/blob/main/AGENTS.md)
 
-The `helm-charts` repository has none, so follow its `README.md`. The [documentation](#documentation) steps above apply to you as well. A change that affects users is not finished until this site describes it.
+The [documentation](#documentation) steps above apply to you as well. A change that affects users is not finished until this site describes it.

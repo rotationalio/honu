@@ -7,7 +7,7 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
 - Language: Go 1.27+ (see `go.mod` for exact toolchain)
 - Architecture: Go HTTP service with binary built in `cmd/` and common code in `pkg/`
 - User documentation is a Hugo website in `docs/`
-- Honu is in alpha: until v1.0.0, breaking API and on-disk changes need no
+- Honu is in beta: until v1.0.0, breaking API and on-disk changes need no
   compatibility shims or version bumps.
 
 ## Commands
@@ -73,6 +73,40 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
 - Use "github.com/stretchr/testify/require" for assertion statements in tests
 - Every require assertion must have a message explaining why the assertion is needed
   or what the assertion is testing for.
+
+## Version Bumps
+
+The version is set by the constants in `pkg/version.go`. A version such as
+`v0.9.1-beta.1` has two forms:
+
+- `0.9.1-beta.1` is the full version, reported by `/v1/status`, the logs, and the Go
+  client. `honudb --version` prints only `0.9.1`.
+- `v0.9.1` is the git tag. Tags leave out the release level and number, so the image
+  tags, release archives, and Go module version do too.
+
+The maintainer commits a version bump directly to `main`: do not open a branch or a
+pull request for it.
+
+1. Set `VersionMajor`, `VersionMinor`, `VersionPatch`, `VersionReleaseLevel`, and
+   `VersionReleaseNumber` in `pkg/version.go`.
+2. Update the pinned versions in `docs/` (image tags, release download URLs and file
+   names, `go install` and `go get` versions) and the example version in
+   `pkg/client/client.go`. Find them with the previous version, for example
+   `git grep -n "0\.9\.0"`.
+3. If the release level changed, update the wording everywhere it appears: the home
+   page badge, the callouts and text in `docs/content/`, and this file. Find it with
+   `git grep -niwE "alpha|beta"`.
+4. Leave versions in test data and golden vectors as they are; they are fixtures.
+5. Update the Helm chart version in `docs/content/deployment/kubernetes.md` only once
+   that chart is published at https://helm.rotational.dev.
+6. Tell the maintainer what has to change in other repositories: the chart `version`
+   and `appVersion` in `rotationalio/helm-charts`, and the default `HONU_VERSION` in
+   `docker-compose.yaml` of `rotationalio/pyhonu`.
+
+The documentation is published when `main` is pushed, but the image and archives that
+it names exist only after the tag is pushed. Push the tag right after the commit, wait
+for the Containers and Releases workflows, then run the commands in the documentation
+against the new release.
 
 ## Documentation
 

@@ -8,7 +8,7 @@ builds:
     binary: honudb
     flags:
       - -v
-    ldflags: -s -w -X go.rtnl.ai/honu.GitVersion={{.Commit}} -X go.rtnl.ai/honu.BuildDate={{.Date}}
+    ldflags: -s -w -X go.rtnl.ai/honu/pkg.GitVersion={{.ShortCommit}} -X go.rtnl.ai/honu/pkg.BuildDate={{ .Now.Format "2006-01-02" }}
     env:
       - CGO_ENABLED=0
     goos:

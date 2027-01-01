@@ -43,4 +43,4 @@ This site covers the whole HonuDB ecosystem: the database and its clients.
 
 The pages are in `docs/content/` of the `honu` repository, and honudb.dev is published from its `main` branch. A change in any of these repositories that affects users needs a pull request to `honu` that updates these pages. [Contributing](/contributing/#documentation) explains how.
 
-**AI agents:** before you change anything, read the `AGENTS.md` file at the root of each repository that you work in, and follow it. The `helm-charts` repository has none, so follow its `README.md`.
+**AI agents:** before you change anything, read the `AGENTS.md` file at the root of each repository that you work in, and follow it.

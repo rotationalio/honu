@@ -11,7 +11,7 @@ The Go client is the `go.rtnl.ai/honu/pkg/client` package. From the `honu` direc
 
 ```bash
 go mod init turtles
-go get go.rtnl.ai/honu/pkg/client@v0.9.0
+go get go.rtnl.ai/honu/pkg/client@v0.9.1
 ```
 
 ## Write and read an object

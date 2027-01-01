@@ -7,7 +7,7 @@ weight: -10
 HonuDB is a document database that keeps every version of what you store. This guide is for people who use it from their programs, through the [Python](/user-guide/python/) or [Go](/user-guide/go/) client.
 
 {{< callout type="warning" >}}
-HonuDB is in alpha. Its API and the files it writes can change between releases without a way to convert old data, so do not use it for data that you cannot recreate.
+HonuDB is in beta. Its API and the files it writes can change between releases without a way to convert old data, so do not use it for data that you cannot recreate.
 {{< /callout >}}
 
 ## What Honu does

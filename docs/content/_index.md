@@ -10,7 +10,7 @@ cascade:
 
 {{< hextra/hero-badge link="https://github.com/rotationalio/honu/releases" >}}
   <span class="honu-hero-dot"></span>
-  <span>Alpha · Open Source</span>
+  <span>Beta · Open Source</span>
   {{< icon name="arrow-circle-right" attributes="height=14" >}}
 {{< /hextra/hero-badge >}}
 

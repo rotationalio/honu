@@ -129,7 +129,7 @@ Since every name is stored in its canonical form, two databases can never have n
 
 Dropping a database waits for the transactions that are open on it to finish, closes its file, and removes its directory. Requests that arrive after the drop return 404. A request that was already being served when the database was dropped returns 410 if it tries to start another transaction.
 
-A data file written before databases were added is not converted. Since Honu is in alpha, a replica that upgrades starts with an empty data directory.
+A data file written before databases were added is not converted. Since Honu is in beta, a replica that upgrades starts with an empty data directory.
 
 ## Transactions
 

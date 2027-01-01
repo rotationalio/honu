@@ -29,7 +29,7 @@ import (
 const acceptLang = "en-US,en"
 
 // The User-Agent of the client, with the version of the Honu module that it was built
-// from, e.g. "HonuDB API Client/0.5.0-alpha.1".
+// from, e.g. "HonuDB API Client/0.9.1-beta.1".
 var userAgent = "HonuDB API Client/" + pkg.Version(false)
 
 // Client defines the service interface for interacting with the HonuDB service.

@@ -73,7 +73,7 @@ docker run --detach --name honu --restart unless-stopped \
   --env HONU_TLS_CHAIN_PATH=/etc/honu/replica.pem \
   --env HONU_AUTH_ADMIN_USERNAME \
   --env HONU_AUTH_ADMIN_PASSWORD \
-  rotationalio/honu:v0.9.0
+  rotationalio/honu:v0.9.1
 ```
 
 This publishes the replica only to the machine it runs on. To let other machines connect, publish the port as `3264:3264` instead, and make a certificate that names the address they use.
@@ -123,10 +123,10 @@ The replica is configured with environment variables. These are the ones that th
 | `HONU_TLS_VERIFY_CLIENTS` | If `true`, clients must also present a certificate from the same CA (mutual TLS). |
 | `HONU_AUTH_ADMIN_USERNAME`, `HONU_AUTH_ADMIN_PASSWORD` | The admin user, created only when the replica has no users. Changing them later changes nothing. |
 
-To list every setting, run `docker run --rm rotationalio/honu:v0.9.0 honudb config`.
+To list every setting, run `docker run --rm rotationalio/honu:v0.9.1 honudb config`.
 
 ## Looking after the replica
 
 - **Data** is in the `honu-data` volume, and survives removing the container. To back it up, stop the replica and copy the volume.
-- **Upgrades** can change how data is stored while Honu is in alpha, without converting what you have. Read the [release notes](https://github.com/rotationalio/honu/releases) first.
+- **Upgrades** can change how data is stored while Honu is in beta, without converting what you have. Read the [release notes](https://github.com/rotationalio/honu/releases) first.
 - **Removing it:** `docker rm --force honu` removes the replica. `docker volume rm honu-data` then deletes its databases, which cannot be undone.

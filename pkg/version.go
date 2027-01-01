@@ -12,9 +12,9 @@ import (
 const (
 	VersionMajor         = 0
 	VersionMinor         = 9
-	VersionPatch         = 0
-	VersionReleaseLevel  = "alpha"
-	VersionReleaseNumber = 6
+	VersionPatch         = 1
+	VersionReleaseLevel  = "beta"
+	VersionReleaseNumber = 1
 )
 
 // ServiceName is used for telemetry.

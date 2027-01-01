@@ -14,11 +14,11 @@ Download it for x86-64 (`amd64`), or build it for another processor.
 ### Download
 
 ```bash
-curl -fsSLO https://github.com/rotationalio/honu/releases/download/v0.9.0/honu_0.9.0_linux_amd64.tar.gz
-curl -fsSLO https://github.com/rotationalio/honu/releases/download/v0.9.0/honu_0.9.0_checksums.txt
-sha256sum --check --ignore-missing honu_0.9.0_checksums.txt
-tar xzf honu_0.9.0_linux_amd64.tar.gz
-install -m 755 honu_0.9.0_linux_amd64/honudb /usr/local/bin/honudb
+curl -fsSLO https://github.com/rotationalio/honu/releases/download/v0.9.1/honu_0.9.1_linux_amd64.tar.gz
+curl -fsSLO https://github.com/rotationalio/honu/releases/download/v0.9.1/honu_0.9.1_checksums.txt
+sha256sum --check --ignore-missing honu_0.9.1_checksums.txt
+tar xzf honu_0.9.1_linux_amd64.tar.gz
+install -m 755 honu_0.9.1_linux_amd64/honudb /usr/local/bin/honudb
 ```
 
 ### Build
@@ -26,7 +26,7 @@ install -m 755 honu_0.9.0_linux_amd64/honudb /usr/local/bin/honudb
 Releases have no Linux binary for ARM. To build one, install [Go](https://go.dev/doc/install) 1.27 or later, then run:
 
 ```bash
-CGO_ENABLED=0 GOBIN=/usr/local/bin go install go.rtnl.ai/honu/cmd/honudb@v0.9.0
+CGO_ENABLED=0 GOBIN=/usr/local/bin go install go.rtnl.ai/honu/cmd/honudb@v0.9.1
 ```
 
 ## Set up the server

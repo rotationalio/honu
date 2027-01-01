@@ -30,7 +30,7 @@ name: honu
 
 services:
   honu:
-    image: rotationalio/honu:v0.9.0
+    image: rotationalio/honu:v0.9.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:3264:3264"

@@ -33,13 +33,15 @@ COPY pkg/ pkg/
 COPY cmd/ cmd/
 
 # Build binary
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} BUILD_DATE=$(date +Y-%m-%d) go build \
+# The build date is today unless the BUILD_DATE build arg is set
+RUN BUILD_DATE="${BUILD_DATE:-$(date +%Y-%m-%d)}" && \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags="-X 'go.rtnl.ai/honu/pkg.GitVersion=${GIT_REVISION}' -X 'go.rtnl.ai/honu/pkg.BuildDate=${BUILD_DATE}'" \
     -o /go/bin/honudb \
     ./cmd/honudb
 
 # Final Stage
-FROM --platform=${BUILDPLATFORM} ${FINAL_IMAGE} AS final
+FROM ${FINAL_IMAGE} AS final
 
 LABEL maintainer="Rotational Labs <support@rotational.io>"
 LABEL description="Honu distributed database replica instance"
