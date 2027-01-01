@@ -21,6 +21,7 @@
     "DHKEM",
     "extfile",
     "FIPS",
+    "Getenv",
     "HKDF",
     "HMAC",
     "honu",
