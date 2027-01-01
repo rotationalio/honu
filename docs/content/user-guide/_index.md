@@ -39,7 +39,7 @@ Choose something else, or wait, if you need any of the following, which Honu doe
 | -------- | ----- |
 | Copies of the data on several servers | A database lives on one replica. Replication between replicas is planned. |
 | Permissions for each user | Every authenticated client can read, change, and drop every database. |
-| Backups made by the database | Back up the data directory of the replica yourself, while the replica is stopped. |
+| Scheduled backups | [Take backups](/deployment/backups/) from your own scheduler. |
 | Queries across fields or collections | An index query matches one field of one collection: a value, a prefix, or a range. |
 | Transactions over several objects | Each write changes one object. |
 | Vector or semantic search | Not available. |

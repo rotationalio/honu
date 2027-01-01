@@ -37,6 +37,7 @@
     "lani",
     "logfile",
     "mldsa",
+    "mmap",
     "MLKEM",
     "newkey",
     "nologin",

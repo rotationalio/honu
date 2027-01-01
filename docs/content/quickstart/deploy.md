@@ -127,6 +127,6 @@ To list every setting, run `docker run --rm rotationalio/honu:v0.9.1 honudb conf
 
 ## Looking after the replica
 
-- **Data** is in the `honu-data` volume, and survives removing the container. To back it up, stop the replica and copy the volume.
+- **Data** is in the `honu-data` volume, and survives removing the container. See [Backups](/deployment/backups/) to back it up.
 - **Upgrades** can change how data is stored while Honu is in beta, without converting what you have. Read the [release notes](https://github.com/rotationalio/honu/releases) first.
 - **Removing it:** `docker rm --force honu` removes the replica. `docker volume rm honu-data` then deletes its databases, which cannot be undone.
