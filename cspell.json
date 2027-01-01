@@ -2,6 +2,7 @@
   "version": "0.2",
   "language": "en",
   "words": [
+    "aclose",
     "ALPN",
     "andybalholm",
     "asyncio",
@@ -11,6 +12,7 @@
     "CASPs",
     "chacha",
     "clct",
+    "dataclasses",
     "DHKEM",
     "FIPS",
     "HKDF",
