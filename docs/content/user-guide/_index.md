@@ -65,4 +65,4 @@ Start with [Connecting to Honu](/user-guide/connecting/), then follow the pages 
 
 {{< user-guide-contents >}}
 
-To run a replica on your own machine, follow [Getting Started in the repository](https://github.com/rotationalio/honu#getting-started).
+To run a replica of your own, follow [Deploy HonuDB](/quickstart/deploy/).
