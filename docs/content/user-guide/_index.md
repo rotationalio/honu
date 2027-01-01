@@ -1,5 +1,6 @@
 ---
 title: User Guide
+description: Using HonuDB from your programs, with the Python and Go clients.
 weight: -10
 ---
 
@@ -65,4 +66,4 @@ Start with [Connecting to Honu](/user-guide/connecting/), then follow the pages 
 
 {{< user-guide-contents >}}
 
-To run a replica of your own, follow [Deploy HonuDB](/quickstart/deploy/).
+To run a replica of your own, follow [Run HonuDB](/quickstart/deploy/).

@@ -28,7 +28,7 @@ The replica reads its configuration from `HONU_` environment variables, and load
 cp .env.template .env
 ```
 
-The template runs the replica in cleartext on `127.0.0.1:3264`, with console logging, and stores its databases in `tmp/honu`, one directory for each database. A replica with no users creates an admin user, which the template names `admin` with the password `honudb`, for development only. To see every setting and its environment variable, run `go run ./cmd/honudb config`. To run a replica from the container image instead, follow [Deploy HonuDB](https://honudb.dev/quickstart/deploy/).
+The template runs the replica in cleartext on `127.0.0.1:3264`, with console logging, and stores its databases in `tmp/honu`, one directory for each database. A replica with no users creates an admin user, which the template names `admin` with the password `honudb`, for development only. To see every setting and its environment variable, run `go run ./cmd/honudb config`. To run a replica from the container image instead, follow [Run HonuDB](https://honudb.dev/quickstart/deploy/).
 
 Then start the replica with air:
 

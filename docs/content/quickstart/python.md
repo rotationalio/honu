@@ -1,13 +1,13 @@
 ---
-title: HonuDB with Python
+title: Python Quickstart
 weight: 2
 ---
 
-This page writes an object to HonuDB from Python and reads it back. You need Python 3.12 or later, and the replica from [Deploy HonuDB](/quickstart/deploy/).
+This page writes an object to HonuDB from Python and reads it back. You need Python 3.12 or later, and the replica from [Run HonuDB](/quickstart/deploy/).
 
 ## Install the client
 
-The Python client is [pyhonu](https://github.com/rotationalio/pyhonu), in a package named `honudb`. From the `honu` directory of the deploy page, install it in a virtual environment:
+The Python client is [pyhonu](https://github.com/rotationalio/pyhonu), in a package named `honudb`. From the `honu` directory of that page, install it in a virtual environment:
 
 ```bash
 python3 -m venv .venv

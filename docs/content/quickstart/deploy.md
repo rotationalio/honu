@@ -1,5 +1,5 @@
 ---
-title: Deploy HonuDB
+title: Run HonuDB
 weight: 1
 ---
 

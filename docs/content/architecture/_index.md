@@ -1,5 +1,6 @@
 ---
 title: Architecture
+description: The API, the storage engine, authentication, errors, and the serialization formats.
 weight: 500
 ---
 
