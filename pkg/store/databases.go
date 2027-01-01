@@ -37,6 +37,12 @@ import (
 // Databases is safe to use from multiple goroutines.
 type Databases struct {
 	sync.RWMutex
+
+	// Held for writing by creates and drops, and for reading by backups, which need the
+	// set of databases not to change while they copy them. It is taken before the lock
+	// of the registry.
+	catalog sync.RWMutex
+
 	conf   config.Config
 	dir    string
 	system *Store
@@ -64,6 +70,12 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 
 	if dbs.system, err = OpenSystem(&dbs.conf, dbs.databasePath(metadata.SystemDatabase)); err != nil {
 		return nil, fmt.Errorf("could not open the system database: %w", err)
+	}
+
+	// The system database is locked, so no other process is writing a backup here.
+	if err = removeStaleBackups(dbs.dir); err != nil {
+		dbs.Close()
+		return nil, fmt.Errorf("could not remove the files of an unfinished backup: %w", err)
 	}
 
 	// The admin user is created on a fresh replica, so that it can be managed. The
@@ -262,6 +274,9 @@ func (dbs *Databases) Create(db *metadata.Database) (err error) {
 
 	// Holding the lock for the whole creation serializes creates and drops, so that the
 	// catalog and the open stores always agree.
+	dbs.catalog.Lock()
+	defer dbs.catalog.Unlock()
+
 	dbs.Lock()
 	defer dbs.Unlock()
 
@@ -343,6 +358,9 @@ func (dbs *Databases) Drop(name string) (err error) {
 	}
 
 	name = metadata.CanonicalName(name)
+
+	dbs.catalog.Lock()
+	defer dbs.catalog.Unlock()
 
 	dbs.Lock()
 	defer dbs.Unlock()
