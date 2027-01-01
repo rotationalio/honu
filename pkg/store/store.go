@@ -93,7 +93,9 @@ func open(conf *config.Config, path string, system bool) (s *Store, err error) {
 	}
 
 	// TODO: better open with options.
-	if s.db, err = bbolt.Open(path, 0600, nil); err != nil {
+	opts := *bbolt.DefaultOptions
+	opts.InitialMmapSize = conf.Store.InitialMmapSize
+	if s.db, err = bbolt.Open(path, 0600, &opts); err != nil {
 		return nil, err
 	}
 

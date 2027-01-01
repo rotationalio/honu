@@ -176,7 +176,7 @@ func TestSigningKeyAt(t *testing.T) {
 		for _, replica := range []uint32{3, 5, 7, 9} {
 			for _, at := range times {
 				want := scanSigningKey(t, s, replica, at)
-				got, err := s.signingKeyAt(replica, at)
+				got, err := s.signingKeyAt(replica, at, nil)
 				if want == nil {
 					require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica %d at %s", replica, at)
 					continue
@@ -189,17 +189,17 @@ func TestSigningKeyAt(t *testing.T) {
 
 	t.Run("LatestNotBeforeWins", func(t *testing.T) {
 		at := overlap.NotBefore.Add(time.Hour)
-		key, err := s.signingKeyAt(3, at)
+		key, err := s.signingKeyAt(3, at, nil)
 		require.NoError(t, err, "expected a key of replica 3 where the overlapping keys are both valid")
 		require.Equal(t, overlap.ID, key.ID, "expected the key with the latest not before time to win where keys overlap")
 	})
 
 	t.Run("OtherReplicaNotReturned", func(t *testing.T) {
-		key, err := s.signingKeyAt(9, other.NotBefore)
+		key, err := s.signingKeyAt(9, other.NotBefore, nil)
 		require.NoError(t, err, "expected replica 9 to have its key at its not before time")
 		require.Equal(t, other.ID, key.ID, "expected the lookup for replica 9 to find its own key")
 
-		key, err = s.signingKeyAt(3, other.NotBefore)
+		key, err = s.signingKeyAt(3, other.NotBefore, nil)
 		require.NoError(t, err, "expected replica 3 to have a key at the time of the key of replica 9")
 		require.NotEqual(t, other.ID, key.ID, "expected the key of replica 9 not to be returned for replica 3")
 	})
@@ -210,7 +210,7 @@ func TestSigningKeyAt(t *testing.T) {
 			greater = tieB
 		}
 
-		key, err := s.signingKeyAt(5, base.NotBefore)
+		key, err := s.signingKeyAt(5, base.NotBefore, nil)
 		require.NoError(t, err, "expected a key of replica 5 where the tied keys are valid")
 		require.Equal(t, greater.ID, key.ID, "expected the tie on not before time to be broken by the greater key ID")
 	})
@@ -218,11 +218,11 @@ func TestSigningKeyAt(t *testing.T) {
 	t.Run("ExpiredNotReturned", func(t *testing.T) {
 		// After every key of replica 3 has expired, the lookup must not return any of them.
 		at := successor.NotAfter
-		_, err := s.signingKeyAt(3, at)
+		_, err := s.signingKeyAt(3, at, nil)
 		require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica 3 once every key has expired")
 
 		// A replica with no keys at all has no key at any time.
-		_, err = s.signingKeyAt(7, base.NotBefore)
+		_, err = s.signingKeyAt(7, base.NotBefore, nil)
 		require.ErrorIs(t, err, ErrNoSigningKeys, "expected no key of replica 7, which has no keys")
 	})
 
@@ -236,7 +236,7 @@ func TestSigningKeyAt(t *testing.T) {
 			want := scanSigningKey(t, b, 3, at)
 			require.NotNil(t, want, "expected the copied keys to hold a key of replica 3 at %s", at)
 
-			got, err := b.signingKeyAt(3, at)
+			got, err := b.signingKeyAt(3, at, nil)
 			require.NoError(t, err, "expected the copied index to find a key of replica 3 at %s", at)
 			require.Equal(t, want.ID, got.ID, "expected the copied index to find the same key as the scan at %s", at)
 		}

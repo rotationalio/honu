@@ -16,26 +16,29 @@ import (
 )
 
 var testEnv = contest.Env{
-	"HONU_PID":                 "24",
-	"HONU_REGION":              "gcp-us-east-1b",
-	"HONU_MAINTENANCE":         "true",
-	"HONU_LOG_LEVEL":           "debug",
-	"HONU_CONSOLE_LOG":         "true",
-	"HONU_GOOGLE_LOG":          "true",
-	"HONU_BIND_ADDR":           "127.0.0.1:443",
-	"HONU_READ_TIMEOUT":        "2m",
-	"HONU_WRITE_TIMEOUT":       "4m",
-	"HONU_IDLE_TIMEOUT":        "60m",
-	"HONU_MAX_DOCUMENT_SIZE":   "1048576",
-	"HONU_STORE_READONLY":      "true",
-	"HONU_DATA_DIR":            "/tmp/honu",
-	"HONU_TLS_CHAIN_PATH":      "/etc/honu/chain.pem",
-	"HONU_TLS_VERIFY_CLIENTS":  "true",
-	"HONU_AUTH_ADMIN_USERNAME": "admin",
-	"HONU_AUTH_ADMIN_PASSWORD": "correct horse battery",
-	"HONU_AUTH_TOKEN_LIFETIME": "30m",
-	"HONU_AUTH_KEY_LEAD_TIME":  "12h",
-	"HONU_AUTH_KEY_LIFETIME":   "240h",
+	"HONU_PID":                      "24",
+	"HONU_REGION":                   "gcp-us-east-1b",
+	"HONU_MAINTENANCE":              "true",
+	"HONU_LOG_LEVEL":                "debug",
+	"HONU_CONSOLE_LOG":              "true",
+	"HONU_GOOGLE_LOG":               "true",
+	"HONU_BIND_ADDR":                "127.0.0.1:443",
+	"HONU_READ_TIMEOUT":             "2m",
+	"HONU_WRITE_TIMEOUT":            "4m",
+	"HONU_IDLE_TIMEOUT":             "60m",
+	"HONU_MAX_DOCUMENT_SIZE":        "1048576",
+	"HONU_STORE_READONLY":           "true",
+	"HONU_DATA_DIR":                 "/tmp/honu",
+	"HONU_STORE_INITIAL_MMAP_SIZE":  "1073741824",
+	"HONU_BACKUP_TIMEOUT":           "30m",
+	"HONU_BACKUP_REJECT_CONCURRENT": "true",
+	"HONU_TLS_CHAIN_PATH":           "/etc/honu/chain.pem",
+	"HONU_TLS_VERIFY_CLIENTS":       "true",
+	"HONU_AUTH_ADMIN_USERNAME":      "admin",
+	"HONU_AUTH_ADMIN_PASSWORD":      "correct horse battery",
+	"HONU_AUTH_TOKEN_LIFETIME":      "30m",
+	"HONU_AUTH_KEY_LEAD_TIME":       "12h",
+	"HONU_AUTH_KEY_LIFETIME":        "240h",
 }
 
 // This config should always pass validation and should match the testEnv.
@@ -54,8 +57,13 @@ var validConfig = &config.Config{
 	IdleTimeout:     60 * time.Minute,
 	MaxDocumentSize: 1 << 20,
 	Store: config.StoreConfig{
-		ReadOnly: true,
-		DataDir:  "/tmp/honu",
+		ReadOnly:        true,
+		DataDir:         "/tmp/honu",
+		InitialMmapSize: 1 << 30,
+	},
+	Backup: config.BackupConfig{
+		Timeout:          30 * time.Minute,
+		RejectConcurrent: true,
 	},
 	Auth: config.AuthConfig{
 		AdminUsername: "admin",
@@ -108,6 +116,9 @@ func TestDefaults(t *testing.T) {
 		Store: config.StoreConfig{
 			ReadOnly: false,
 			DataDir:  "/tmp/honu",
+		},
+		Backup: config.BackupConfig{
+			Timeout: config.DefaultBackupTimeout,
 		},
 		Auth: config.AuthConfig{
 			TokenLifetime: config.DefaultTokenLifetime,

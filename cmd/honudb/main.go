@@ -1,13 +1,21 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/server"
+	"go.rtnl.ai/honu/pkg/store"
+	"go.rtnl.ai/honu/pkg/utils"
 
 	"github.com/joho/godotenv"
 	"github.com/urfave/cli/v2"
@@ -43,6 +51,26 @@ func main() {
 					Name:    "list",
 					Aliases: []string{"l"},
 					Usage:   "print in list mode instead of table mode",
+				},
+			},
+		},
+		{
+			Name:      "restore",
+			Usage:     "restore a backup into the data directory of a stopped replica",
+			ArgsUsage: "source",
+			Description: "The source is a backup archive: the path of a file, an http or https URL, or - for\n" +
+				"standard input. The replica is configured by the same environment as serve.",
+			Category: "server",
+			Action:   restore,
+			Flags: []cli.Flag{
+				&cli.BoolFlag{
+					Name:  "if-empty",
+					Usage: "do nothing if the data directory already holds a replica, without reading the source",
+				},
+				&cli.DurationFlag{
+					Name:  "timeout",
+					Usage: "the longest that the restore can take",
+					Value: 10 * time.Minute,
 				},
 			},
 		},
@@ -82,5 +110,50 @@ func usage(c *cli.Context) error {
 	}
 
 	tabs.Flush()
+	return nil
+}
+
+func restore(c *cli.Context) (err error) {
+	if c.NArg() != 1 {
+		return cli.Exit("restore needs one source: a file, a URL, or -", 1)
+	}
+
+	var conf *config.Config
+	if conf, err = config.New(); err != nil {
+		return cli.Exit(err, 1)
+	}
+
+	// The source is not opened if there is nothing to do, so that an init container
+	// still succeeds when the URL that it was given has expired.
+	if c.Bool("if-empty") {
+		var found bool
+		if found, err = store.HasData(conf.Store.DataDir); err != nil {
+			return cli.Exit(err, 1)
+		}
+
+		if found {
+			fmt.Println("the data directory already holds a replica: nothing was restored")
+			return nil
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	ctx, cancel := context.WithTimeout(ctx, c.Duration("timeout"))
+	defer cancel()
+
+	var source io.ReadCloser
+	if source, err = utils.OpenSource(ctx, c.Args().First(), os.Stdin); err != nil {
+		return cli.Exit(err, 1)
+	}
+	defer source.Close()
+
+	var manifest *store.BackupManifest
+	if manifest, err = store.Restore(ctx, conf, source); err != nil {
+		return cli.Exit(err, 1)
+	}
+
+	fmt.Printf("restored %d databases from the backup of %s\n", len(manifest.Databases), manifest.Created.Format(time.RFC3339))
 	return nil
 }

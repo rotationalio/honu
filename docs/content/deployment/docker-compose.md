@@ -75,7 +75,7 @@ The reply has `"status":"ok"`. If it does not, `docker compose logs honu` shows 
 | Remove the replica and keep its data | `docker compose down` |
 | Remove the replica **and delete its data** | `docker compose down --volumes` |
 
-To back up the data, stop the replica and archive its volume:
+[Backups](/deployment/backups/) describes how to back up a running replica. You can also stop the replica and archive its volume:
 
 ```bash
 docker compose stop

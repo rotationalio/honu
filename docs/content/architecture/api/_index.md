@@ -43,7 +43,7 @@ Actions and views keep their full names after the resource they act on:
 | `POST .../idx/{idx}/reindex` | Rebuild one index |
 | `GET .../idx/{idx}/obj` | Stream the objects that match the query, such as a value or a range |
 
-The status route, `/v1/status`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
+The status route, `/v1/status`, the [backup](#backups) route, `/v1/backup`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
 
 Because the database is always the component after `/v1/db`, no database name can be mistaken for another route, and the router can register every pattern without conflicts.
 
@@ -138,6 +138,30 @@ Every route except the status route, the health probes, and the authenticate rou
 ### Errors
 
 An error reply has the status code of the failure and a body that holds the reply's `error` field, in the negotiated format. A client that accepts none of the formats receives the message as plain text. The [error replies](/architecture/errors/) page describes the reply's fields and the status codes.
+
+## Backups
+
+`GET /v1/backup` streams a backup of the replica while it keeps serving requests. The reply is a gzipped tar archive (`application/gzip`) that `honudb restore` reads. It needs a management token.
+
+| Parameter | Values | Selects |
+|---|---|---|
+| `db` | A database name | Only that database. By default the backup holds every database, including `honu` |
+| `history` | `full` (default) | Every version |
+| | `none` | Only the latest version of each object and record, including tombstones |
+| | `restart` | The latest versions rewritten as version 1, without deleted records. Do not restore such a backup into a cluster that holds the original data |
+
+A backup holds no signing keys that can sign: a restored replica creates a new one. It does hold users and their password hashes, so store it as carefully as the data directory.
+
+Only one backup runs at a time, until every caller has downloaded it. A request with the same parameters shares the running backup, unless `HONU_BACKUP_REJECT_CONCURRENT` is true. The other replies are:
+
+| Status | Reason |
+|---|---|
+| 400 | `history` has another value |
+| 404 | The database in `db` does not exist |
+| 429 | A backup is running that this request cannot share |
+| 503 | The databases were not copied within `HONU_BACKUP_TIMEOUT` |
+
+If a backup fails after the archive has started, including when it reaches the timeout, the server aborts the response, so the download fails rather than ending early. A client that stops reading for longer than `HONU_WRITE_TIMEOUT` is cut off in the same way.
 
 ## Headers
 

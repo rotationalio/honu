@@ -23,6 +23,9 @@ func (s *Server) setupRoutes() (err error) {
 	// Status/Heartbeat endpoint
 	s.addPublic("GET /v1/status", s.Status)
 
+	// Backups of the replica need the management token.
+	s.addRoute("GET /v1/backup", s.Backup)
+
 	// Databases resource. The system database is not listed and cannot be reached by
 	// name, created, or dropped.
 	s.addRoute("GET /v1/db", s.ListDatabases)

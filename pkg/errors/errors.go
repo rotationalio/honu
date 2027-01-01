@@ -90,6 +90,12 @@ var (
 	ErrAuthBusy           = Status(http.StatusServiceUnavailable, "too many authentication requests are in progress, try again")
 )
 
+// Backup errors
+var (
+	ErrBackupInProgress = Status(http.StatusTooManyRequests, "another backup is in progress, try again later")
+	ErrBackupTimeout    = Status(http.StatusServiceUnavailable, "the backup did not finish within the backup timeout")
+)
+
 // Iteration Errors
 var (
 	ErrIterReleased = Status(http.StatusGone, "iterator has been released")
@@ -122,3 +128,10 @@ var (
 	As   = errors.As
 	Join = errors.Join
 )
+
+// AsType returns the first error in the tree of err that has the type E, and reports
+// whether there is one. It is errors.AsType of the standard library, which cannot be
+// assigned to a variable as the functions above are because it is generic.
+func AsType[E error](err error) (E, bool) {
+	return errors.AsType[E](err)
+}

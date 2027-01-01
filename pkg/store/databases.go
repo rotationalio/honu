@@ -37,6 +37,16 @@ import (
 // Databases is safe to use from multiple goroutines.
 type Databases struct {
 	sync.RWMutex
+
+	// Held for writing by creates and drops, and for reading by backups, which need the
+	// set of databases not to change while they copy them. It is taken before the lock
+	// of the registry.
+	catalog sync.RWMutex
+
+	// Ensures that only one backup job runs at a time to prevent backups from causing
+	// a denial of service on the database server.
+	backups backupRunner
+
 	conf   config.Config
 	dir    string
 	system *Store
@@ -58,12 +68,25 @@ func OpenDatabases(conf *config.Config) (dbs *Databases, err error) {
 		stores: make(map[string]*Store),
 	}
 
+	// A replica must not start with only some of the databases of a restore.
+	if unfinished, err := exists(filepath.Join(dbs.dir, restoreMarker)); err != nil {
+		return nil, err
+	} else if unfinished {
+		return nil, ErrUnfinishedRestore
+	}
+
 	if err = os.MkdirAll(dbs.databaseDir(metadata.SystemDatabase), 0700); err != nil {
 		return nil, fmt.Errorf("could not create the system database directory: %w", err)
 	}
 
 	if dbs.system, err = OpenSystem(&dbs.conf, dbs.databasePath(metadata.SystemDatabase)); err != nil {
 		return nil, fmt.Errorf("could not open the system database: %w", err)
+	}
+
+	// The system database is locked, so no other process is writing a backup here.
+	if err = removeStaleBackups(dbs.dir); err != nil {
+		dbs.Close()
+		return nil, fmt.Errorf("could not remove the files of an unfinished backup: %w", err)
 	}
 
 	// The admin user is created on a fresh replica, so that it can be managed. The
@@ -122,7 +145,13 @@ func (dbs *Databases) System() *Store {
 // not held here. ErrNoSigningKeys is returned if no key of this replica is valid, which
 // does not happen while the replica is running because OpenDatabases ensures one.
 func (dbs *Databases) SigningKey(now time.Time) (key *sign.Key, err error) {
-	if key, err = dbs.system.signingKeyAt(dbs.conf.PID, now); err != nil {
+	// A key without a seed, such as one from before the replica was restored from a
+	// backup, cannot sign.
+	usable := func(key *sign.Key) (bool, error) {
+		return hasSeed(key, dbs.secretDirectory())
+	}
+
+	if key, err = dbs.system.signingKeyAt(dbs.conf.PID, now, usable); err != nil {
 		return nil, err
 	}
 
@@ -262,6 +291,9 @@ func (dbs *Databases) Create(db *metadata.Database) (err error) {
 
 	// Holding the lock for the whole creation serializes creates and drops, so that the
 	// catalog and the open stores always agree.
+	dbs.catalog.Lock()
+	defer dbs.catalog.Unlock()
+
 	dbs.Lock()
 	defer dbs.Unlock()
 
@@ -344,6 +376,9 @@ func (dbs *Databases) Drop(name string) (err error) {
 
 	name = metadata.CanonicalName(name)
 
+	dbs.catalog.Lock()
+	defer dbs.catalog.Unlock()
+
 	dbs.Lock()
 	defer dbs.Unlock()
 
@@ -395,6 +430,9 @@ func (dbs *Databases) Drop(name string) (err error) {
 // Close closes the store of every database and of the system database, waiting for the
 // transactions that are open on them to finish, and returns their errors.
 func (dbs *Databases) Close() error {
+	// A backup reads the stores, so it is stopped before they are closed.
+	dbs.CancelBackups()
+
 	dbs.Lock()
 	defer dbs.Unlock()
 

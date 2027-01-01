@@ -43,6 +43,9 @@ type Client interface {
 	RetrieveDatabase(ctx context.Context, name string, opts ...RequestOption) (*metadata.Database, error)
 	DropDatabase(ctx context.Context, name string) error
 
+	// Backups
+	Backup(ctx context.Context, w io.Writer, opts *BackupOptions) (int64, error)
+
 	// Collections
 	ListCollections(context.Context) ([]*metadata.Collection, error)
 	CreateCollection(context.Context, *metadata.Collection) (*metadata.Collection, error)
