@@ -23,7 +23,7 @@ A DSN with a username and password authenticates the client with the replica:
 honu://admin:correct%20horse@honu.example.com/reef?tlsmode=verify
 ```
 
-Percent-encode any reserved character in the username or password, such as `@` as `%40`, `:` as `%3A`, and `/` as `%2F`. The client sends the credentials only to the replica's authenticate routes, and exchanges them for a token. A DSN without a username sends no credentials.
+Percent-encode any reserved character in the username or password, such as `@` as `%40`, `:` as `%3A`, and `/` as `%2F`. The client sends the credentials only to the replica's authenticate routes, and exchanges them for a token. A DSN without a username sends no credentials. A client certificate does not replace a username and password, so a `mutual` client needs both.
 
 A client gets a token the first time it sends a request, and sends the token with each request after that. A token has an audience, which is the part of the replica it is for:
 
@@ -55,10 +55,19 @@ Use `verify` or `mutual` for every connection that carries credentials. The defa
 | Option | Value |
 | ------ | ----- |
 | `tlsmode` | How the client uses TLS: `disable`, `prefer` (the default), `require`, `verify`, or `mutual` (see [TLS modes](#tls-modes)). |
-| `timeout` | A duration, such as `30s`, that limits each request. By default requests have no timeout, because a timeout would also cut off a long stream. |
+| `timeout` | A duration, such as `30s`, that limits each request. By default requests have no timeout (see [Timeouts](#timeouts)). |
 | `tlschain` | A certificate chain file to connect with (see [Certificates](#certificates)). |
 | `tlscert`, `tlskey` | A client certificate and its private key, as separate PEM files. |
 | `tlscacert` | A PEM bundle of the certificate authorities that verify the replica. |
+
+## Timeouts
+
+The clients apply the `timeout` option differently:
+
+| Client | What the timeout limits | A long stream |
+| ------ | ----------------------- | ------------- |
+| Go | The whole request, including reading the reply | Is cut off when the timeout passes |
+| Python | Each step of a request: connecting, sending, and each read of the reply | Continues while the replica keeps sending |
 
 ## TLS modes
 
@@ -103,6 +112,6 @@ The client ignores these variables when `tlsmode` is `disable`. The `CLIENT` in 
 
 ### Precedence
 
-Settings in code take precedence over DSN options, which take precedence over environment variables. In Go, the settings in code are [client options](/user-guide/go/#settings-in-code); in Python, they are keyword arguments.
+Settings in code take precedence over DSN options, which take precedence over environment variables. In Go, the settings in code are [client options](/user-guide/go/#settings-in-code); in Python, they are [keyword arguments](/user-guide/python/#settings-in-code).
 
 The certificate authorities and the client certificate are decided separately: each comes from the first of these that sets it. For example, with `HONU_CLIENT_TLS_CA_CERT` in the environment and `tlschain` in the DSN, the client presents the chain's leaf certificate and trusts the chain's certificate authorities, because the DSN sets both. With `tlscert` and `tlskey` in the DSN instead, the client presents that certificate and trusts the CA bundle from the environment, because the DSN does not set certificate authorities.
