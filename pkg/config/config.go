@@ -37,6 +37,7 @@ type Config struct {
 	// collection metadata are limited separately by mime.MaxPayloadSize.
 	MaxDocumentSize int64 `split_words:"true" default:"16777216" desc:"maximum size in bytes of an object document in a request body (0 uses the 16 MiB default)"`
 	Store           StoreConfig
+	Backup          BackupConfig
 	Auth            AuthConfig `validate:"ignore"` // validated by AuthConfig.Validate, see below
 	TLS             TLSConfig  `validate:"ignore"` // validated by Config.Validate, see below
 }
@@ -87,6 +88,10 @@ func (c Config) Validate() (err error) {
 
 	if c.Store.InitialMmapSize < 0 {
 		err = confire.Join(err, confire.Invalid("store", "initialMmapSize", "must not be negative"))
+	}
+
+	if c.Backup.Timeout < 0 {
+		err = confire.Join(err, confire.Invalid("backup", "timeout", "must not be negative"))
 	}
 
 	if aerr := c.Auth.Validate(); aerr != nil {

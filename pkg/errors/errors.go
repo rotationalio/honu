@@ -90,6 +90,12 @@ var (
 	ErrAuthBusy           = Status(http.StatusServiceUnavailable, "too many authentication requests are in progress, try again")
 )
 
+// Backup errors
+var (
+	ErrBackupInProgress = Status(http.StatusTooManyRequests, "another backup is in progress, try again later")
+	ErrBackupTimeout    = Status(http.StatusServiceUnavailable, "the backup did not finish within the backup timeout")
+)
+
 // Iteration Errors
 var (
 	ErrIterReleased = Status(http.StatusGone, "iterator has been released")

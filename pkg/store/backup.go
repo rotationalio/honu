@@ -11,11 +11,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg"
 	"go.rtnl.ai/honu/pkg/auth/sign"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/keys"
@@ -80,8 +82,8 @@ type BackupManifest struct {
 }
 
 // Backup is a consistent copy of the databases of a replica, held in a temporary
-// directory until it is closed. It does not hold any transaction or lock, so it can be
-// written slowly without delaying the replica.
+// directory until every caller that shares it has closed it. It does not hold any
+// transaction or lock, so it can be written slowly without delaying the replica.
 //
 // Each database is consistent at the moment that it was copied; the databases are
 // copied one after another. A backup does not hold the seeds of the signing keys.
@@ -89,16 +91,96 @@ type Backup struct {
 	Manifest BackupManifest
 	dir      string
 	names    []string // the databases that were copied, in archive order
+
+	// Set on the backups that are returned to callers, not on the one that holds the
+	// copies while they are made.
+	runner  *backupRunner
+	job     *backupJob
+	release sync.Once
 }
 
 // Backup copies the databases selected by the options, while the replica continues to
 // serve reads and writes. Creating and dropping databases waits until the databases
 // are copied. History is removed or restarted afterwards, in the copies, so that it
-// does not affect the replica. The caller must close the backup to remove its copies.
+// does not affect the replica. The caller must close the backup, which removes the
+// copies once no other caller shares it.
+//
+// Only one backup runs at a time, in its own goroutine, until every caller of it has
+// closed it. A caller who asks for the same options while it runs shares it, unless
+// the configuration rejects concurrent backups. ErrBackupInProgress is returned to a
+// caller who cannot share it.
+//
+// ctx cancels this call only: the backup is canceled when every caller of it has gone.
+// It is also canceled when it takes longer than the backup timeout, which returns
+// ErrBackupTimeout, and by CancelBackups, which returns ErrClosed.
 //
 // ErrDatabaseNotFound is returned if the database in the options does not exist; the
-// system database cannot be backed up on its own. ctx cancels the copy.
-func (dbs *Databases) Backup(ctx context.Context, opts BackupOptions) (backup *Backup, err error) {
+// system database cannot be backed up on its own.
+func (dbs *Databases) Backup(ctx context.Context, opts BackupOptions) (_ *Backup, err error) {
+	// Options that select the same backup are made equal, so that it is shared.
+	opts.Database = metadata.CanonicalName(opts.Database)
+	opts.NoHistory = opts.NoHistory || opts.RestartHistory
+
+	var job *backupJob
+	for job == nil {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		var wait <-chan struct{}
+		if job, wait, err = dbs.joinBackup(ctx, opts); err != nil {
+			return nil, err
+		}
+
+		// A canceled backup is still stopping, so a new one cannot start yet.
+		if job == nil {
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+
+	select {
+	case <-job.done:
+	case <-ctx.Done():
+		dbs.backups.leave(job)
+		return nil, ctx.Err()
+	}
+
+	if job.err != nil {
+		dbs.backups.leave(job)
+		return nil, job.err
+	}
+
+	return &Backup{
+		Manifest: job.backup.Manifest,
+		dir:      job.backup.dir,
+		names:    job.backup.names,
+		runner:   &dbs.backups,
+		job:      job,
+	}, nil
+}
+
+// CancelBackups cancels the running backup and refuses new ones with ErrClosed. It
+// returns when the backup has stopped reading the databases. A caller that is writing
+// a backup gets an error from its next write.
+func (dbs *Databases) CancelBackups() {
+	dbs.backups.Lock()
+	dbs.backups.stopped = true
+	job := dbs.backups.job
+	dbs.backups.Unlock()
+
+	if job != nil {
+		job.cancel(errors.ErrClosed)
+		<-job.done
+	}
+}
+
+// Copies the databases selected by the options into a new backup, and removes or
+// restarts their history. ctx cancels it, except while a copy is being compacted.
+func (dbs *Databases) makeBackup(ctx context.Context, opts BackupOptions) (backup *Backup, err error) {
 	if backup, err = dbs.copyDatabases(ctx, opts); err != nil {
 		return nil, err
 	}
@@ -111,7 +193,7 @@ func (dbs *Databases) Backup(ctx context.Context, opts BackupOptions) (backup *B
 
 		for _, name := range backup.names {
 			if err = removeHistory(ctx, backup.path(name), rewrite); err != nil {
-				backup.Close()
+				backup.remove()
 				return nil, fmt.Errorf("could not remove the history of database %s: %w", name, err)
 			}
 		}
@@ -189,7 +271,7 @@ func (dbs *Databases) copyDatabases(ctx context.Context, opts BackupOptions) (ba
 
 	for _, name := range backup.names {
 		if err = stores[name].copyTo(ctx, backup.path(name)); err != nil {
-			backup.Close()
+			backup.remove()
 			return nil, fmt.Errorf("could not back up database %s: %w", name, err)
 		}
 	}
@@ -199,8 +281,17 @@ func (dbs *Databases) copyDatabases(ctx context.Context, opts BackupOptions) (ba
 // WriteTo writes the backup to w as a gzipped tar archive, which holds the manifest
 // followed by the file of each database at the same path that it has in a data
 // directory, e.g. reef/reef.db. It returns the number of compressed bytes written.
+//
+// Writing stops if the backup is canceled or times out. A write to w that has started
+// is not interrupted.
 func (b *Backup) WriteTo(w io.Writer) (_ int64, err error) {
-	count := utils.NewCountWriter(w)
+	defer func() {
+		if cause := context.Cause(b.job.ctx); err != nil && cause != nil {
+			err = fmt.Errorf("%w: %w", cause, err)
+		}
+	}()
+
+	count := utils.NewCountWriter(utils.NewContextWriter(b.job.ctx, w))
 	compressed := gzip.NewWriter(count)
 	archive := tar.NewWriter(compressed)
 
@@ -235,8 +326,15 @@ func (b *Backup) WriteTo(w io.Writer) (_ int64, err error) {
 	return count.Count(), nil
 }
 
-// Close removes the copies of the databases. It can be called more than once.
-func (b *Backup) Close() error {
+// Close ends this caller's use of the backup. The last caller to close it removes the
+// copies of the databases. It can be called more than once.
+func (b *Backup) Close() (err error) {
+	b.release.Do(func() { err = b.runner.leave(b.job) })
+	return err
+}
+
+// Removes the copies of the databases.
+func (b *Backup) remove() error {
 	return os.RemoveAll(b.dir)
 }
 
@@ -273,6 +371,139 @@ func (b *Backup) writeDatabase(archive *tar.Writer, name string) (err error) {
 	}
 
 	_, err = io.Copy(archive, f)
+	return err
+}
+
+//===========================================================================
+// Running Backups
+//===========================================================================
+
+// Holds the backup that is running, so that only one runs at a time.
+type backupRunner struct {
+	sync.Mutex
+	job     *backupJob // the running backup, or nil
+	stopped bool       // set by CancelBackups
+}
+
+// A backup and the callers that share it. It runs until its copies are made and every
+// caller has left it.
+type backupJob struct {
+	opts   BackupOptions
+	ctx    context.Context // done when the backup is canceled or times out
+	cancel context.CancelCauseFunc
+	done   chan struct{} // closed when the copies are made or have failed
+
+	// Set before done is closed, and read only after it.
+	backup *Backup
+	err    error
+
+	// Guarded by the lock of the runner.
+	callers  int
+	finished bool
+}
+
+// Adds a caller to the running backup, or starts a backup if none is running. If the
+// running backup was canceled and has not stopped, it returns no job, and a channel
+// that is closed when the caller can try again.
+func (dbs *Databases) joinBackup(ctx context.Context, opts BackupOptions) (*backupJob, <-chan struct{}, error) {
+	runner := &dbs.backups
+	runner.Lock()
+	defer runner.Unlock()
+
+	if runner.stopped {
+		return nil, nil, errors.ErrClosed
+	}
+
+	if job := runner.job; job != nil {
+		switch {
+		case job.ctx.Err() != nil && !job.finished:
+			return nil, job.done, nil
+		case job.ctx.Err() != nil:
+			// It timed out and its callers have yet to close it: start another.
+		case dbs.conf.Backup.RejectConcurrent || job.opts != opts:
+			return nil, nil, errors.ErrBackupInProgress
+		default:
+			job.callers++
+			return job, nil, nil
+		}
+	}
+
+	// The backup outlives the call that starts it if other callers share it.
+	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	timed, stop := context.WithTimeoutCause(base, dbs.conf.Backup.GetTimeout(), errors.ErrBackupTimeout)
+
+	job := &backupJob{
+		opts:    opts,
+		ctx:     timed,
+		cancel:  func(cause error) { cancel(cause); stop() },
+		done:    make(chan struct{}),
+		callers: 1,
+	}
+	runner.job = job
+
+	go dbs.runBackup(job)
+	return job, nil, nil
+}
+
+// Makes the copies of the backup and reports the result to its callers.
+func (dbs *Databases) runBackup(job *backupJob) {
+	defer close(job.done)
+	backup, err := dbs.makeBackup(job.ctx, job.opts)
+
+	runner := &dbs.backups
+	runner.Lock()
+	defer runner.Unlock()
+	job.finished = true
+
+	// Compacting cannot be interrupted, so a canceled backup can still succeed.
+	if cause := context.Cause(job.ctx); cause != nil {
+		if err == nil {
+			backup.remove()
+			backup, err = nil, cause
+		} else {
+			err = fmt.Errorf("%w: %w", cause, err)
+		}
+	}
+	job.backup, job.err = backup, err
+
+	// A failed backup, or one that every caller has left, is over.
+	if err == nil && job.callers > 0 {
+		return
+	}
+
+	if backup != nil {
+		backup.remove()
+	}
+
+	if runner.job == job {
+		runner.job = nil
+	}
+}
+
+// Removes a caller from the backup. The last caller cancels it, waiting for it to
+// stop, and removes its copies.
+func (r *backupRunner) leave(job *backupJob) (err error) {
+	r.Lock()
+	job.callers--
+	last, finished := job.callers == 0, job.finished
+	if last {
+		job.cancel(context.Canceled)
+		if finished {
+			if job.backup != nil {
+				err = job.backup.remove()
+			}
+
+			if r.job == job {
+				r.job = nil
+			}
+		}
+	}
+	r.Unlock()
+
+	// The running goroutine removes the copies of a backup that has no callers.
+	if last && !finished {
+		<-job.done
+	}
 	return err
 }
 

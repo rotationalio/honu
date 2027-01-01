@@ -173,7 +173,8 @@ func (s *Server) handleSignals(signals <-chan os.Signal) {
 
 // Shutdown gracefully stops the server: it reports that the server is unhealthy, stops
 // accepting new requests, and waits for in-flight requests to finish or for ctx to be
-// done. It then closes the store, after the HTTP server so that no request can use a
+// done. A running backup is canceled first, so that it does not hold up the shutdown.
+// It then closes the store, after the HTTP server so that no request can use a
 // closed store. Serve returns when the shutdown is complete.
 //
 // Shutdown returns the errors from stopping the HTTP server and closing the store, and
@@ -185,6 +186,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		close(s.stop)
 		s.SetStatus(false, false)
 		s.srv.SetKeepAlivesEnabled(false)
+
+		s.dbs.CancelBackups()
 
 		var errs []error
 		if err := s.srv.Shutdown(ctx); err != nil {

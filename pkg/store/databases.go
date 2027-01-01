@@ -43,6 +43,10 @@ type Databases struct {
 	// of the registry.
 	catalog sync.RWMutex
 
+	// Ensures that only one backup job runs at a time to prevent backups from causing
+	// a denial of service on the database server.
+	backups backupRunner
+
 	conf   config.Config
 	dir    string
 	system *Store
@@ -426,6 +430,9 @@ func (dbs *Databases) Drop(name string) (err error) {
 // Close closes the store of every database and of the system database, waiting for the
 // transactions that are open on them to finish, and returns their errors.
 func (dbs *Databases) Close() error {
+	// A backup reads the stores, so it is stopped before they are closed.
+	dbs.CancelBackups()
+
 	dbs.Lock()
 	defer dbs.Unlock()
 

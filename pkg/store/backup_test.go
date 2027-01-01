@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
@@ -208,6 +209,117 @@ func TestBackupDuringWrites(t *testing.T) {
 	}
 }
 
+// Only one backup runs at a time, until every caller of it has closed it.
+func TestSharedBackup(t *testing.T) {
+	open := func(t *testing.T, backups config.BackupConfig) (*store.Databases, string) {
+		dir := t.TempDir()
+		conf := databasesConfig(dir)
+		conf.Backup = backups
+
+		dbs, err := store.OpenDatabases(&conf)
+		require.NoError(t, err, "could not open the registry")
+		t.Cleanup(func() { dbs.Close() })
+		createBackupData(t, dbs, "reef")
+		return dbs, dir
+	}
+
+	take := func(t *testing.T, dbs *store.Databases, opts store.BackupOptions) *store.Backup {
+		backup, err := dbs.Backup(context.Background(), opts)
+		require.NoError(t, err, "could not take the backup")
+		t.Cleanup(func() { backup.Close() })
+		return backup
+	}
+
+	copies := func(t *testing.T, dir string) []string {
+		found, err := filepath.Glob(filepath.Join(dir, ".backup-*"))
+		require.NoError(t, err, "could not search the data directory")
+		return found
+	}
+
+	t.Run("Shared", func(t *testing.T) {
+		dbs, dir := open(t, config.BackupConfig{})
+		first := take(t, dbs, store.BackupOptions{Database: "reef", RestartHistory: true})
+		second := take(t, dbs, store.BackupOptions{Database: "REEF", RestartHistory: true, NoHistory: true})
+		require.Equal(t, first.Manifest.Created, second.Manifest.Created, "expected the callers to share a backup")
+		require.Len(t, copies(t, dir), 1, "expected one set of copies")
+
+		require.NoError(t, first.Close(), "could not close the first backup")
+		require.NoError(t, first.Close(), "expected closing twice to do nothing")
+		_, err := second.WriteTo(io.Discard)
+		require.NoError(t, err, "expected the copies to remain for the other caller")
+
+		require.NoError(t, second.Close(), "could not close the second backup")
+		require.Empty(t, copies(t, dir), "expected the last caller to remove the copies")
+
+		third := take(t, dbs, store.BackupOptions{Database: "reef"})
+		require.True(t, third.Manifest.Created.After(second.Manifest.Created), "expected a new backup")
+	})
+
+	t.Run("DifferentOptions", func(t *testing.T) {
+		dbs, _ := open(t, config.BackupConfig{})
+		running := take(t, dbs, store.BackupOptions{})
+
+		for _, opts := range []store.BackupOptions{{Database: "reef"}, {NoHistory: true}, {RestartHistory: true}} {
+			_, err := dbs.Backup(context.Background(), opts)
+			require.ErrorIs(t, err, errors.ErrBackupInProgress, "expected %+v to be refused", opts)
+		}
+
+		require.NoError(t, running.Close(), "could not close the backup")
+		take(t, dbs, store.BackupOptions{NoHistory: true})
+	})
+
+	t.Run("RejectConcurrent", func(t *testing.T) {
+		dbs, _ := open(t, config.BackupConfig{RejectConcurrent: true})
+		running := take(t, dbs, store.BackupOptions{})
+
+		_, err := dbs.Backup(context.Background(), store.BackupOptions{})
+		require.ErrorIs(t, err, errors.ErrBackupInProgress, "expected a second caller to be refused")
+
+		require.NoError(t, running.Close(), "could not close the backup")
+		take(t, dbs, store.BackupOptions{})
+	})
+
+	// A failed backup does not stay running.
+	t.Run("Failed", func(t *testing.T) {
+		dbs, _ := open(t, config.BackupConfig{RejectConcurrent: true})
+		_, err := dbs.Backup(context.Background(), store.BackupOptions{Database: "missing"})
+		require.ErrorIs(t, err, errors.ErrDatabaseNotFound, "expected no backup")
+		take(t, dbs, store.BackupOptions{})
+	})
+
+	t.Run("CanceledWhileWriting", func(t *testing.T) {
+		dbs, dir := open(t, config.BackupConfig{})
+		backup := take(t, dbs, store.BackupOptions{})
+
+		dbs.CancelBackups()
+		_, err := backup.WriteTo(io.Discard)
+		require.ErrorIs(t, err, errors.ErrClosed, "expected writing to stop")
+
+		require.NoError(t, backup.Close(), "could not close the backup")
+		require.Empty(t, copies(t, dir), "expected the copies to be removed")
+	})
+
+	// The timeout covers writing the backup, and a timed out backup that has not been
+	// closed does not block the next one.
+	t.Run("TimeoutWhileWriting", func(t *testing.T) {
+		dbs, dir := open(t, config.BackupConfig{Timeout: 2 * time.Second, RejectConcurrent: true})
+		backup := take(t, dbs, store.BackupOptions{})
+
+		require.Eventually(t, func() bool {
+			_, err := backup.WriteTo(io.Discard)
+			return errors.Is(err, errors.ErrBackupTimeout)
+		}, 10*time.Second, 50*time.Millisecond, "expected writing to time out")
+
+		next := take(t, dbs, store.BackupOptions{})
+		require.NoError(t, backup.Close(), "could not close the timed out backup")
+		_, err := next.WriteTo(io.Discard)
+		require.NoError(t, err, "expected the next backup to keep its copies")
+
+		require.NoError(t, next.Close(), "could not close the next backup")
+		require.Empty(t, copies(t, dir), "expected the copies to be removed")
+	})
+}
+
 // Dropping a database waits for a backup to copy it, and does not stall the requests
 // for other databases while it waits.
 func TestBackupBlocksDrop(t *testing.T) {
@@ -216,13 +328,7 @@ func TestBackupBlocksDrop(t *testing.T) {
 
 	ctx := &pausedContext{Context: context.Background(), paused: make(chan struct{}), resume: make(chan struct{})}
 	result := make(chan error, 1)
-	go func() {
-		backup, err := dbs.Backup(ctx, store.BackupOptions{})
-		if err == nil {
-			backup.Close()
-		}
-		result <- err
-	}()
+	go func() { result <- dbs.CopyWithContext(ctx, store.BackupOptions{}) }()
 	<-ctx.paused
 
 	dropped := make(chan error, 1)
