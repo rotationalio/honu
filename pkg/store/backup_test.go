@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
+	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
 )
 
@@ -370,4 +373,241 @@ func databaseNames(manifest store.BackupManifest) (names []string) {
 		names = append(names, db.Name)
 	}
 	return names
+}
+
+//===========================================================================
+// Restarting and Removing History
+//===========================================================================
+
+func TestBackupRestartHistory(t *testing.T) {
+	// A replica with later versions, deletions, and drops of every kind of record.
+	setup := func(t *testing.T) (dbs *store.Databases, ids []ulid.ULID) {
+		conf := databasesConfig(t.TempDir())
+		conf.Auth.AdminUsername, conf.Auth.AdminPassword = "admin", "supersecret"
+
+		dbs, err := store.OpenDatabases(&conf)
+		require.NoError(t, err, "could not open the registry")
+		t.Cleanup(func() { dbs.Close() })
+
+		ids = createBackupData(t, dbs, "reef")
+
+		// A database that was dropped and created again has a later version.
+		createBackupData(t, dbs, "lagoon")
+		require.NoError(t, dbs.Drop("lagoon"), "could not drop the database")
+		require.NoError(t, dbs.Create(&metadata.Database{Name: "lagoon"}), "could not create the database again")
+		require.NoError(t, dbs.Create(&metadata.Database{Name: "atoll"}), "could not create the database")
+		require.NoError(t, dbs.Drop("atoll"), "could not drop the database")
+
+		reef, err := dbs.Get("reef")
+		require.NoError(t, err, "could not get the reef database")
+		require.NoError(t, reef.New(&metadata.Collection{Name: "eels"}), "could not create a collection")
+		require.NoError(t, reef.Drop("eels"), "could not drop a collection")
+
+		// A third object is destroyed, and the first is deleted.
+		require.NoError(t, reef.Update(func(tx *store.Tx) error {
+			c, err := tx.Collection("turtles")
+			if err != nil {
+				return err
+			}
+
+			meta := &metadata.Metadata{MIME: "application/json"}
+			if err = c.Create(meta, []byte(`{"tag": "destroyed"}`)); err != nil {
+				return err
+			}
+			ids = append(ids, meta.ObjectID)
+
+			if err = c.Destroy(meta.ObjectID); err != nil {
+				return err
+			}
+			return c.Delete(ids[0])
+		}), "could not delete and destroy objects")
+		return dbs, ids
+	}
+
+	dbs, ids := setup(t)
+	manifest, restored := takeBackup(t, dbs, store.BackupOptions{RestartHistory: true})
+	require.True(t, manifest.Restarted, "expected the manifest to say that the history was restarted")
+	require.False(t, manifest.History, "expected no history")
+	require.ElementsMatch(t, []string{"reef", "lagoon"}, databaseNames(manifest), "expected only the live databases")
+	for _, db := range manifest.Databases {
+		require.Equal(t, lamport.Scalar{PID: uint32(testPID), VID: 1}, db.Version.Scalar, "expected the version of %s in the manifest to restart", db.Name)
+		require.Nil(t, db.Version.Parent, "expected no parent of %s", db.Name)
+	}
+
+	t.Run("EveryRecord", func(t *testing.T) {
+		for _, name := range []string{"honu", "reef", "lagoon"} {
+			requireRestarted(t, filepath.Join(restored, name, name+".db"))
+		}
+	})
+
+	t.Run("Data", func(t *testing.T) {
+		copied := openDatabases(t, restored)
+		listed, err := copied.List()
+		require.NoError(t, err, "could not list the databases")
+		require.Len(t, listed, 2, "expected the live databases")
+
+		admin, err := copied.System().FindUser("admin")
+		require.NoError(t, err, "expected the user to be copied")
+		require.Equal(t, uint64(1), admin.Version.Scalar.VID, "expected the version of the user to restart")
+
+		reef, err := copied.Get("reef")
+		require.NoError(t, err, "could not get the reef database")
+
+		collections, err := reef.Collections()
+		require.NoError(t, err, "could not list the collections")
+		require.Len(t, collections, 1, "expected the dropped collection to be left out")
+
+		require.NoError(t, reef.Update(func(tx *store.Tx) error {
+			c, err := tx.Collection("turtles")
+			require.NoError(t, err, "expected the collection to be copied")
+			require.False(t, c.Has(ids[0]), "expected the deleted object to be left out")
+			require.False(t, c.Has(ids[2]), "expected the destroyed object to be left out")
+
+			obj, err := c.Retrieve(ids[1], nil)
+			require.NoError(t, err, "could not retrieve the object")
+			data, err := obj.Data()
+			require.NoError(t, err, "could not read the object")
+			require.JSONEq(t, `{"tag": "tag-1-updated"}`, string(data), "expected the latest document")
+
+			meta, err := obj.Metadata()
+			require.NoError(t, err, "could not decode the metadata")
+			require.Equal(t, "application/json", meta.MIME, "expected the metadata to be kept")
+
+			found, err := c.Lookup("tag", "tag-1-updated")
+			require.NoError(t, err, "could not look up the index")
+			require.Equal(t, []ulid.ULID{ids[1]}, found, "expected the index entry")
+
+			// The restarted history continues from version 1.
+			require.NoError(t, c.Update(meta, []byte(`{"tag": "again"}`), nil), "could not update the object")
+			require.Equal(t, uint64(2), meta.Version.Scalar.VID, "expected the next version")
+			return nil
+		}), "could not use the copy")
+	})
+
+	t.Run("LiveDatabaseUnchanged", func(t *testing.T) {
+		reef, err := dbs.Get("reef")
+		require.NoError(t, err, "could not get the reef database")
+		require.NoError(t, reef.View(func(tx *store.Tx) error {
+			c, err := tx.Collection("turtles")
+			require.NoError(t, err, "could not get the collection")
+			require.Equal(t, 3, countVersions(t, c, ids[0]), "expected the history of the deleted object")
+			require.Equal(t, 2, countVersions(t, c, ids[1]), "expected the history of the updated object")
+			require.True(t, c.Has(ids[2]), "expected the destroy marker")
+			return nil
+		}), "could not read the database")
+	})
+
+	t.Run("OneDatabase", func(t *testing.T) {
+		manifest, restored := takeBackup(t, dbs, store.BackupOptions{Database: "lagoon", RestartHistory: true})
+		require.Equal(t, uint64(1), manifest.Databases[0].Version.Scalar.VID, "expected the version in the manifest to restart")
+		requireRestarted(t, filepath.Join(restored, "lagoon", "lagoon.db"))
+	})
+}
+
+// Requires that every record in the database file is version 1 and is the only version
+// of its ID.
+func requireRestarted(t *testing.T, path string) {
+	t.Helper()
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{ReadOnly: true})
+	require.NoError(t, err, "could not open the copy")
+	defer db.Close()
+
+	require.NoError(t, db.View(func(tx *bbolt.Tx) error {
+		return tx.ForEach(func(name []byte, bkt *bbolt.Bucket) error {
+			seen := make(map[string]bool)
+			return bkt.ForEach(func(key, value []byte) error {
+				if value == nil || keys.Key(key).Check() != nil {
+					return nil
+				}
+
+				require.Equal(t, uint64(1), keys.Key(key).Version().VID, "expected version 1 in bucket %x of %s", name, path)
+				id := string(keys.Key(key).ObjectPrefix())
+				require.False(t, seen[id], "expected one version of each record in bucket %x of %s", name, path)
+				seen[id] = true
+				return nil
+			})
+		})
+	}), "could not read the copy")
+}
+
+// History is removed in batches, so that one transaction does not hold all of the
+// changes. This writes more than one batch of them.
+func TestBackupRestartHistoryBatches(t *testing.T) {
+	dbs := openDatabases(t, t.TempDir())
+	require.NoError(t, dbs.Create(&metadata.Database{Name: "reef"}), "could not create the database")
+	reef, err := dbs.Get("reef")
+	require.NoError(t, err, "could not get the database")
+	require.NoError(t, reef.New(&metadata.Collection{Name: "turtles"}), "could not create the collection")
+
+	const count = 40
+	document := bytes.Repeat([]byte("x"), 1<<20)
+	ids := make([]ulid.ULID, 0, count)
+	require.NoError(t, reef.Update(func(tx *store.Tx) error {
+		c, err := tx.Collection("turtles")
+		if err != nil {
+			return err
+		}
+
+		for range count {
+			meta := &metadata.Metadata{MIME: "application/octet-stream"}
+			if err = c.Create(meta, []byte("first")); err != nil {
+				return err
+			}
+
+			if err = c.Update(meta, document, nil); err != nil {
+				return err
+			}
+			ids = append(ids, meta.ObjectID)
+		}
+		return nil
+	}), "could not write the objects")
+
+	_, restored := takeBackup(t, dbs, store.BackupOptions{RestartHistory: true})
+	requireRestarted(t, filepath.Join(restored, "reef", "reef.db"))
+
+	copied, err := openDatabases(t, restored).Get("reef")
+	require.NoError(t, err, "could not get the copy of the database")
+	require.NoError(t, copied.View(func(tx *store.Tx) error {
+		c, err := tx.Collection("turtles")
+		require.NoError(t, err, "expected the collection to be copied")
+
+		for i, id := range ids {
+			obj, err := c.Retrieve(id, nil)
+			require.NoError(t, err, "expected object %d to be copied", i)
+			data, err := obj.Data()
+			require.NoError(t, err, "could not read object %d", i)
+			require.Equal(t, document, data, "expected the latest document of object %d", i)
+		}
+		return nil
+	}), "could not read the copy")
+}
+
+// Removed records are not left in the pages of the files of a backup.
+func TestBackupErasesRemovedRecords(t *testing.T) {
+	dbs := openDatabases(t, t.TempDir())
+	require.NoError(t, dbs.Create(&metadata.Database{Name: "reef"}), "could not create the database")
+	reef, err := dbs.Get("reef")
+	require.NoError(t, err, "could not get the database")
+	require.NoError(t, reef.New(&metadata.Collection{Name: "turtles"}), "could not create the collection")
+
+	require.NoError(t, reef.Update(func(tx *store.Tx) error {
+		c, err := tx.Collection("turtles")
+		if err != nil {
+			return err
+		}
+
+		meta := &metadata.Metadata{MIME: "text/plain"}
+		if err = c.Create(meta, []byte("superseded-secret")); err != nil {
+			return err
+		}
+		return c.Update(meta, []byte("current-document"), nil)
+	}), "could not write the object")
+
+	for _, opts := range []store.BackupOptions{{NoHistory: true}, {RestartHistory: true}} {
+		_, restored := takeBackup(t, dbs, opts)
+		data, err := os.ReadFile(filepath.Join(restored, "reef", "reef.db"))
+		require.NoError(t, err, "could not read the copy")
+		require.Contains(t, string(data), "current-document", "expected the latest version")
+		require.NotContains(t, string(data), "superseded-secret", "expected the removed version to be erased")
+	}
 }
