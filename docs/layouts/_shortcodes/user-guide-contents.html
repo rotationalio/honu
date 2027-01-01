@@ -1,0 +1,41 @@
+{{- /*
+The table of contents of the user guide: the page that every language shares, then one
+row for each topic with a link to its page in each language of
+params.userGuide.languages. The topics are the pages of the first language, in the
+order of their weights. A language without a page for a topic has no link in that row.
+*/ -}}
+{{- $languages := site.Params.userGuide.languages -}}
+{{- $first := site.GetPage (printf "/user-guide/%s" (index $languages 0).id) -}}
+<table>
+  <thead>
+    <tr>
+      <th>Topic</th>
+      {{- range $languages }}
+      <th>{{ .name }}</th>
+      {{- end }}
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      {{- with site.GetPage "/user-guide/connecting" }}
+      <td><a href="{{ .RelPermalink }}">{{ .Title }}</a></td>
+      {{- end }}
+      <td colspan="{{ len $languages }}">Shared by every language</td>
+    </tr>
+    <tr>
+      <td>Creating a client</td>
+      {{- range $languages }}
+      <td>{{ $name := .name }}{{ with site.GetPage (printf "/user-guide/%s" .id) }}<a href="{{ .RelPermalink }}">{{ $name }} client</a>{{ end }}</td>
+      {{- end }}
+    </tr>
+    {{- range $topic := $first.RegularPages.ByWeight }}
+    <tr>
+      <td>{{ $topic.Title }}</td>
+      {{- range $languages }}
+      {{- $name := .name }}
+      <td>{{ with site.GetPage (printf "/user-guide/%s/%s" .id $topic.File.ContentBaseName) }}<a href="{{ .RelPermalink }}">{{ $name }} {{ lower .Title }}</a>{{ end }}</td>
+      {{- end }}
+    </tr>
+    {{- end }}
+  </tbody>
+</table>
