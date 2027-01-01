@@ -1,0 +1,24 @@
+{{- /*
+The table of contents of the documentation: one row for each top level section, in the
+order of their weights, with the description in its front matter. Getting Started,
+which holds this table, and the news posts are left out. A new section appears here
+without changing this file; give it a description.
+*/ -}}
+<table>
+  <thead>
+    <tr>
+      <th>Section</th>
+      <th>What it covers</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{- range site.Home.Sections.ByWeight }}
+    {{- if not (in (slice "quickstart" "posts") .Section) }}
+    <tr>
+      <td><a href="{{ .RelPermalink }}">{{ .Title }}</a></td>
+      <td>{{ .Description }}</td>
+    </tr>
+    {{- end }}
+    {{- end }}
+  </tbody>
+</table>

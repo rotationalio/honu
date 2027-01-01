@@ -1,5 +1,6 @@
 ---
 title: Contributing
+description: How to contribute code and documentation, for people and AI agents.
 weight: 450
 ---
 
@@ -18,3 +19,46 @@ Beyond the code, there are many ways to contribute:
 - Tell us about how you're using HonuDB!
 
 There are lots of ways to get involved, and we'd love to have you be a part of our community.
+
+## The ecosystem
+
+| Repository | Holds | Developer setup |
+| ---------- | ----- | --------------- |
+| [rotationalio/honu](https://github.com/rotationalio/honu) | The database, the Go client, and this documentation | [README](https://github.com/rotationalio/honu#readme) |
+| [rotationalio/pyhonu](https://github.com/rotationalio/pyhonu) | The Python client | [README](https://github.com/rotationalio/pyhonu#readme) |
+| [rotationalio/helm-charts](https://github.com/rotationalio/helm-charts) | The Helm chart for Kubernetes | [README](https://github.com/rotationalio/helm-charts#readme) |
+
+The Go client defines how a client behaves, and the Python client matches it.
+
+## Documentation
+
+Documentation for users is on this site, which covers every repository above. Its pages are Markdown files in `docs/content/` of the `honu` repository, and it is built with [Hugo](https://gohugo.io/) and published from the `main` branch. Documentation for developers, such as how to set up and test a repository, belongs in that repository's `README.md`.
+
+To preview the site, install Hugo and Go, then run:
+
+```bash
+cd docs
+hugo server
+```
+
+When you change how HonuDB or a client behaves:
+
+1. Update the pages that describe it. A change in `pyhonu` or `helm-charts` needs a pull request to `honu` too.
+2. Run the commands and code on the pages you changed against a released image.
+3. Check the spelling with `cspell`, and check that the site builds without warnings:
+
+```bash
+cd docs
+hugo --gc --minify --panicOnWarning --renderToMemory
+```
+
+A new top-level section appears in the [table of contents](/quickstart/#documentation) by itself. Give its `_index.md` a `description`.
+
+## Instructions for AI agents
+
+Before you change anything, read the `AGENTS.md` file at the root of each repository that you work in, and follow it:
+
+- [honu/AGENTS.md](https://github.com/rotationalio/honu/blob/main/AGENTS.md)
+- [pyhonu/AGENTS.md](https://github.com/rotationalio/pyhonu/blob/main/AGENTS.md)
+
+The `helm-charts` repository has none, so follow its `README.md`. The [documentation](#documentation) steps above apply to you as well. A change that affects users is not finished until this site describes it.

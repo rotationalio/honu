@@ -28,7 +28,7 @@ The replica reads its configuration from `HONU_` environment variables, and load
 cp .env.template .env
 ```
 
-The template runs the replica in cleartext on `127.0.0.1:3264`, with console logging, and stores its databases in `tmp/honu`, one directory for each database. To see every setting and its environment variable, run `go run ./cmd/honudb config`.
+The template runs the replica in cleartext on `127.0.0.1:3264`, with console logging, and stores its databases in `tmp/honu`, one directory for each database. A replica with no users creates an admin user, which the template names `admin` with the password `honudb`, for development only. To see every setting and its environment variable, run `go run ./cmd/honudb config`. To run a replica from the container image instead, follow [Run HonuDB](https://honudb.dev/quickstart/deploy/).
 
 Then start the replica with air:
 
@@ -42,11 +42,19 @@ Air builds `cmd/honudb` into `tmp/bin/honudb` and runs `honudb serve`, then rebu
 curl http://127.0.0.1:3264/v1/status
 ```
 
-A new replica has no databases to store collections in. Create one, then use its name in the routes and in the DSN of a client, such as `honu://127.0.0.1:3264/reef?tlsmode=disable`:
+A new replica has no databases to store collections in. To create one, first exchange the admin's username and password for a token:
 
 ```
-curl -X POST http://127.0.0.1:3264/v1/db -H "Content-Type: application/json" -d '{"name": "reef"}'
+TOKEN=$(curl -s -X POST http://127.0.0.1:3264/v1/authenticate -H "Content-Type: application/json" -d '{"username": "admin", "password": "honudb"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
 ```
+
+Then create the database:
+
+```
+curl -X POST http://127.0.0.1:3264/v1/db -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name": "reef"}'
+```
+
+Use the database's name in the routes and in the DSN of a client, such as `honu://admin:honudb@127.0.0.1:3264/reef?tlsmode=disable`.
 
 To start over with no databases, stop air and delete `tmp/honu`.
 
