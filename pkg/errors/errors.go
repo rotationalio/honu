@@ -28,6 +28,8 @@ var (
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
 	ErrCollectionExists     = Status(http.StatusConflict, "collection with specified name already exists")
 	ErrDatabaseNotFound     = Status(http.StatusNotFound, "database with specified name does not exist")
+	ErrPeerNotFound         = Status(http.StatusNotFound, "peer with specified PID does not exist")
+	ErrPeerExists           = Status(http.StatusConflict, "peer with specified PID already exists")
 	ErrDatabaseExists       = Status(http.StatusConflict, "database with specified name already exists")
 	ErrCollectionIdentifier = Status(http.StatusBadRequest, "collection identifier must be a name or ULID")
 	ErrRepairCollection     = Status(http.StatusInternalServerError, "collection is malformed or incorrectly initialized requiring repair")

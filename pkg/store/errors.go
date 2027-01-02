@@ -45,6 +45,10 @@ var (
 	// ErrNoUsers is returned when the users collection is missing from the system store.
 	ErrNoUsers = errors.New("the users collection does not exist in the system database")
 
+	// ErrNoPeers is returned when the replicas collection is missing from the system
+	// store.
+	ErrNoPeers = errors.New("the replicas collection does not exist in the system database")
+
 	// ErrSigningKeyNotFound is returned when no signing key has the ID.
 	ErrSigningKeyNotFound = errors.New("no signing key has the ID")
 
