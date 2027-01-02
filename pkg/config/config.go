@@ -5,6 +5,7 @@ import (
 
 	"go.rtnl.ai/confire"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/x/region"
 )
 
@@ -36,10 +37,19 @@ type Config struct {
 	// The size limit applies to object documents; management payloads such as
 	// collection metadata are limited separately by mime.MaxPayloadSize.
 	MaxDocumentSize int64 `split_words:"true" default:"16777216" desc:"maximum size in bytes of an object document in a request body (0 uses the 16 MiB default)"`
-	Store           StoreConfig
-	Backup          BackupConfig
-	Auth            AuthConfig `validate:"ignore"` // validated by AuthConfig.Validate, see below
-	TLS             TLSConfig  `validate:"ignore"` // validated by Config.Validate, see below
+
+	// How other replicas connect to this one, and the peers that it knows of before it
+	// has synced. See LoadBootstrapPeers for the format of the file.
+	Name           string   `desc:"the name of this replica in the list of peers (default: the hostname)"`
+	AdvertiseAddr  []string `split_words:"true" desc:"comma separated addresses (host or host:port) that other replicas connect to this one on; if unset they are discovered"`
+	BootstrapPeers string   `split_words:"true" desc:"path to a JSON file that lists known peers"`
+	Cluster        string   `desc:"name of the cluster this replica runs in, such as a kubernetes cluster, shared by the replicas that can use its cluster addresses"`
+	Network        string   `desc:"name of the private network this replica is on, such as a VPC, shared by the replicas that can use its private addresses"`
+
+	Store  StoreConfig
+	Backup BackupConfig
+	Auth   AuthConfig `validate:"ignore"` // validated by AuthConfig.Validate, see below
+	TLS    TLSConfig  `validate:"ignore"` // validated by Config.Validate, see below
 }
 
 // DocumentSizeLimit returns the largest object document, in bytes, that the server
@@ -92,6 +102,16 @@ func (c Config) Validate() (err error) {
 
 	if c.Backup.Timeout < 0 {
 		err = confire.Join(err, confire.Invalid("backup", "timeout", "must not be negative"))
+	}
+
+	for _, address := range c.GetAdvertiseAddr() {
+		if _, aerr := metadata.CanonicalAddress(address); aerr != nil {
+			err = confire.Join(err, confire.Wrap("", "advertiseAddr", "%q is not valid: %s", aerr, address, aerr))
+		}
+	}
+
+	if _, perr := c.LoadBootstrapPeers(); perr != nil {
+		err = confire.Join(err, confire.Wrap("", "bootstrapPeers", "%s is not a valid list of peers: %s", perr, c.BootstrapPeers, perr))
 	}
 
 	if aerr := c.Auth.Validate(); aerr != nil {
