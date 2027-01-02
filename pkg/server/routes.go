@@ -45,6 +45,7 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("POST /v1/users", s.CreateUser)
 	s.addRoute("GET /v1/users/{user}", s.RetrieveUser)
 	s.addRoute("DELETE /v1/users/{user}", s.DeleteUser)
+	s.addRoute("PUT /v1/users/{user}/password", s.ChangePassword)
 
 	// Authentication issues a token for a user. The management token of /v1/authenticate
 	// is for the replica, and the database token of /v1/db/{db}/authenticate is for the

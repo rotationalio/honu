@@ -145,6 +145,35 @@ func TestUsers(t *testing.T) {
 				c.requireStatus(t, rep, http.StatusConflict)
 			})
 
+			t.Run("ChangePassword", func(t *testing.T) {
+				before := c.do(t, http.MethodGet, "/v1/users/ada", nil).Header.Get(headerETag)
+
+				for _, identifier := range []string{"ada", created.ID.String()} {
+					secret := "quiet secret for " + identifier
+					rep := c.do(t, http.MethodPut, "/v1/users/"+identifier+"/password", &api.ChangePasswordRequest{Password: secret})
+					c.requireStatus(t, rep, http.StatusOK)
+					require.NotEqual(t, before, rep.Header.Get(headerETag), "expected the ETag of the new version")
+
+					changed := &api.User{}
+					codec.decode(t, requireNoPassword(t, rep), changed)
+					require.Equal(t, created.ID, changed.ID, "expected the user whose password changed")
+					require.True(t, changed.Modified.After(created.Modified), "expected the modified time to advance")
+
+					old := postAuthenticate(t, srv, "/v1/authenticate", "application/json", credentials)
+					require.Equal(t, http.StatusUnauthorized, old.StatusCode, "expected the old password not to authenticate")
+
+					credentials = &api.AuthenticateRequest{Username: "ada", Password: secret}
+					current := postAuthenticate(t, srv, "/v1/authenticate", "application/json", credentials)
+					require.Equal(t, http.StatusOK, current.StatusCode, "expected the new password to authenticate")
+				}
+
+				short := errors.ValidationError(nil, errors.InvalidField("password", errors.ErrPasswordLength))
+				missing := errors.ValidationError(nil, errors.MissingField("password"))
+				c.requireError(t, c.do(t, http.MethodPut, "/v1/users/ada/password", &api.ChangePasswordRequest{Password: "short"}), short)
+				c.requireError(t, c.do(t, http.MethodPut, "/v1/users/ada/password", &api.ChangePasswordRequest{}), missing)
+				c.requireError(t, c.do(t, http.MethodPut, "/v1/users/nobody/password", &api.ChangePasswordRequest{Password: "quiet secret"}), errors.ErrUserNotFound)
+			})
+
 			t.Run("Delete", func(t *testing.T) {
 				rep := c.do(t, http.MethodDelete, "/v1/users/ada", nil)
 				c.requireStatus(t, rep, http.StatusNoContent)

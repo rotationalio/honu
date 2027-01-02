@@ -249,6 +249,7 @@ func TestAudienceRoutes(t *testing.T) {
 		{"DatabaseOnCreateUser", http.MethodPost, "/v1/users", testDatabase, http.StatusForbidden},
 		{"DatabaseOnRetrieveUser", http.MethodGet, "/v1/users/admin", testDatabase, http.StatusForbidden},
 		{"DatabaseOnDeleteUser", http.MethodDelete, "/v1/users/admin", testDatabase, http.StatusForbidden},
+		{"DatabaseOnChangePassword", http.MethodPut, "/v1/users/admin/password", testDatabase, http.StatusForbidden},
 		{"DatabaseOnOtherDatabase", http.MethodGet, clctPath, "other", http.StatusForbidden},
 	}
 

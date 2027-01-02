@@ -86,6 +86,33 @@ func (s *Server) DeleteUser(w http.ResponseWriter, r *http.Request) (err error) 
 	return nil
 }
 
+// ChangePassword sets the password of the user in the path to the one in the request
+// body. The current password is not asked for, and tokens issued before the change stay
+// valid until they expire. The reply is 200 with the user and its new ETag, 404 if the
+// user does not exist or has been deleted, and 400 if the password is not valid.
+func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) (err error) {
+	in := &api.ChangePasswordRequest{}
+	if err = mime.Bind(w, r, in); err != nil {
+		return err
+	}
+
+	if err = in.Validate(); err != nil {
+		return err
+	}
+
+	var user *users.User
+	if user, err = s.lookupUser(r); err != nil {
+		return err
+	}
+
+	if user, err = s.dbs.System().ChangePassword(r.Context(), user.ID, in.Password); err != nil {
+		return err
+	}
+
+	setUserHeaders(w.Header(), user)
+	return render.Negotiate(r).Render(http.StatusOK, w, userReply(user))
+}
+
 // Returns the user named by the user path value of the request, which is the ID of the
 // user if it is a ULID and otherwise its username. A username cannot be a ULID (see
 // users.ValidateUsername).
