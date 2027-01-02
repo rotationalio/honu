@@ -1,0 +1,16 @@
+{
+  "pid": 8,
+  "name": "honu-a",
+  "addresses": ["honu-a.example.com:3264", "10.0.1.5:3264"],
+  "cluster": "reef-cluster",
+  "network": "reef-vpc",
+  "region": "gcp-us-west-1a",
+  "version": {
+    "scalar": "9.3",
+    "region": "gcp-us-west-1a",
+    "parent": "9.2",
+    "created": "2024-11-28T21:03:51Z"
+  },
+  "created": "2024-11-28T21:03:51Z",
+  "modified": "2024-11-28T21:03:51Z"
+}

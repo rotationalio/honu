@@ -107,6 +107,7 @@ var (
 	ErrEmptyName      = Status(http.StatusBadRequest, "identifier names cannot be empty")
 	ErrNameChar       = Status(http.StatusBadRequest, "identifier names cannot contain spaces or punctuation")
 	ErrNameDigitStart = Status(http.StatusBadRequest, "identifier names cannot start with a digit")
+	ErrInvalidAddress = Status(http.StatusBadRequest, "peer addresses must be a hostname or IP address with an optional port")
 	ErrReservedName   = Status(http.StatusBadRequest, "identifier name is reserved by the system")
 )
 

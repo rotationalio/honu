@@ -24,7 +24,7 @@ const regenerate = "regenerate the archive with: go run ./cmd/golden -format msg
 // Every type with a msgpack encoding that a client sends or receives.
 var vectorTypes = []string{
 	"Scalar", "Version", "SchemaVersion", "AccessControl", "Publisher", "Encryption",
-	"Compression", "Field", "Index", "Collection", "Database", "Reply", "DetailError",
+	"Compression", "Field", "Index", "Collection", "Database", "Peer", "Reply", "DetailError",
 	"StatusReply", "CountReply", "RestoreRequest", "StreamStatus", "AuthenticateRequest",
 	"AuthenticateReply",
 }

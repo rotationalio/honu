@@ -121,8 +121,14 @@ func (e *FieldError) Subfield(parent string) *FieldError {
 }
 
 // SubfieldArray prefixes the field with the name of its parent array and its index in
-// the array, and returns the field error.
+// the array, and returns the field error. If the field is empty, because the element of
+// the array is itself the value that is wrong, the field is only the parent and the
+// index, such as "addresses[1]".
 func (e *FieldError) SubfieldArray(parent string, index int) *FieldError {
+	if e.Field == "" {
+		e.Field = fmt.Sprintf("%s[%d]", parent, index)
+		return e
+	}
 	e.Field = fmt.Sprintf("%s[%d].%s", parent, index, e.Field)
 	return e
 }

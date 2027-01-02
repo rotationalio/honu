@@ -28,6 +28,7 @@ const (
 	TypeField               = "Field"
 	TypeIndex               = "Index"
 	TypeMetadata            = "Metadata"
+	TypePeer                = "Peer"
 	TypePublisher           = "Publisher"
 	TypeScalar              = "Scalar"
 	TypeSchemaVersion       = "SchemaVersion"
@@ -51,6 +52,7 @@ func init() {
 	framed[metadata.Field](TypeField)
 	framed[metadata.Index](TypeIndex)
 	framed[metadata.Metadata](TypeMetadata)
+	framed[metadata.Peer](TypePeer)
 	framed[metadata.Publisher](TypePublisher)
 	framed[lamport.Scalar](TypeScalar)
 	framed[metadata.SchemaVersion](TypeSchemaVersion)
@@ -146,6 +148,8 @@ func typeVectors() []Vector {
 		{Name: "Compression-required", Type: TypeCompression, Value: requiredCompression(), Description: "compression with only its required field, the algorithm, set"},
 		{Name: "Database-full", Type: TypeDatabase, Value: fullDatabase(), Description: "a database with every field set"},
 		{Name: "Database-required", Type: TypeDatabase, Value: requiredDatabase(), Description: "a database with only its required fields set; nil structs and empty lists are still encoded"},
+		{Name: "Peer-full", Type: TypePeer, Value: fullPeer(), Description: "a peer with every field set: the addresses are a count followed by strings"},
+		{Name: "Peer-required", Type: TypePeer, Value: requiredPeer(), Description: "a peer with only its required fields set; the empty address list, cluster, and network are still encoded"},
 		{Name: "Collection-full", Type: TypeCollection, Value: fullCollection(), Description: "a collection with every field set"},
 		{Name: "Collection-required", Type: TypeCollection, Value: requiredCollection(), Description: "a collection with only its required fields set; nil structs and empty lists are still encoded"},
 		{Name: "Index-full", Type: TypeIndex, Value: fullIndex(), Description: "an index with every field set: the type is a uint8 code and the fields are nested structs"},
@@ -250,6 +254,20 @@ func fullDatabase() *metadata.Database {
 		Flags:        0x01,
 		Created:      created,
 		Modified:     modified,
+	}
+}
+
+func fullPeer() *metadata.Peer {
+	return &metadata.Peer{
+		PID:       8,
+		Name:      "honu-a",
+		Addresses: metadata.AddressList{"honu-a.example.com:3264", "[2001:db8::1]:3264"},
+		Cluster:   "reef-cluster",
+		Network:   "reef-vpc",
+		Region:    region.LKE_US_EAST_1A,
+		Version:   &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 3}, Region: region.LKE_US_EAST_1A, Parent: &lamport.Scalar{PID: 8, VID: 2}, Tombstone: true, Created: modified},
+		Created:   created,
+		Modified:  modified,
 	}
 }
 
@@ -369,6 +387,17 @@ func requiredDatabase() *metadata.Database {
 		Version:  &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 1}, Region: region.LKE_US_EAST_1A, Created: created},
 		Owner:    ownerID,
 		Group:    groupID,
+		Created:  created,
+		Modified: created,
+	}
+}
+
+func requiredPeer() *metadata.Peer {
+	return &metadata.Peer{
+		PID:      8,
+		Name:     "honu-a",
+		Region:   region.LKE_US_EAST_1A,
+		Version:  &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 1}, Region: region.LKE_US_EAST_1A, Created: created},
 		Created:  created,
 		Modified: created,
 	}

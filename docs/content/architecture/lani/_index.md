@@ -304,6 +304,22 @@ For `GZIP`, `ZLIB`, and `DEFLATE`, −2 is Huffman coding only, −1 is the defa
 
 A database has the fields of a [Collection](#collection), in the same order, without the publisher, the schema, and the indexes. Its encryption and compression are the defaults for its new collections (see [Databases](/architecture/databases/#database-metadata)).
 
+### Peer
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | PID | `pid` | uint32 |
+| 2 | Name | `name` | string |
+| 3 | Addresses | `addresses` | list of strings |
+| 4 | Cluster | `cluster` | string |
+| 5 | Network | `network` | string |
+| 6 | Region | `region` | region |
+| 7 | Version | `version` | nested [Version](#version) |
+| 8 | Created | `created` | time |
+| 9 | Modified | `modified` | time |
+
+A peer is a replica of the network. Each address is a host and a port, such as `honu-a.example.com:3264` or `[2001:db8::1]:3264`. A peer has no encoded ID: its object ID is its PID as a big-endian integer in the last 4 of the 16 bytes, after zeros.
+
 ### Collection
 
 | # | Field | JSON | Encoding |
