@@ -21,7 +21,7 @@ import (
 // the same error for all of them, so that the reply does not say why a token failed.
 var rejectionErrors = []error{
 	errMissingToken,
-	store.ErrUserNotFound,
+	errors.ErrUserNotFound,
 	token.ErrMalformed,
 	token.ErrAlgorithm,
 	token.ErrUnknownKey,
@@ -120,8 +120,8 @@ func (s *Server) verifyToken(r *http.Request) (claims token.Claims, err error) {
 
 	// A user who has been deleted cannot use a token that was issued before it was.
 	if _, err = s.dbs.System().RetrieveUser(subject); err != nil {
-		if errors.Is(err, store.ErrUserNotFound) {
-			return claims, store.ErrUserNotFound
+		if errors.Is(err, errors.ErrUserNotFound) {
+			return claims, errors.ErrUserNotFound
 		}
 		return claims, err
 	}

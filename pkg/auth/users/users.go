@@ -1,9 +1,10 @@
 package users
 
 import (
+	"context"
 	"time"
 
-	"go.rtnl.ai/honu/pkg/auth/password"
+	"go.rtnl.ai/honu/pkg/auth"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/keys"
@@ -29,7 +30,11 @@ type User struct {
 // ID is zero, a new ULID is generated. The version is set on the user, not copied, and
 // its Created time is set to the creation time of the user, so the caller's version is
 // changed. A nil version is replaced by a new version that has only the Created time.
-func New(id ulid.ULID, username, secret string, version *metadata.Version) (u *User, err error) {
+//
+// ValidationErrors are returned if the username or secret is not valid (see Validate).
+// Hashing is limited (see auth.Hash), and ErrAuthBusy is returned if ctx is done before
+// the secret can be hashed.
+func New(ctx context.Context, id ulid.ULID, username, secret string, version *metadata.Version) (u *User, err error) {
 	if id.IsZero() {
 		id = ulid.Make()
 	}
@@ -41,6 +46,11 @@ func New(id ulid.ULID, username, secret string, version *metadata.Version) (u *U
 		Created:  time.Now(),
 	}
 
+	// Validate before hashing, which is slow.
+	if err = u.Validate(secret); err != nil {
+		return nil, err
+	}
+
 	// Align the timestamps
 	u.Modified = u.Created
 	if u.Version != nil {
@@ -50,7 +60,7 @@ func New(id ulid.ULID, username, secret string, version *metadata.Version) (u *U
 	}
 
 	// Create an argon2 hash of the password.
-	if u.Password, err = password.Hash(secret); err != nil {
+	if u.Password, err = auth.Hash(ctx, secret); err != nil {
 		return nil, err
 	}
 

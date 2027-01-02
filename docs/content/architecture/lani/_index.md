@@ -490,6 +490,34 @@ These types are sent in request and reply bodies. A reply in lani is the frame o
 | 1 | Token | `token` | string, the compact signed token |
 | 2 | Expires | `expires` | time, the expiry in nanoseconds since the Unix epoch |
 
+### User
+
+`User` is an account that can authenticate with the replica. A password is never part of a user, neither in plaintext nor as a hash.
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | ID | `id` | ULID |
+| 2 | Username | `username` | string |
+| 3 | Created | `created` | time |
+| 4 | Modified | `modified` | time |
+
+### CreateUserRequest
+
+`CreateUserRequest` is the body of a request to create a user.
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | Username | `username` | string |
+| 2 | Password | `password` | string |
+
+### ChangePasswordRequest
+
+`ChangePasswordRequest` is the body of a request to change a user's password.
+
+| # | Field | JSON | Encoding |
+| --- | --- | --- | --- |
+| 1 | Password | `password` | string, the new password |
+
 ### StreamStatus
 
 `StreamStatus` is the last frame of an [object stream](#object-streams).

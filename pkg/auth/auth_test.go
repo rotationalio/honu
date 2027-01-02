@@ -100,3 +100,29 @@ func TestVerifyCanceled(t *testing.T) {
 	require.False(t, valid, "expected no verification to succeed without a slot")
 	require.Len(t, slots, cap(slots), "expected the slots to be left as they were, since the caller never took one")
 }
+
+// Hash shares the slots of Verify, so that new passwords cannot exhaust memory either.
+func TestHash(t *testing.T) {
+	phc, err := Hash(context.Background(), "lovelace analytical engine")
+	require.NoError(t, err, "expected the secret to hash")
+
+	valid, err := password.Verify("lovelace analytical engine", phc)
+	require.NoError(t, err, "expected the hash to verify without an error")
+	require.True(t, valid, "expected the hash to be of the secret")
+	require.Empty(t, slots, "expected the slot to be given back")
+
+	for i := 0; i < cap(slots); i++ {
+		slots <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < cap(slots); i++ {
+			<-slots
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err = Hash(ctx, "lovelace analytical engine")
+	require.ErrorIs(t, err, errors.ErrAuthBusy, "expected a cancelled caller with no free slot to receive ErrAuthBusy")
+}

@@ -59,10 +59,10 @@ var (
 	// ErrNoSigningKeys is returned when the signing keys collection is missing from the
 	// system store.
 	ErrNoSigningKeys = errors.New("the signing keys collection does not exist in the system database")
-
-	// ErrUserNotFound is returned when no user has the ID or username.
-	ErrUserNotFound = errors.New("user does not exist")
 )
+
+// errStopScan stops a scan that has found what it was looking for.
+var errStopScan = errors.New("stop the scan")
 
 // errPeerUnchanged stops the registration of a peer whose stored record is current.
 var errPeerUnchanged = errors.New("the peer is unchanged")

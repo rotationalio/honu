@@ -26,7 +26,7 @@ var vectorTypes = []string{
 	"Scalar", "Version", "SchemaVersion", "AccessControl", "Publisher", "Encryption",
 	"Compression", "Field", "Index", "Collection", "Database", "Peer", "Reply", "DetailError",
 	"StatusReply", "CountReply", "RestoreRequest", "StreamStatus", "AuthenticateRequest",
-	"AuthenticateReply",
+	"AuthenticateReply", "User", "CreateUserRequest", "ChangePasswordRequest",
 }
 
 // Returns the vectors by name.

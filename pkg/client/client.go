@@ -50,6 +50,13 @@ type Client interface {
 	UpdatePeer(context.Context, *metadata.Peer) (*metadata.Peer, error)
 	DeletePeer(ctx context.Context, pid uint32) error
 
+	// Users
+	ListUsers(context.Context) ([]*api.User, error)
+	CreateUser(context.Context, *api.CreateUserRequest) (*api.User, error)
+	RetrieveUser(ctx context.Context, user string, opts ...RequestOption) (*api.User, error)
+	DeleteUser(ctx context.Context, user string) error
+	ChangePassword(ctx context.Context, user, password string) (*api.User, error)
+
 	// Backups
 	Backup(ctx context.Context, w io.Writer, opts *BackupOptions) (int64, error)
 

@@ -28,7 +28,7 @@ type session struct {
 	username string
 	password string
 
-	mu     sync.Mutex // guards tokens, which holds a token for each audience
+	mu     sync.Mutex // guards password and tokens, which holds a token for each audience
 	tokens map[string]*token
 }
 
@@ -46,6 +46,23 @@ func newSession(username, password string) *session {
 		username: username,
 		password: password,
 		tokens:   make(map[string]*token),
+	}
+}
+
+// Returns the username and password that the client authenticates with.
+func (s *session) credentials() *api.AuthenticateRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &api.AuthenticateRequest{Username: s.username, Password: s.password}
+}
+
+// Records the new password of the user, if it is the user of the session. Tokens that
+// the session holds stay valid, and the password is used to replace them.
+func (s *session) changePassword(username, password string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if username == s.username {
+		s.password = password
 	}
 }
 
@@ -232,7 +249,7 @@ func (s *APIv1) authenticate(ctx context.Context, tok *token, aud string) (strin
 		path = "/v1/db/" + url.PathEscape(aud) + "/authenticate"
 	}
 
-	in := &api.AuthenticateRequest{Username: s.session.username, Password: s.session.password}
+	in := s.session.credentials()
 	req, err := s.NewRequest(ctx, http.MethodPost, path, in, nil)
 	if err != nil {
 		return "", err

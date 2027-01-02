@@ -121,7 +121,7 @@ The replica is configured with environment variables. These are the ones that th
 | `HONU_DATA_DIR` | The directory that holds the databases. Required. |
 | `HONU_TLS_CHAIN_PATH` | The certificate chain. Without it, the replica serves in cleartext. |
 | `HONU_TLS_VERIFY_CLIENTS` | If `true`, clients must also present a certificate from the same CA (mutual TLS). |
-| `HONU_AUTH_ADMIN_USERNAME`, `HONU_AUTH_ADMIN_PASSWORD` | The admin user, created only when the replica has no users. Changing them later changes nothing. |
+| `HONU_AUTH_ADMIN_USERNAME`, `HONU_AUTH_ADMIN_PASSWORD` | The admin user, created only when the replica has no users. The password must be at least 8 characters. Changing these settings later changes nothing; use the [user routes](/architecture/api/#users) instead. |
 
 To list every setting, run `docker run --rm rotationalio/honu:v0.9.1 honudb config`.
 

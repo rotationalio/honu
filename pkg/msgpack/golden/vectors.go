@@ -47,6 +47,9 @@ func sharedVectors() ([]Vector, error) {
 		{"StatusReply-required", "a status reply with only its required field set"},
 		{"AuthenticateRequest-full", "an authentication request: the username and the password"},
 		{"AuthenticateReply-full", "an authentication reply: the token and the expiry time"},
+		{"User-full", "a user with every field set: the ID is 16 bytes of binary"},
+		{"CreateUserRequest-full", "a request to create a user: the username and the password"},
+		{"ChangePasswordRequest-full", "a request to change a password: the new password"},
 		{"CountReply-full", "a count reply: the count as an unsigned integer"},
 		{"RestoreRequest-full", "a restore request: the version to restore as a string"},
 		{"StreamStatus-full", "a stream status with every field set: the code is a signed integer"},
@@ -93,6 +96,9 @@ func zeroVectors() []Vector {
 		{"StreamStatus-zero", "a zero code and count", &api.StreamStatus{}},
 		{"AuthenticateRequest-zero", "an empty username and password", &api.AuthenticateRequest{}},
 		{"AuthenticateReply-zero", "the zero time is written as a time, not left out", &api.AuthenticateReply{}},
+		{"User-zero", "a zero ULID is 16 zero bytes; the zero times are left out", &api.User{}},
+		{"CreateUserRequest-zero", "an empty username and password", &api.CreateUserRequest{}},
+		{"ChangePasswordRequest-zero", "an empty password", &api.ChangePasswordRequest{}},
 	}
 }
 

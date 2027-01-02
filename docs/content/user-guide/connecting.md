@@ -27,7 +27,7 @@ Percent-encode any reserved character in the username or password, such as `@` a
 
 A client gets a token the first time it sends a request, and sends the token with each request after that. A token has an audience, which is the part of the replica it is for:
 
-- The replica's token authorizes the database catalog: listing, creating, retrieving, and dropping databases.
+- The replica's token authorizes everything outside of a database: the database catalog, [peers](/user-guide/go/peers/), [users](/user-guide/go/users/), and backups.
 - A database's token authorizes that database's collections, objects, and indexes. The client gets a token for each database that a request names the first time it needs one.
 
 The replica sets how long a token lasts with `HONU_AUTH_TOKEN_LIFETIME`, which defaults to one hour. The client keeps its tokens in memory, and they are lost when it exits.
