@@ -527,6 +527,13 @@ func TestBackupRestartHistory(t *testing.T) {
 			}
 			return c.Delete(ids[0])
 		}), "could not delete and destroy objects")
+
+		// One peer has two versions and another is deleted.
+		system := dbs.System()
+		require.NoError(t, system.CreatePeer(testPeer(2)), "could not create a peer")
+		require.NoError(t, system.UpdatePeer(testPeer(2)), "could not update the peer")
+		require.NoError(t, system.CreatePeer(testPeer(3)), "could not create a peer")
+		require.NoError(t, system.DeletePeer(3), "could not delete the peer")
 		return dbs, ids
 	}
 
@@ -555,6 +562,11 @@ func TestBackupRestartHistory(t *testing.T) {
 		admin, err := copied.System().FindUser("admin")
 		require.NoError(t, err, "expected the user to be copied")
 		require.Equal(t, uint64(1), admin.Version.Scalar.VID, "expected the version of the user to restart")
+
+		peers, err := copied.System().Peers()
+		require.NoError(t, err, "could not list the peers")
+		require.Equal(t, []uint32{2}, peerPIDs(peers), "expected the peer that was not deleted")
+		require.Equal(t, uint64(1), peers[0].Version.Scalar.VID, "expected the version of the peer to restart")
 
 		reef, err := copied.Get("reef")
 		require.NoError(t, err, "could not get the reef database")

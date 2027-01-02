@@ -28,6 +28,9 @@ var (
 	ErrNoCollection         = Status(http.StatusNotFound, "collection with specified ID or name does not exist")
 	ErrCollectionExists     = Status(http.StatusConflict, "collection with specified name already exists")
 	ErrDatabaseNotFound     = Status(http.StatusNotFound, "database with specified name does not exist")
+	ErrPeerNotFound         = Status(http.StatusNotFound, "peer with specified PID does not exist")
+	ErrPeerExists           = Status(http.StatusConflict, "peer with specified PID already exists")
+	ErrLocalPeer            = Status(http.StatusConflict, "the record of the local replica is set by its configuration and cannot be changed or deleted")
 	ErrDatabaseExists       = Status(http.StatusConflict, "database with specified name already exists")
 	ErrCollectionIdentifier = Status(http.StatusBadRequest, "collection identifier must be a name or ULID")
 	ErrRepairCollection     = Status(http.StatusInternalServerError, "collection is malformed or incorrectly initialized requiring repair")
@@ -107,6 +110,7 @@ var (
 	ErrEmptyName      = Status(http.StatusBadRequest, "identifier names cannot be empty")
 	ErrNameChar       = Status(http.StatusBadRequest, "identifier names cannot contain spaces or punctuation")
 	ErrNameDigitStart = Status(http.StatusBadRequest, "identifier names cannot start with a digit")
+	ErrInvalidAddress = Status(http.StatusBadRequest, "peer addresses must be a hostname or IP address with an optional port")
 	ErrReservedName   = Status(http.StatusBadRequest, "identifier name is reserved by the system")
 )
 

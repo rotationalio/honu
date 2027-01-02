@@ -23,6 +23,11 @@ var testEnv = contest.Env{
 	"HONU_CONSOLE_LOG":              "true",
 	"HONU_GOOGLE_LOG":               "true",
 	"HONU_BIND_ADDR":                "127.0.0.1:443",
+	"HONU_NAME":                     "honu-a",
+	"HONU_ADVERTISE_ADDR":           "honu-a.example.com,10.0.1.5:8000",
+	"HONU_BOOTSTRAP_PEERS":          "/etc/honu/peers.json",
+	"HONU_CLUSTER":                  "reef-cluster",
+	"HONU_NETWORK":                  "reef-vpc",
 	"HONU_READ_TIMEOUT":             "2m",
 	"HONU_WRITE_TIMEOUT":            "4m",
 	"HONU_IDLE_TIMEOUT":             "60m",
@@ -56,6 +61,10 @@ var validConfig = &config.Config{
 	WriteTimeout:    4 * time.Minute,
 	IdleTimeout:     60 * time.Minute,
 	MaxDocumentSize: 1 << 20,
+	Name:            "honu-a",
+	AdvertiseAddr:   []string{"honu-a.example.com", "10.0.1.5:8000"},
+	Cluster:         "reef-cluster",
+	Network:         "reef-vpc",
 	Store: config.StoreConfig{
 		ReadOnly:        true,
 		DataDir:         "/tmp/honu",
@@ -81,6 +90,8 @@ var validConfig = &config.Config{
 func TestConfig(t *testing.T) {
 	// Set required environment variables and cleanup after the test is complete.
 	chainPath := setTestEnv(t)
+	peersPath := writePeers(t, "[]")
+	t.Cleanup(contest.Env{"HONU_BOOTSTRAP_PEERS": peersPath}.Set())
 
 	conf, err := config.New()
 	require.NoError(t, err, "could not process configuration from the environment")
@@ -88,6 +99,7 @@ func TestConfig(t *testing.T) {
 	// Ensure configuration is correctly set from the environment
 	expected := *validConfig
 	expected.TLS.ChainPath = chainPath
+	expected.BootstrapPeers = peersPath
 	require.Equal(t, &expected, conf, "valid config should be equal to the expected valid config")
 }
 
@@ -281,14 +293,15 @@ func TestValidate(t *testing.T) {
 	})
 }
 
-// Sets the test environment and cleans it up after the test. HONU_TLS_CHAIN_PATH is set
-// to a certificate chain file created for the test, because the chain is loaded when
-// the configuration is validated. Returns the path of the chain file.
+// Sets the test environment and cleans it up after the test. HONU_TLS_CHAIN_PATH and
+// HONU_BOOTSTRAP_PEERS are set to files created for the test, because both are loaded
+// when the configuration is validated. Returns the path of the chain file.
 func setTestEnv(t *testing.T) string {
 	t.Helper()
 	path := certstest.NewCA(t, 0).Issue(t).WriteFile(t)
 	t.Cleanup(testEnv.Set())
 	t.Cleanup(contest.Env{"HONU_TLS_CHAIN_PATH": path}.Set())
+	t.Cleanup(contest.Env{"HONU_BOOTSTRAP_PEERS": writePeers(t, "[]")}.Set())
 	return path
 }
 

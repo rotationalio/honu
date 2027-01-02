@@ -211,6 +211,8 @@ func TestRequiredAudience(t *testing.T) {
 		{"/v1/db/honu/clct", metadata.SystemDatabase},
 		{"/v1/status", metadata.SystemDatabase},
 		{"/v1/backup", metadata.SystemDatabase},
+		{"/v1/peers", metadata.SystemDatabase},
+		{"/v1/peers/12", metadata.SystemDatabase},
 	}
 
 	for _, tc := range tests {
@@ -239,6 +241,9 @@ func TestAudienceRoutes(t *testing.T) {
 		{"DatabaseOnSameDatabase", http.MethodGet, clctPath, testDatabase, http.StatusOK},
 		{"DatabaseOnManagement", http.MethodGet, "/v1/db", testDatabase, http.StatusForbidden},
 		{"DatabaseOnBackup", http.MethodGet, "/v1/backup", testDatabase, http.StatusForbidden},
+		{"ManagementOnPeers", http.MethodGet, "/v1/peers", metadata.SystemDatabase, http.StatusOK},
+		{"DatabaseOnPeers", http.MethodGet, "/v1/peers", testDatabase, http.StatusForbidden},
+		{"DatabaseOnDeletePeer", http.MethodDelete, "/v1/peers/12", testDatabase, http.StatusForbidden},
 		{"DatabaseOnOtherDatabase", http.MethodGet, clctPath, "other", http.StatusForbidden},
 	}
 

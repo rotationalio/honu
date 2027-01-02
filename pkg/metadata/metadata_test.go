@@ -317,6 +317,13 @@ func TestOmitEmptyListsMsgpack(t *testing.T) {
 			[]string{"acl", "write_regions"},
 		},
 		{
+			"Peer",
+			&Peer{},
+			&Peer{Addresses: AddressList{}},
+			&Peer{Addresses: AddressList{"honu:3264"}},
+			[]string{"addresses"},
+		},
+		{
 			"Encryption",
 			&Encryption{},
 			&Encryption{EncryptionKey: Bytes{}, HMACSecret: Bytes{}, Signature: Bytes{}},

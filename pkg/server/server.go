@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -16,7 +15,9 @@ import (
 	"time"
 
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
+	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
 )
 
@@ -57,6 +58,27 @@ func New(conf *config.Config) (s *Server, err error) {
 	// Open the databases in the data directory.
 	if s.dbs, err = store.OpenDatabases(conf); err != nil {
 		return nil, err
+	}
+
+	// The peers that the replica knows of before it has synced. The list is read before
+	// the databases are opened, and written to the system database once they are.
+	var bootstrap []*metadata.Peer
+	if bootstrap, err = conf.LoadBootstrapPeers(); err != nil {
+		// Invalid peers are left out of the list, which does not stop the server.
+		var invalid errors.ValidationErrors
+		if !errors.As(err, &invalid) {
+			return nil, fmt.Errorf("could not load the peer bootstrap list: %w", err)
+		}
+
+		logger.Warn("skipped invalid peers of the bootstrap list",
+			slog.String("path", conf.BootstrapPeers),
+			slog.String("error", invalid.Error()),
+		)
+	}
+
+	if err = s.dbs.System().BootstrapPeers(bootstrap); err != nil {
+		s.dbs.Close()
+		return nil, fmt.Errorf("could not store the peer bootstrap list: %w", err)
 	}
 
 	// Create the router and register the routes
@@ -127,6 +149,13 @@ func (s *Server) Serve() (err error) {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	go s.handleSignals(signals)
+
+	// Record the local replica as a peer before it is ready, now that the port is known. A
+	// shutdown that has already closed the databases is not a failure to register.
+	if err = s.register(sock.Addr()); err != nil && !errors.Is(err, errors.ErrClosed) {
+		sock.Close()
+		return fmt.Errorf("could not register the local replica as a peer: %w", err)
+	}
 
 	s.setURL(sock.Addr())
 	s.SetStatus(true, true)

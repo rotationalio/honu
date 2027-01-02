@@ -158,6 +158,12 @@ func TestSystemCollections(t *testing.T) {
 	}
 }
 
+// Regression: the IDs of the replicas and access control collections were swapped.
+func TestSystemCollectionNames(t *testing.T) {
+	require.Equal(t, "networking", string(store.SystemReplicas[6:]), "expected the replicas collection to have the networking ID")
+	require.Equal(t, "accesslist", string(store.SystemAccessControl[6:]), "expected the access control collection to have the access list ID")
+}
+
 func Example_system_names() {
 	convert := func(b []byte) string {
 		s := make([]byte, 0, len(b))
@@ -194,8 +200,8 @@ func Example_system_names() {
 	// Output:
 	// honu honuagent  (1984-03-19T12:08:28Z)
 	// honu collection (1984-03-19T12:08:28Z)
-	// honu accesslist (1984-03-19T12:08:28Z)
 	// honu networking (1984-03-19T12:08:28Z)
+	// honu accesslist (1984-03-19T12:08:28Z)
 	// honu identities (1984-03-19T12:08:28Z)
 	// honu databases  (1984-03-19T12:08:28Z)
 }

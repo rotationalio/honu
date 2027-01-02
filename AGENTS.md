@@ -27,6 +27,9 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
 
 - Always pass `context.Context` as the first parameter in I/O or network functions.
 - Use `any` instead of `interface{}`.
+- Call the replica that the code runs in the local replica (`local` in identifiers),
+  not "self" or "this replica". Call the replicas that it connects to, or that connect
+  to it, peers, remote replicas, or `remote`.
 - Check errors by assigning in the `if` statement rather than with `:=` on the line
   before it. Declare the variables first (with `var`, or as named results), then
   assign them in the condition:

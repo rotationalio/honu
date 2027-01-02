@@ -145,9 +145,9 @@ func TestNoDatabase(t *testing.T) {
 	}
 }
 
-// The database methods send their requests to the database routes, whether or not the
-// DSN of the client names a database.
-func TestDatabaseManagementRoutes(t *testing.T) {
+// The database and peer methods send their requests to the management routes, whether or
+// not the DSN of the client names a database.
+func TestManagementRoutes(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		received []string
@@ -174,6 +174,17 @@ func TestDatabaseManagementRoutes(t *testing.T) {
 			return err
 		}},
 		{"DropDatabase", http.MethodDelete, "/v1/db/Lagoon", func(c client.Client) error { return c.DropDatabase(ctx, "Lagoon") }},
+		{"ListPeers", http.MethodGet, "/v1/peers", func(c client.Client) error { _, err := c.ListPeers(ctx); return err }},
+		{"CreatePeer", http.MethodPost, "/v1/peers", func(c client.Client) error {
+			_, err := c.CreatePeer(ctx, &metadata.Peer{PID: 12})
+			return err
+		}},
+		{"RetrievePeer", http.MethodGet, "/v1/peers/12", func(c client.Client) error { _, err := c.RetrievePeer(ctx, 12); return err }},
+		{"UpdatePeer", http.MethodPut, "/v1/peers/12", func(c client.Client) error {
+			_, err := c.UpdatePeer(ctx, &metadata.Peer{PID: 12})
+			return err
+		}},
+		{"DeletePeer", http.MethodDelete, "/v1/peers/4294967295", func(c client.Client) error { return c.DeletePeer(ctx, 4294967295) }},
 	}
 
 	for _, path := range []string{"", "/reef"} {
@@ -190,7 +201,7 @@ func TestDatabaseManagementRoutes(t *testing.T) {
 
 				mu.Lock()
 				defer mu.Unlock()
-				require.Equal(t, []string{tc.method + " " + tc.path}, received, "expected one request to the database route")
+				require.Equal(t, []string{tc.method + " " + tc.path}, received, "expected one request to the management route")
 			})
 		}
 	}

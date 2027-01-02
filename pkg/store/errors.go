@@ -45,6 +45,14 @@ var (
 	// ErrNoUsers is returned when the users collection is missing from the system store.
 	ErrNoUsers = errors.New("the users collection does not exist in the system database")
 
+	// ErrNoPeers is returned when the replicas collection is missing from the system
+	// store.
+	ErrNoPeers = errors.New("the replicas collection does not exist in the system database")
+
+	// ErrNotLocal is returned when the peer to register does not have the PID of the
+	// local replica.
+	ErrNotLocal = errors.New("only the local replica can be registered")
+
 	// ErrSigningKeyNotFound is returned when no signing key has the ID.
 	ErrSigningKeyNotFound = errors.New("no signing key has the ID")
 
@@ -55,6 +63,9 @@ var (
 	// ErrUserNotFound is returned when no user has the ID or username.
 	ErrUserNotFound = errors.New("user does not exist")
 )
+
+// errPeerUnchanged stops the registration of a peer whose stored record is current.
+var errPeerUnchanged = errors.New("the peer is unchanged")
 
 // errStopScan stops a scan of the users early, without reporting an error to the caller.
 var errStopScan = errors.New("stop scanning users")

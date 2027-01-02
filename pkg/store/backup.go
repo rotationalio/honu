@@ -777,6 +777,8 @@ func restartRecord(bucket, key, value []byte) (_, _ []byte, keep bool, err error
 		version, data, keep, err = restartSystem(value, &users.User{}, func(u *users.User) *metadata.Version { return u.Version })
 	case id == SystemSigning:
 		version, data, keep, err = restartSystem(value, &sign.Key{}, func(k *sign.Key) *metadata.Version { return k.Version })
+	case id == SystemReplicas:
+		version, data, keep, err = restartSystem(value, &metadata.Peer{}, func(p *metadata.Peer) *metadata.Version { return p.Version })
 	case bytes.HasPrefix(bucket, SystemPrefix[:]):
 		// A new system collection must be added here before its records can be copied.
 		return nil, nil, false, fmt.Errorf("cannot restart the history of a record in system collection %s", id)

@@ -34,6 +34,8 @@ func sharedVectors() ([]Vector, error) {
 		{"Compression-required", "compression with only the algorithm set"},
 		{"Database-full", "a database with every field set: times are extension type 5"},
 		{"Database-required", "a database with only its required fields set"},
+		{"Peer-full", "a peer with every field set: the addresses are an array of strings"},
+		{"Peer-required", "a peer with only its required fields set"},
 		{"Collection-full", "a collection with every field set: lists are arrays of nested maps"},
 		{"Collection-required", "a collection with only its required fields set"},
 		{"Index-full", "an index with every field set: the type is its code and the fields are nested maps"},
@@ -82,6 +84,7 @@ func zeroVectors() []Vector {
 		{"Index-zero", "nil fields are written as nil", &metadata.Index{}},
 		{"Collection-zero", "a collection without a version writes nil; its empty fields and zero times are left out", &metadata.Collection{}},
 		{"Database-zero", "a database without a version writes nil; its empty fields and zero times are left out", &metadata.Database{}},
+		{"Peer-zero", "a peer without a version writes nil; its empty fields and zero times are left out", &metadata.Peer{}},
 		{"Reply-zero", "a failed reply without an error", &api.Reply{}},
 		{"DetailError-zero", "a detail error with empty strings", &api.DetailError{}},
 		{"StatusReply-zero", "a status reply with an empty status", &api.StatusReply{}},
@@ -136,6 +139,11 @@ func edgeVectors() []Vector {
 			"Database-empty-lists",
 			"empty lists are left out, as nil lists are",
 			&metadata.Database{ACL: metadata.AccessList{}, WriteRegions: metadata.RegionList{}},
+		},
+		{
+			"Peer-empty-addresses",
+			"an empty list of addresses is left out, as a nil list is",
+			&metadata.Peer{Addresses: metadata.AddressList{}},
 		},
 		{
 			"Encryption-empty-bytes",

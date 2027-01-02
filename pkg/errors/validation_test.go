@@ -190,6 +190,12 @@ func TestFieldError(t *testing.T) {
 				14,
 				"invalid field prom.queens[14].banner: banner must have ## prefix",
 			},
+			{
+				errors.IncorrectField("", "not an address"),
+				"addresses",
+				1,
+				"invalid field addresses[1]: not an address",
+			},
 		}
 
 		for i, tc := range tests {

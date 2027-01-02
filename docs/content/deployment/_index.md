@@ -12,6 +12,8 @@ These pages describe how to run a HonuDB replica in production for long running 
 | [Kubernetes](/deployment/kubernetes/) | You run a Kubernetes cluster. This uses our Helm chart. |
 | [Linux binary](/deployment/binary/) | You run services directly on Linux, without containers. |
 
+To tell a replica about other replicas, see [Managing peers](/deployment/peers/).
+
 ## Before you deploy
 
 - **Run one replica for each set of data.** Honu does not replicate yet, so two replicas do not share anything.
