@@ -133,7 +133,12 @@ func (o *Field) indexable() bool {
 		}
 	}
 
-	switch o.Type {
+	return o.Type.indexable()
+}
+
+// Returns true if index keys are defined for values of the field type.
+func (t FieldType) indexable() bool {
+	switch t {
 	case StringField, BlobField, ULIDField, UUIDField, IntField, UIntField, FloatField, TimeField, BoolField:
 		return true
 	default:

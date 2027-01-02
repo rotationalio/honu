@@ -1,13 +1,17 @@
 package metadata_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/errors"
+	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
+	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
@@ -142,4 +146,89 @@ func TestDatabaseTombstone(t *testing.T) {
 	require.Nil(t, db.Encryption, "expected the tombstone to clear the encryption")
 	require.Nil(t, db.Compression, "expected the tombstone to clear the compression")
 	require.Zero(t, db.Flags, "expected the tombstone to clear the flags")
+}
+
+var _ index.Document = (*metadata.Database)(nil)
+
+func TestDatabaseIndexKeys(t *testing.T) {
+	// The times are fixed and in UTC so that they round trip through lani.
+	db := &metadata.Database{
+		ID:       ulid.MustParse("01JZ8TZ0A1B2C3D4E5F6G7H8J9"),
+		Name:     "reef",
+		Owner:    ulid.MustParse("01JZ8V4X3B5N8R9T2K7M6P4Q1S"),
+		Created:  time.Date(2026, 12, 21, 12, 0, 0, 5, time.UTC),
+		Modified: time.Date(2026, 12, 22, 12, 0, 0, 7, time.UTC),
+	}
+
+	// The ACL and write regions are unsorted and have duplicates and a nil entry.
+	first, second := ulid.MustParse("01JZ8TZ0A1B2C3D4E5F6G7H8J9"), ulid.MustParse("01JZ8V4X3B5N8R9T2K7M6P4Q1S")
+	db.ACL = metadata.AccessList{
+		{ClientID: second, Permissions: 4},
+		nil,
+		{ClientID: first, Permissions: 4},
+		{ClientID: second, Permissions: 0},
+	}
+	db.WriteRegions = metadata.RegionList{region.GCP_US_EAST_1B, region.DEVELOPMENT, region.GCP_US_EAST_1B}
+
+	regions := []keys.Index{keys.UIntIndex(uint64(region.GCP_US_EAST_1B)), keys.UIntIndex(uint64(region.DEVELOPMENT))}
+	slices.SortFunc(regions, keys.Index.Compare)
+
+	created, err := keys.TimeIndex(db.Created)
+	require.NoError(t, err, "the created time must be in range")
+	modified, err := keys.TimeIndex(db.Modified)
+	require.NoError(t, err, "the modified time must be in range")
+
+	// The group is zero, so it is null.
+	tests := []struct {
+		field     string
+		fieldType metadata.FieldType
+		expected  []keys.Index
+	}{
+		{"id", metadata.ULIDField, []keys.Index{keys.ULIDIndex(db.ID)}},
+		{"name", metadata.StringField, []keys.Index{keys.StringIndex("reef")}},
+		{"owner", metadata.ULIDField, []keys.Index{keys.ULIDIndex(db.Owner)}},
+		{"group", metadata.ULIDField, []keys.Index{}},
+		{"created", metadata.TimeField, []keys.Index{created}},
+		{"modified", metadata.TimeField, []keys.Index{modified}},
+		{"acl.client_id", metadata.ULIDField, []keys.Index{keys.ULIDIndex(first), keys.ULIDIndex(second)}},
+		{"acl.permissions", metadata.UIntField, []keys.Index{keys.UIntIndex(0), keys.UIntIndex(4)}},
+		{"write_regions", metadata.UIntField, regions},
+		{"acl", metadata.StringField, []keys.Index{}},
+		{"flags", metadata.UIntField, []keys.Index{}},
+		{"Name", metadata.StringField, []keys.Index{}},
+		{"name.first", metadata.StringField, []keys.Index{}},
+	}
+
+	data, err := object.MarshalSystem(db)
+	require.NoError(t, err, "the database must marshal as a system object")
+	decoded := &metadata.Database{}
+	require.NoError(t, object.UnmarshalSystem(data, decoded), "the database must unmarshal from a system object")
+
+	for _, tc := range tests {
+		t.Run(tc.field, func(t *testing.T) {
+			field := &metadata.Field{Name: tc.field, Type: tc.fieldType}
+
+			indexes, err := db.IndexKeys(field)
+			require.NoError(t, err, "the field must be indexable")
+			require.Equal(t, tc.expected, indexes, "the keys must be those of the field's value")
+
+			indexes, err = decoded.IndexKeys(field)
+			require.NoError(t, err, "the decoded field must be indexable")
+			require.Equal(t, tc.expected, indexes, "the keys must not change in a round trip")
+		})
+	}
+
+	t.Run("empty lists", func(t *testing.T) {
+		empty := &metadata.Database{}
+		for _, name := range []string{"acl.client_id", "acl.permissions", "write_regions"} {
+			indexes, err := empty.IndexKeys(&metadata.Field{Name: name, Type: metadata.UIntField})
+			require.NoError(t, err, "an empty list has no values to reject")
+			require.Empty(t, indexes, "%s of an empty database has no keys", name)
+		}
+	})
+
+	t.Run("type mismatch", func(t *testing.T) {
+		_, err := db.IndexKeys(&metadata.Field{Name: "name", Type: metadata.IntField})
+		require.ErrorIs(t, err, metadata.ErrValueType, "a name cannot be indexed as a number")
+	})
 }

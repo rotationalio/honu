@@ -7,6 +7,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/lani"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
@@ -101,6 +102,53 @@ func (db *Database) Validate() (err error) {
 	}
 
 	return errors.ValidationError(nil, fields...)
+}
+
+// IndexKeys returns the index keys of a field of the database, so that the catalog can
+// be indexed (see index.Document). The fields are:
+//
+//   - "id", "owner", "group": ULID
+//   - "name": STRING
+//   - "created", "modified": TIME
+//   - "acl.client_id": the ULID of the client of each entry of the ACL
+//   - "acl.permissions": the permissions of each entry of the ACL, as a UINT
+//   - "write_regions": the number of each region, as a UINT
+//
+// Any other field is missing from the database and has no keys. See RecordIndexKeys
+// for null values and errors.
+func (db *Database) IndexKeys(field *Field) ([]keys.Index, error) {
+	var values []any
+	switch field.Name {
+	case "id":
+		values = []any{db.ID}
+	case "name":
+		values = []any{db.Name}
+	case "owner":
+		values = []any{db.Owner}
+	case "group":
+		values = []any{db.Group}
+	case "created":
+		values = []any{db.Created}
+	case "modified":
+		values = []any{db.Modified}
+	case "acl.client_id":
+		for _, ac := range db.ACL {
+			if ac != nil {
+				values = append(values, ac.ClientID)
+			}
+		}
+	case "acl.permissions":
+		for _, ac := range db.ACL {
+			if ac != nil {
+				values = append(values, uint64(ac.Permissions))
+			}
+		}
+	case "write_regions":
+		for _, r := range db.WriteRegions {
+			values = append(values, uint64(r))
+		}
+	}
+	return RecordIndexKeys(field, values...)
 }
 
 // Modifies the database in place to be a tombstone version, which is written when the
