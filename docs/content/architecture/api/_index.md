@@ -43,7 +43,7 @@ Actions and views keep their full names after the resource they act on:
 | `POST .../idx/{idx}/reindex` | Rebuild one index |
 | `GET .../idx/{idx}/obj` | Stream the objects that match the query, such as a value or a range |
 
-The status route, `/v1/status`, the [backup](#backups) route, `/v1/backup`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
+The status route, `/v1/status`, the [backup](#backups) route, `/v1/backup`, the [peer](#peers) routes, `/v1/peers`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
 
 Because the database is always the component after `/v1/db`, no database name can be mistaken for another route, and the router can register every pattern without conflicts.
 
@@ -139,6 +139,29 @@ Every route except the status route, the health probes, and the authenticate rou
 
 An error reply has the status code of the failure and a body that holds the reply's `error` field, in the negotiated format. A client that accepts none of the formats receives the message as plain text. The [error replies](/architecture/errors/) page describes the reply's fields and the status codes.
 
+## Peers
+
+The peer routes manage the [list of peers](/deployment/peers/) of the replica, for an administrator. Replicas do not use them to talk to each other. They need a management token.
+
+| Route | Does | Success |
+|---|---|---|
+| `GET /v1/peers` | List the peers in PID order, including the replica itself | 200 |
+| `POST /v1/peers` | Add a peer | 201 with the peer |
+| `GET /v1/peers/{pid}` | Retrieve a peer | 200 with the peer |
+| `PUT /v1/peers/{pid}` | Replace a peer; fields left out of the body are cleared | 200 with the peer |
+| `DELETE /v1/peers/{pid}` | Delete a peer, which leaves a tombstone | 204 |
+
+The other replies are:
+
+| Status | Reason |
+|---|---|
+| 400 | The peer is not valid, such as an address that cannot be parsed, or the body of a `PUT` names another PID |
+| 404 | The peer does not exist or has been deleted |
+| 409 | The PID exists, or the request would create, change, or delete the entry of the replica that serves it |
+| 422 | A change to the peers of a read-only replica |
+
+A retrieve, create, or update replies with the peer's `ETag`, and a retrieve supports [conditional requests](#conditional-requests). `PUT` does not check `If-Match`, so the last write wins.
+
 ## Backups
 
 `GET /v1/backup` streams a backup of the replica while it keeps serving requests. The reply is a gzipped tar archive (`application/gzip`) that `honudb restore` reads. It needs a management token.
@@ -187,7 +210,7 @@ The server writes these response headers:
 |---|---|
 | `Content-Type` | Every reply with a body. For a document, the stored MIME type, or lani for a lani frame |
 | `Content-Length` | Documents and lani frames |
-| `ETag` | Databases, collections, objects, metadata, and versions: the version in quotes, such as `"8.12"` |
+| `ETag` | Databases, peers, collections, objects, metadata, and versions: the version in quotes, such as `"8.12"` |
 | `Last-Modified` | Objects, metadata, and versions |
 | `Location` | Creating an object, and restoring a version: the path of the new item |
 | `Allow` | A 405 reply |
@@ -206,7 +229,7 @@ When the replica is in maintenance mode, every request receives a 503 with a sta
 
 ## Conditional requests
 
-A route that retrieves one database, collection, object, or version replies with an `ETag` header: the version of the item in double quotes, such as `"8.12"`. A client that already holds a version sends that ETag in `If-None-Match` to find out whether the item has changed:
+A route that retrieves one database, peer, collection, object, or version replies with an `ETag` header: the version of the item in double quotes, such as `"8.12"`. A client that already holds a version sends that ETag in `If-None-Match` to find out whether the item has changed:
 
 | Request | Reply |
 |---|---|

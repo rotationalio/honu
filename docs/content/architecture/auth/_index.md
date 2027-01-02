@@ -50,6 +50,7 @@ A request without a valid token receives 401 with a `WWW-Authenticate: Bearer` h
 | Routes | Token that is accepted |
 |---|---|
 | `GET /v1/db`, `POST /v1/db`, `DELETE /v1/db/{db}` | Management token |
+| `/v1/peers` and `/v1/peers/{pid}` | Management token |
 | `GET /v1/db/{db}` | Management token, or a token for `{db}` |
 | Every route under `/v1/db/{db}/` | Token for `{db}`. A management token is refused. |
 

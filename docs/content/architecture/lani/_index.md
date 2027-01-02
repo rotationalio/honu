@@ -318,7 +318,7 @@ A database has the fields of a [Collection](#collection), in the same order, wit
 | 8 | Created | `created` | time |
 | 9 | Modified | `modified` | time |
 
-A peer is a replica of the network. Each address is a host and a port, such as `honu-a.example.com:3264` or `[2001:db8::1]:3264`. A peer has no encoded ID: its object ID is its PID as a big-endian integer in the last 4 of the 16 bytes, after zeros.
+A peer is a replica of the network. Each address is a host and a port, such as `honu-a.example.com:3264` or `[2001:db8::1]:3264`. A peer may have no addresses. A peer has no encoded ID: its object ID is its PID as a big-endian integer in the last 4 of the 16 bytes, after zeros.
 
 ### Collection
 
