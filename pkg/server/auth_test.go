@@ -244,6 +244,11 @@ func TestAudienceRoutes(t *testing.T) {
 		{"ManagementOnPeers", http.MethodGet, "/v1/peers", metadata.SystemDatabase, http.StatusOK},
 		{"DatabaseOnPeers", http.MethodGet, "/v1/peers", testDatabase, http.StatusForbidden},
 		{"DatabaseOnDeletePeer", http.MethodDelete, "/v1/peers/12", testDatabase, http.StatusForbidden},
+		{"ManagementOnUsers", http.MethodGet, "/v1/users", metadata.SystemDatabase, http.StatusOK},
+		{"DatabaseOnUsers", http.MethodGet, "/v1/users", testDatabase, http.StatusForbidden},
+		{"DatabaseOnCreateUser", http.MethodPost, "/v1/users", testDatabase, http.StatusForbidden},
+		{"DatabaseOnRetrieveUser", http.MethodGet, "/v1/users/admin", testDatabase, http.StatusForbidden},
+		{"DatabaseOnDeleteUser", http.MethodDelete, "/v1/users/admin", testDatabase, http.StatusForbidden},
 		{"DatabaseOnOtherDatabase", http.MethodGet, clctPath, "other", http.StatusForbidden},
 	}
 
