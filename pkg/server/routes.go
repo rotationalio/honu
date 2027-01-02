@@ -33,6 +33,13 @@ func (s *Server) setupRoutes() (err error) {
 	s.addRoute("GET /v1/db/{db}", s.RetrieveDatabase)
 	s.addRoute("DELETE /v1/db/{db}", s.DropDatabase)
 
+	// Peers resource, the replicas of the network, for an administrator.
+	s.addRoute("GET /v1/peers", s.ListPeers)
+	s.addRoute("POST /v1/peers", s.CreatePeer)
+	s.addRoute("GET /v1/peers/{pid}", s.RetrievePeer)
+	s.addRoute("PUT /v1/peers/{pid}", s.UpdatePeer)
+	s.addRoute("DELETE /v1/peers/{pid}", s.DeletePeer)
+
 	// Authentication issues a token for a user. The management token of /v1/authenticate
 	// is for the replica, and the database token of /v1/db/{db}/authenticate is for the
 	// database named in the path.

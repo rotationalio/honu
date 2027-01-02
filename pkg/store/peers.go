@@ -120,12 +120,17 @@ func (s *Store) RetrievePeer(pid uint32) (peer *metadata.Peer, err error) {
 // the creation and modification times. A peer that was deleted is written as the next
 // version after its tombstone.
 //
-// ErrPeerExists is returned if a peer with the PID exists, and ErrReadOnlyDB if the
-// replica is read-only.
+// ErrPeerExists is returned if a peer with the PID exists, ErrLocalPeer for the local
+// replica, which only RegisterPeer writes, and ErrReadOnlyDB if the replica is
+// read-only.
 //
 // NOTE: the peer is modified to hold the stored version.
 func (s *Store) CreatePeer(peer *metadata.Peer) error {
 	return s.writePeer(peer, func(prev *metadata.Peer) (*lamport.Scalar, error) {
+		if peer.PID == uint32(s.pid) {
+			return nil, errors.ErrLocalPeer
+		}
+
 		peer.Created = time.Time{}
 		if prev == nil {
 			return nil, nil
@@ -140,11 +145,15 @@ func (s *Store) CreatePeer(peer *metadata.Peer) error {
 
 // UpdatePeer replaces the peer that has the PID with a new version, like CreatePeer,
 // except that the time the peer was created is kept. ErrPeerNotFound is returned if the
-// peer does not exist or has been deleted.
+// peer does not exist or has been deleted, and ErrLocalPeer for the local replica.
 //
 // NOTE: the peer is modified to hold the stored version.
 func (s *Store) UpdatePeer(peer *metadata.Peer) error {
 	return s.writePeer(peer, func(prev *metadata.Peer) (*lamport.Scalar, error) {
+		if peer.PID == uint32(s.pid) {
+			return nil, errors.ErrLocalPeer
+		}
+
 		if prev == nil || prev.IsTombstone() {
 			return nil, errors.ErrPeerNotFound
 		}
@@ -287,7 +296,8 @@ func (s *Store) Candidates() (candidates []*metadata.Peer, err error) {
 
 // DeletePeer writes a tombstone for the peer with the PID, so that the deletion
 // replicates. ErrPeerNotFound is returned if the peer does not exist or has been
-// deleted, and ErrReadOnlyDB if the replica is read-only.
+// deleted, ErrLocalPeer for the local replica, and ErrReadOnlyDB if the replica is
+// read-only.
 func (s *Store) DeletePeer(pid uint32) (err error) {
 	if !s.system {
 		return ErrNotSystem
@@ -295,6 +305,10 @@ func (s *Store) DeletePeer(pid uint32) (err error) {
 
 	if s.conf.ReadOnly {
 		return errors.ErrReadOnlyDB
+	}
+
+	if pid == uint32(s.pid) {
+		return errors.ErrLocalPeer
 	}
 
 	var tx *bbolt.Tx

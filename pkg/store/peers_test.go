@@ -171,7 +171,17 @@ func TestRegisterPeer(t *testing.T) {
 	require.EqualValues(t, 2, changed.Version.Scalar.VID, "expected a new version")
 	require.True(t, local.Created.Equal(changed.Created), "expected the created time to be kept")
 
-	require.NoError(t, db.DeletePeer(8), "expected the record to be deleted")
+	require.ErrorIs(t, db.CreatePeer(testPeer(8)), errors.ErrLocalPeer, "expected the local record not to be created")
+	require.ErrorIs(t, db.UpdatePeer(testPeer(8)), errors.ErrLocalPeer, "expected the local record not to be updated")
+	require.ErrorIs(t, db.DeletePeer(8), errors.ErrLocalPeer, "expected the local record not to be deleted")
+	require.NoError(t, db.Close(), "expected the store to close")
+
+	// Another replica can delete the record, and the deletion can replicate.
+	other := openSystemStore(t, 9, path, false)
+	require.NoError(t, other.DeletePeer(8), "expected another replica to delete the record")
+	require.NoError(t, other.Close(), "expected the store to close")
+
+	db = openSystemStore(t, 8, path, false)
 	again := testPeer(8)
 	require.NoError(t, db.RegisterPeer(again), "expected a running replica to register after its record was deleted")
 	require.EqualValues(t, 4, again.Version.Scalar.VID, "expected the record to follow the tombstone")
