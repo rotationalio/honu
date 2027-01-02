@@ -33,6 +33,10 @@ JSON has no types for IDs, times, or bytes, so these values are strings in JSON 
 | TIME | RFC 3339 string | timestamp extension, or an RFC 3339 string |
 | BOOL | `true` or `false` | bool |
 
+### System collections
+
+The server keeps one index of its own, on the usernames in the `users` collection of the [system database](/architecture/databases/#the-system-database) (see [Users](/architecture/auth/#users)). The records in that collection are lani-encoded rather than JSON or msgpack, so the server computes their entries from the fields of the record. Clients cannot change or drop the index, because the API does not serve the system database.
+
 ### Rejected writes
 
 The server checks every index before it changes anything, so a rejected write stores nothing and leaves every index as it was. The reply names the index that rejected the write.
