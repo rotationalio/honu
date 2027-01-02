@@ -88,6 +88,19 @@ func (p *Peer) IsTombstone() bool {
 	return p.Version != nil && p.Version.Tombstone
 }
 
+// Equals reports whether two records describe a peer in the same way: the PID, name,
+// addresses, cluster, network, and region. The version and timestamps, which are set
+// when a record is stored, are not compared. Addresses are compared as written and in
+// order, so canonicalize both peers first (see Canonicalize).
+func (p *Peer) Equals(o *Peer) bool {
+	if p == nil || o == nil {
+		return p == o
+	}
+
+	return p.PID == o.PID && p.Name == o.Name && slices.Equal(p.Addresses, o.Addresses) &&
+		p.Cluster == o.Cluster && p.Network == o.Network && p.Region == o.Region
+}
+
 // Canonicalize replaces each address of the peer with its canonical form (see
 // CanonicalAddress) and removes repeated addresses, keeping the order of the first of
 // each. An address that is not valid is left as it is, for Validate to report.
@@ -113,16 +126,14 @@ func (p *Peer) Canonicalize() {
 }
 
 // Validate returns ValidationErrors that list every field of the peer that prevents it
-// from being stored: a PID of 0, which is reserved for system versions, no addresses,
-// or an address that cannot be parsed (see CanonicalAddress).
+// from being stored: a PID of 0, which is reserved for system versions, or an address
+// that cannot be parsed (see CanonicalAddress). A peer may have no addresses, since a
+// replica that cannot be connected to is still part of the network: it can connect to
+// others.
 func (p *Peer) Validate() error {
 	var fields []*errors.FieldError
 	if p.PID == 0 {
 		fields = append(fields, errors.MissingField("pid"))
-	}
-
-	if len(p.Addresses) == 0 {
-		fields = append(fields, errors.MissingField("addresses"))
 	}
 
 	for i, address := range p.Addresses {

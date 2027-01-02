@@ -11,6 +11,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
 	"go.rtnl.ai/honu/pkg/store/keys"
+	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/x/region"
 )
 
@@ -117,7 +118,7 @@ func TestPeerErrors(t *testing.T) {
 
 	var verrs errors.ValidationErrors
 	require.ErrorAs(t, db.CreatePeer(&metadata.Peer{}), &verrs, "expected an invalid peer to be rejected")
-	require.ErrorAs(t, db.UpdatePeer(&metadata.Peer{PID: 12}), &verrs, "expected an invalid update to be rejected")
+	require.ErrorAs(t, db.UpdatePeer(&metadata.Peer{PID: 12, Addresses: metadata.AddressList{"http://honu"}}), &verrs, "expected an invalid update to be rejected")
 	require.ErrorAs(t, db.CreatePeer(nil), &verrs, "expected a nil peer to be rejected")
 
 	_, err := db.RetrievePeer(12)
@@ -149,4 +150,106 @@ func peerPIDs(peers []*metadata.Peer) []uint32 {
 		listed = append(listed, peer.PID)
 	}
 	return listed
+}
+
+func TestRegisterPeer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "honu.db")
+	db := openSystemStore(t, 8, path, false)
+
+	local := testPeer(8)
+	local.Addresses = nil
+	require.NoError(t, db.RegisterPeer(local), "expected a replica without an address to register")
+	require.EqualValues(t, 1, local.Version.Scalar.VID, "expected the first version")
+
+	same := testPeer(8)
+	same.Addresses = metadata.AddressList{}
+	require.NoError(t, db.RegisterPeer(same), "expected an unchanged record to register")
+	require.Equal(t, local.Version.Scalar, same.Version.Scalar, "expected the stored version without a new write")
+
+	changed := testPeer(8)
+	require.NoError(t, db.RegisterPeer(changed), "expected a changed record to register")
+	require.EqualValues(t, 2, changed.Version.Scalar.VID, "expected a new version")
+	require.True(t, local.Created.Equal(changed.Created), "expected the created time to be kept")
+
+	require.NoError(t, db.DeletePeer(8), "expected the record to be deleted")
+	again := testPeer(8)
+	require.NoError(t, db.RegisterPeer(again), "expected a running replica to register after its record was deleted")
+	require.EqualValues(t, 4, again.Version.Scalar.VID, "expected the record to follow the tombstone")
+
+	require.ErrorIs(t, db.RegisterPeer(testPeer(9)), store.ErrNotLocal, "expected only the local replica to be registered")
+	require.ErrorIs(t, db.RegisterPeer(nil), store.ErrNotLocal, "expected a nil peer to be rejected")
+	require.NoError(t, db.Close(), "expected the store to close")
+
+	readOnly := openSystemStore(t, 8, path, true)
+	require.NoError(t, readOnly.RegisterPeer(testPeer(8)), "expected a read-only replica to skip registration")
+}
+
+func TestBootstrapPeers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "honu.db")
+	db := openSystemStore(t, 8, path, false)
+	listed := func(pid uint32, address string) *metadata.Peer {
+		return &metadata.Peer{PID: pid, Addresses: metadata.AddressList{address}}
+	}
+	list := func() []*metadata.Peer {
+		return []*metadata.Peer{listed(30, "c"), listed(8, "local"), listed(10, "listed"), listed(20, "deleted")}
+	}
+
+	require.NoError(t, db.CreatePeer(testPeer(10)), "expected a listed peer to be stored")
+	require.NoError(t, db.CreatePeer(testPeer(20)), "expected a listed peer to be stored")
+	require.NoError(t, db.DeletePeer(20), "expected a peer to be deleted")
+
+	require.NoError(t, db.BootstrapPeers(list()), "expected the bootstrap list to be stored")
+	peers, err := db.Peers()
+	require.NoError(t, err, "expected the peers to be listed")
+	require.Equal(t, []uint32{10, 30}, peerPIDs(peers), "expected the new peer, but not the local replica or a deleted peer")
+	require.Equal(t, metadata.AddressList{"honu-a:3264"}, peers[0].Addresses, "expected a stored record not to be overwritten")
+	require.Equal(t, metadata.AddressList{"c:3264"}, peers[1].Addresses, "expected the canonical address of the listed peer")
+	require.Equal(t, lamport.Scalar{PID: 0, VID: 1}, peers[1].Version.Scalar, "expected a version that any replica's version supersedes")
+	require.False(t, peers[1].Created.IsZero(), "expected the created time to be set")
+
+	again := list()
+	again[0] = listed(30, "moved")
+	require.NoError(t, db.BootstrapPeers(again), "expected the bootstrap list to be stored again")
+	stored, err := db.RetrievePeer(30)
+	require.NoError(t, err, "expected the listed peer to be stored")
+	require.Equal(t, peers[1], stored, "expected a stored record not to be written again")
+
+	err = db.BootstrapPeers([]*metadata.Peer{listed(40, "d"), {PID: 50, Addresses: metadata.AddressList{"http://e"}}})
+	require.Error(t, err, "expected a peer with an invalid address to be rejected")
+	_, err = db.RetrievePeer(40)
+	require.ErrorIs(t, err, errors.ErrPeerNotFound, "expected nothing to be stored from an invalid list")
+
+	require.NoError(t, db.UpdatePeer(testPeer(30)), "expected a listed peer to be updated")
+	require.NoError(t, db.Close(), "expected the store to close")
+
+	readOnly := openSystemStore(t, 8, path, true)
+	require.NoError(t, readOnly.BootstrapPeers([]*metadata.Peer{listed(60, "e")}), "expected a read-only replica to skip the list")
+	_, err = readOnly.RetrievePeer(60)
+	require.ErrorIs(t, err, errors.ErrPeerNotFound, "expected a read-only replica to store nothing")
+}
+
+func TestCandidates(t *testing.T) {
+	db := openSystemStore(t, 8, filepath.Join(t.TempDir(), "honu.db"), false)
+
+	candidates, err := db.Candidates()
+	require.NoError(t, err, "expected the candidates to be listed")
+	require.Empty(t, candidates, "expected no candidates when no peers are stored")
+
+	require.NoError(t, db.RegisterPeer(testPeer(8)), "expected the local replica to be stored")
+	require.NoError(t, db.CreatePeer(testPeer(10)), "expected a peer to be stored")
+	require.NoError(t, db.CreatePeer(testPeer(20)), "expected a peer to be stored")
+	require.NoError(t, db.DeletePeer(20), "expected a peer to be deleted")
+
+	unreachable := testPeer(30)
+	unreachable.Addresses = nil
+	replica := openSystemStore(t, 30, filepath.Join(t.TempDir(), "honu.db"), false)
+	require.NoError(t, replica.RegisterPeer(unreachable), "expected a replica without an address to register")
+
+	candidates, err = db.Candidates()
+	require.NoError(t, err, "expected the candidates to be listed")
+	require.Equal(t, []uint32{10}, peerPIDs(candidates), "expected the stored peers without the local replica or a deleted peer")
+
+	candidates, err = replica.Candidates()
+	require.NoError(t, err, "expected the candidates to be listed")
+	require.Empty(t, candidates, "expected a replica not to be its own candidate")
 }

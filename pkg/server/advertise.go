@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/x509"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -13,7 +14,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 )
 
-// Returns the addresses that other replicas are told to connect to this replica on,
+// Returns the addresses that other replicas are told to connect to the local replica on,
 // where listen is the address that the server is listening on.
 //
 // The configured addresses are used if there are any. Otherwise they are discovered:
@@ -44,7 +45,7 @@ func (s *Server) advertisedAddresses(listen *net.TCPAddr) metadata.AddressList {
 	}
 
 	if len(addresses) == 0 {
-		logger.Warn("this replica has no address to advertise, so other replicas cannot connect to it")
+		logger.Warn("the local replica has no address to advertise, so other replicas cannot connect to it")
 	}
 	return addresses
 }
@@ -148,4 +149,32 @@ func certifiedAddresses(leaf *x509.Certificate, addresses metadata.AddressList) 
 		}
 	}
 	return covered, uncovered
+}
+
+// Writes the record of the local replica to the peers, so that remote replicas learn how
+// to connect to it, where listen is the address that the server is listening on. The
+// record is only written if it changed (see store.Store.RegisterPeer).
+func (s *Server) register(listen net.Addr) error {
+	tcp, ok := listen.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("cannot advertise the listener address %s", listen)
+	}
+
+	return s.dbs.System().RegisterPeer(&metadata.Peer{
+		PID:       s.conf.PID,
+		Name:      s.conf.GetName(),
+		Addresses: s.advertisedAddresses(tcp),
+		Cluster:   s.conf.Cluster,
+		Network:   s.conf.Network,
+		Region:    s.conf.Region,
+	})
+}
+
+// Returns the peers that the local replica can choose to connect to, as stored in the system
+// database (see store.Store.Candidates).
+//
+// TODO: this will also have to collect local peer information for the anti-entropy
+// bandit selection and info about what is the best address to connect on.
+func (s *Server) candidates() ([]*metadata.Peer, error) {
+	return s.dbs.System().Candidates()
 }

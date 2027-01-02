@@ -107,7 +107,7 @@ func TestPeerValidate(t *testing.T) {
 		{"valid", &metadata.Peer{PID: 8, Addresses: metadata.AddressList{"honu:3264"}}, nil},
 		{"without a port", &metadata.Peer{PID: 8, Addresses: metadata.AddressList{"honu"}}, nil},
 		{"zero pid", &metadata.Peer{Addresses: metadata.AddressList{"honu"}}, []string{"pid"}},
-		{"no addresses", &metadata.Peer{PID: 8}, []string{"addresses"}},
+		{"no addresses", &metadata.Peer{PID: 8}, nil},
 		{"invalid addresses", &metadata.Peer{Addresses: metadata.AddressList{"honu", "", "http://honu"}}, []string{"pid", "addresses[1]", "addresses[2]"}},
 	}
 
@@ -129,6 +129,45 @@ func TestPeerValidate(t *testing.T) {
 			require.Equal(t, tc.fields, fields, "expected every invalid field to be reported")
 		})
 	}
+}
+
+func TestPeerEquals(t *testing.T) {
+	base := func() *metadata.Peer {
+		return &metadata.Peer{
+			PID: 8, Name: "honu-a", Addresses: metadata.AddressList{"honu-a:3264", "10.0.1.5:3264"},
+			Cluster: "reef-cluster", Network: "reef-vpc", Region: region.LKE_US_EAST_1A,
+		}
+	}
+
+	stored := base()
+	stored.Version = &metadata.Version{Scalar: lamport.Scalar{PID: 8, VID: 3}}
+	stored.Created, stored.Modified = time.Now(), time.Now()
+	require.True(t, base().Equals(stored), "expected the version and timestamps not to be compared")
+
+	testCases := []struct {
+		name   string
+		change func(*metadata.Peer)
+	}{
+		{"pid", func(p *metadata.Peer) { p.PID = 9 }},
+		{"name", func(p *metadata.Peer) { p.Name = "honu-b" }},
+		{"addresses", func(p *metadata.Peer) { p.Addresses = p.Addresses[:1] }},
+		{"address order", func(p *metadata.Peer) { p.Addresses[0], p.Addresses[1] = p.Addresses[1], p.Addresses[0] }},
+		{"cluster", func(p *metadata.Peer) { p.Cluster = "" }},
+		{"network", func(p *metadata.Peer) { p.Network = "" }},
+		{"region", func(p *metadata.Peer) { p.Region = region.UNKNOWN }},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			other := base()
+			tc.change(other)
+			require.False(t, base().Equals(other), "expected peers that differ in %s not to be equal", tc.name)
+		})
+	}
+
+	var none *metadata.Peer
+	require.True(t, none.Equals(nil), "expected two nil peers to be equal")
+	require.False(t, base().Equals(nil), "expected a peer not to equal nil")
 }
 
 func TestPeerCanonicalize(t *testing.T) {

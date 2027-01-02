@@ -154,6 +154,137 @@ func (s *Store) UpdatePeer(peer *metadata.Peer) error {
 	})
 }
 
+// RegisterPeer stores the record of the local replica, which is written when it starts
+// so that remote replicas learn how to connect to it. The peer must have the PID of the
+// store, otherwise ErrNotLocal is returned. Nothing is written if the stored record
+// already has the name, addresses, cluster, network, and region of the peer, or if the
+// replica is read-only. A record that was deleted is written again, since the replica
+// is running.
+//
+// NOTE: the peer is modified to hold the stored version, unless the replica is read-only.
+func (s *Store) RegisterPeer(peer *metadata.Peer) (err error) {
+	if !s.system {
+		return ErrNotSystem
+	}
+
+	if s.conf.ReadOnly {
+		return nil
+	}
+
+	if peer == nil || peer.PID != uint32(s.pid) {
+		return ErrNotLocal
+	}
+
+	err = s.writePeer(peer, func(prev *metadata.Peer) (*lamport.Scalar, error) {
+		peer.Created = time.Time{}
+		if prev == nil {
+			return nil, nil
+		}
+
+		if !prev.IsTombstone() {
+			if peer.Equals(prev) {
+				*peer = *prev
+				return nil, errPeerUnchanged
+			}
+			peer.Created = prev.Created
+		}
+		return &prev.Version.Scalar, nil
+	})
+
+	if errors.Is(err, errPeerUnchanged) {
+		return nil
+	}
+	return err
+}
+
+// BootstrapPeers stores the peers of the bootstrap list that the replica does not have a
+// record of, so that it can connect to them before it has synced. A peer that has a
+// record, including one that was deleted, is left as it is, and the local replica is
+// skipped since it is registered separately (see RegisterPeer). Nothing is written if the replica is
+// read-only. The peers are validated like those of CreatePeer, and either all of the
+// new ones are stored or none are.
+//
+// A listed peer is stored at the version that system objects start at, which has no PID,
+// so that any version written by a replica supersedes it when they sync.
+//
+// NOTE: a peer that is stored is modified to hold the stored version.
+func (s *Store) BootstrapPeers(peers []*metadata.Peer) (err error) {
+	if !s.system {
+		return ErrNotSystem
+	}
+
+	if s.conf.ReadOnly || len(peers) == 0 {
+		return nil
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemReplicas[:])
+	if bkt == nil {
+		return ErrNoPeers
+	}
+
+	now := time.Now()
+	for _, peer := range peers {
+		// Skip over local replica
+		if peer.PID == uint32(s.pid) {
+			continue
+		}
+
+		var prev *metadata.Peer
+		if prev, err = latestPeerVersion(bkt, peer.PID); err != nil {
+			return err
+		}
+
+		// Any record is left alone, whether or not it matches the listed peer, so a
+		// restart never writes a new version of a peer that is already stored.
+		if prev != nil {
+			continue
+		}
+
+		peer.Canonicalize()
+		if err = peer.Validate(); err != nil {
+			return err
+		}
+
+		peer.Version = &metadata.Version{
+			Scalar:  lamport.Scalar{PID: 0, VID: 1},
+			Region:  s.region,
+			Created: now,
+		}
+		peer.Created, peer.Modified = now, now
+
+		if err = putPeer(bkt, peer); err != nil {
+			return err
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("could not store the bootstrap peers: %w", err)
+	}
+	return nil
+}
+
+// Candidates returns the peers that the local replica can choose to connect to, in PID
+// order: the stored peers that have an address, without the local replica.
+func (s *Store) Candidates() (candidates []*metadata.Peer, err error) {
+	var peers []*metadata.Peer
+	if peers, err = s.Peers(); err != nil {
+		return nil, err
+	}
+
+	for _, peer := range peers {
+		if peer.PID != uint32(s.pid) && len(peer.Addresses) > 0 {
+			candidates = append(candidates, peer)
+		}
+	}
+	return candidates, nil
+}
+
 // DeletePeer writes a tombstone for the peer with the PID, so that the deletion
 // replicates. ErrPeerNotFound is returned if the peer does not exist or has been
 // deleted, and ErrReadOnlyDB if the replica is read-only.

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"go.rtnl.ai/confire"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/logger"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/x/region"
@@ -26,8 +27,8 @@ type Config struct {
 	// The logger config is embedded (rather than a named field) so that confire uses
 	// the honu prefix for its environment variables, e.g. HONU_LOG_LEVEL.
 	logger.Config
-	PID          uint32        `required:"true" desc:"the unique process id for this replica (must not be 0)"`
-	Region       region.Region `required:"true" desc:"the region this replica runs in, by name (e.g. gcp-us-east-1b) or code"`
+	PID          uint32        `required:"true" desc:"the unique process id for the local replica (must not be 0)"`
+	Region       region.Region `required:"true" desc:"the region the local replica runs in, by name (e.g. gcp-us-east-1b) or code"`
 	Maintenance  bool          `default:"false" desc:"if true, the replica will start in maintenance mode"`
 	BindAddr     string        `split_words:"true" default:":3264" desc:"the ip address and port to bind the honu database server on"`
 	ReadTimeout  time.Duration `split_words:"true" default:"20s" desc:"amount of time allowed to read request headers before server decides the request is too slow"`
@@ -38,13 +39,13 @@ type Config struct {
 	// collection metadata are limited separately by mime.MaxPayloadSize.
 	MaxDocumentSize int64 `split_words:"true" default:"16777216" desc:"maximum size in bytes of an object document in a request body (0 uses the 16 MiB default)"`
 
-	// How other replicas connect to this one, and the peers that it knows of before it
+	// How other replicas connect to the local replica, and the peers that it knows of before it
 	// has synced. See LoadBootstrapPeers for the format of the file.
-	Name           string   `desc:"the name of this replica in the list of peers (default: the hostname)"`
-	AdvertiseAddr  []string `split_words:"true" desc:"comma separated addresses (host or host:port) that other replicas connect to this one on; if unset they are discovered"`
+	Name           string   `desc:"the name of the local replica in the list of peers (default: the hostname)"`
+	AdvertiseAddr  []string `split_words:"true" desc:"comma separated addresses (host or host:port) that other replicas connect to the local replica on; if unset they are discovered"`
 	BootstrapPeers string   `split_words:"true" desc:"path to a JSON file that lists known peers"`
-	Cluster        string   `desc:"name of the cluster this replica runs in, such as a kubernetes cluster, shared by the replicas that can use its cluster addresses"`
-	Network        string   `desc:"name of the private network this replica is on, such as a VPC, shared by the replicas that can use its private addresses"`
+	Cluster        string   `desc:"name of the cluster the local replica runs in, such as a kubernetes cluster, shared by the replicas that can use its cluster addresses"`
+	Network        string   `desc:"name of the private network the local replica is on, such as a VPC, shared by the replicas that can use its private addresses"`
 
 	Store  StoreConfig
 	Backup BackupConfig
@@ -73,7 +74,7 @@ func New() (conf *Config, err error) {
 // Custom validations are added here, particularly validations that require one or more
 // fields to be processed before the validation occurs.
 //
-// The PID and region identify the versions that this replica writes, so they are
+// The PID and region identify the versions that the local replica writes, so they are
 // checked here as well as by the required tags: a Config that is constructed directly
 // rather than loaded from the environment is only checked by Validate.
 //
@@ -110,8 +111,11 @@ func (c Config) Validate() (err error) {
 		}
 	}
 
-	if _, perr := c.LoadBootstrapPeers(); perr != nil {
-		err = confire.Join(err, confire.Wrap("", "bootstrapPeers", "%s is not a valid list of peers: %s", perr, c.BootstrapPeers, perr))
+	// Invalid peers of the list are skipped rather than stopping the replica, so only a
+	// list that cannot be read is a configuration error.
+	var invalid errors.ValidationErrors
+	if _, perr := c.LoadBootstrapPeers(); perr != nil && !errors.As(perr, &invalid) {
+		err = confire.Join(err, confire.Wrap("", "bootstrapPeers", "could not read the list of peers in %s: %s", perr, c.BootstrapPeers, perr))
 	}
 
 	if aerr := c.Auth.Validate(); aerr != nil {

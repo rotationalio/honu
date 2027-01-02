@@ -53,7 +53,7 @@ func TestLoadBootstrapPeers(t *testing.T) {
 	})
 }
 
-func TestInvalidBootstrapPeers(t *testing.T) {
+func TestUnreadableBootstrapPeers(t *testing.T) {
 	tests := []struct {
 		name     string
 		contents string
@@ -64,18 +64,53 @@ func TestInvalidBootstrapPeers(t *testing.T) {
 		{"unknown field", `[{"pid": 1, "address": "honu"}]`, `unknown field "address"`},
 		{"unknown region", `[{"pid": 1, "addresses": ["honu"], "region": "mars"}]`, "could not parse"},
 		{"trailing data", `[] []`, "unexpected data"},
-		{"no pid", `[{"addresses": ["honu"]}]`, "missing pid"},
-		{"no addresses", `[{"pid": 1}]`, "missing addresses"},
-		{"invalid address", `[{"pid": 1, "addresses": ["http://honu"]}]`, "addresses[0]"},
-		{"second peer", `[{"pid": 1, "addresses": ["honu"]}, null]`, "peer at index 1"},
-		{"repeated pid", `[{"pid": 1, "addresses": ["honu"]}, {"pid": 1, "addresses": ["reef"]}]`, "more than once"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			peers, err := config.Config{BootstrapPeers: writePeers(t, tc.contents)}.LoadBootstrapPeers()
-			require.ErrorContains(t, err, tc.issue, "expected the list to be rejected")
-			require.Nil(t, peers, "expected no peers from a list that is rejected")
+			require.ErrorContains(t, err, tc.issue, "expected the list not to be read")
+			require.Nil(t, peers, "expected no peers from a list that cannot be read")
+
+			var invalid errors.ValidationErrors
+			require.False(t, errors.As(err, &invalid), "expected an error that is not about particular peers")
+		})
+	}
+}
+
+func TestInvalidBootstrapPeers(t *testing.T) {
+	tests := []struct {
+		name     string
+		contents string
+		valid    []uint32
+		fields   []string
+	}{
+		{"no pid", `[{"addresses": ["honu"]}, {"pid": 2, "addresses": ["reef"]}]`, []uint32{2}, []string{"peers[0].pid"}},
+		{"no addresses", `[{"pid": 1, "addresses": ["honu"]}, {"pid": 2}]`, []uint32{1}, []string{"peers[1].addresses"}},
+		{"invalid address", `[{"pid": 1, "addresses": ["honu", "http://honu"]}]`, nil, []string{"peers[0].addresses[1]"}},
+		{"null peer", `[{"pid": 1, "addresses": ["honu"]}, null]`, []uint32{1}, []string{"peers[1].pid", "peers[1].addresses"}},
+		{"repeated pid", `[{"pid": 1, "addresses": ["honu"]}, {"pid": 1, "addresses": ["reef"]}]`, []uint32{1}, []string{"peers[1].pid"}},
+		{"pid of a skipped peer", `[{"pid": 1}, {"pid": 1, "addresses": ["reef"]}]`, []uint32{1}, []string{"peers[0].addresses"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			peers, err := config.Config{BootstrapPeers: writePeers(t, tc.contents)}.LoadBootstrapPeers()
+
+			var invalid errors.ValidationErrors
+			require.ErrorAs(t, err, &invalid, "expected the invalid peers to be reported")
+
+			var fields []string
+			for _, field := range invalid {
+				fields = append(fields, field.Field)
+			}
+			require.Equal(t, tc.fields, fields, "expected each problem to name the index of its peer")
+
+			var valid []uint32
+			for _, peer := range peers {
+				valid = append(valid, peer.PID)
+			}
+			require.Equal(t, tc.valid, valid, "expected only the valid peers to be returned")
 		})
 	}
 }
@@ -102,12 +137,20 @@ func TestPeerConfig(t *testing.T) {
 		require.ElementsMatch(t, []string{"advertiseAddr"}, invalidFields(t, err), "expected the setting to be named")
 	})
 
-	t.Run("InvalidList", func(t *testing.T) {
+	t.Run("InvalidPeer", func(t *testing.T) {
 		setTestEnv(t)
 		t.Cleanup(contest.Env{"HONU_BOOTSTRAP_PEERS": writePeers(t, `[{"pid": 1}]`)}.Set())
 
 		_, err := config.New()
-		require.ErrorContains(t, err, "missing addresses", "expected an invalid bootstrap list to be rejected")
+		require.NoError(t, err, "expected an invalid peer not to stop the replica")
+	})
+
+	t.Run("UnreadableList", func(t *testing.T) {
+		setTestEnv(t)
+		t.Cleanup(contest.Env{"HONU_BOOTSTRAP_PEERS": writePeers(t, `{"pid": 1}`)}.Set())
+
+		_, err := config.New()
+		require.ErrorContains(t, err, "could not parse", "expected an unreadable bootstrap list to be rejected")
 		require.ElementsMatch(t, []string{"bootstrapPeers"}, invalidFields(t, err), "expected the setting to be named")
 	})
 }

@@ -61,12 +61,17 @@ func (c Config) GetAdvertiseAddr() []string {
 //
 // Each peer needs a pid and at least one address; name, cluster, network, and region
 // are optional. Addresses are returned in their canonical form, in the order listed
-// (see metadata.Peer.Canonicalize). The list can include the replica that reads it, so
-// that every replica can be given the same file.
+// (see metadata.Peer.Canonicalize). The list can include the local replica, so that
+// every replica can be given the same file.
 //
-// An error is returned if the file cannot be read, is not such a list, has a field that
-// is not known (such as a misspelled one), has a peer that is not valid, or lists a PID
-// twice.
+// A peer that is not valid, or that repeats the PID of one before it, is skipped. The
+// valid peers are returned along with errors.ValidationErrors that name every problem
+// by the index of its peer, such as "peers[1].addresses[0]", so that the caller can
+// report them as a warning.
+//
+// Any other error means that no peers could be read: the file cannot be opened or is
+// not a JSON list of peers, including one that has a field that is not known (such as a
+// misspelled one).
 func (c Config) LoadBootstrapPeers() (peers []*metadata.Peer, err error) {
 	if c.BootstrapPeers == "" {
 		return nil, nil
@@ -90,6 +95,7 @@ func (c Config) LoadBootstrapPeers() (peers []*metadata.Peer, err error) {
 		return nil, ErrPeerListData
 	}
 
+	var invalid []*errors.FieldError
 	seen := make(map[uint32]struct{}, len(list))
 	for i, entry := range list {
 		peer := &metadata.Peer{
@@ -102,15 +108,26 @@ func (c Config) LoadBootstrapPeers() (peers []*metadata.Peer, err error) {
 		}
 
 		peer.Canonicalize()
-		if err = peer.Validate(); err != nil {
-			return nil, errors.Fmt("peer at index %d: %w", i, err)
+		fields, _ := peer.Validate().(errors.ValidationErrors)
+
+		// A listed peer is only of use if it can be connected to.
+		if len(peer.Addresses) == 0 {
+			fields = append(fields, errors.MissingField("addresses"))
 		}
 
 		if _, ok := seen[peer.PID]; ok {
-			return nil, errors.Fmt("peer at index %d: %w", i, ErrDuplicatePeer)
+			fields = append(fields, errors.InvalidField("pid", ErrDuplicatePeer))
 		}
+
+		if len(fields) > 0 {
+			for _, field := range fields {
+				invalid = append(invalid, field.SubfieldArray("peers", i))
+			}
+			continue
+		}
+
 		seen[peer.PID] = struct{}{}
 		peers = append(peers, peer)
 	}
-	return peers, nil
+	return peers, errors.ValidationError(nil, invalid...)
 }

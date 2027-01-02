@@ -1,15 +1,18 @@
 package server
 
 import (
+	"context"
 	"crypto/x509"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/certs/certstest"
 	"go.rtnl.ai/honu/pkg/config"
+	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 )
 
@@ -108,4 +111,74 @@ func TestAdvertisedAddresses(t *testing.T) {
 		require.Equal(t, metadata.AddressList{"localhost:3264"}, srv.advertisedAddresses(listen),
 			"expected the address that the certificate does not cover to be left out")
 	})
+}
+
+// A started server has its own peer record, which is only written again when it changes.
+func TestRegister(t *testing.T) {
+	dir := t.TempDir()
+
+	// Starts a server on the data directory, returns its own record, and stops it.
+	start := func(t *testing.T, opts ...func(*config.Config)) *metadata.Peer {
+		t.Helper()
+		conf := testConfig(t, append([]func(*config.Config){func(c *config.Config) {
+			c.Store.DataDir = dir
+			c.Name = "honu-a"
+			c.AdvertiseAddr = []string{"honu-a"}
+			c.Cluster = "reef-cluster"
+			c.Network = "reef-vpc"
+		}}, opts...)...)
+
+		srv, err := New(&conf)
+		require.NoError(t, err, "could not create the server")
+		served := serve(t, srv)
+
+		local, err := srv.dbs.System().RetrievePeer(conf.PID)
+		require.NoError(t, err, "expected a started server to have its own peer record")
+
+		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+		defer cancel()
+		require.NoError(t, srv.Shutdown(ctx), "expected the server to shut down")
+		require.NoError(t, <-served, "expected the server to stop without an error")
+		return local
+	}
+
+	first := start(t)
+	require.Equal(t, "honu-a", first.Name, "expected the configured name")
+	require.Equal(t, metadata.AddressList{"honu-a:3264"}, first.Addresses, "expected the advertised address")
+	require.Equal(t, "reef-cluster", first.Cluster, "expected the configured cluster")
+	require.Equal(t, "reef-vpc", first.Network, "expected the configured network")
+	require.Equal(t, testConfig(t).Region, first.Region, "expected the region of the replica")
+
+	again := start(t)
+	require.Equal(t, first.Version.Scalar, again.Version.Scalar, "expected an unchanged record not to be written again")
+
+	changed := start(t, func(c *config.Config) { c.AdvertiseAddr = []string{"honu-b"} })
+	require.Equal(t, metadata.AddressList{"honu-b:3264"}, changed.Addresses, "expected the new address")
+	require.Equal(t, &first.Version.Scalar, changed.Version.Parent, "expected the change to follow the first version")
+	require.True(t, first.Created.Equal(changed.Created), "expected the created time to be kept")
+
+	// A replica that listens on loopback discovers no address, but is still recorded.
+	none := start(t, func(c *config.Config) { c.AdvertiseAddr = nil })
+	require.Empty(t, none.Addresses, "expected no address to be advertised")
+}
+
+func TestCandidates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "peers.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[{"pid": 900, "addresses": ["honu-b"]}, {"pid": 901}]`), 0600), "could not write the bootstrap list")
+	srv, conf := newServer(t, func(c *config.Config) { c.BootstrapPeers = path })
+
+	stored, err := srv.dbs.System().RetrievePeer(900)
+	require.NoError(t, err, "expected the listed peer to be stored before the server is ready")
+	_, err = srv.dbs.System().RetrievePeer(901)
+	require.ErrorIs(t, err, errors.ErrPeerNotFound, "expected an invalid peer of the list to be skipped")
+
+	// The list is only read when the server is created.
+	require.NoError(t, os.Remove(path), "could not remove the bootstrap list")
+	serve(t, srv)
+
+	candidates, err := srv.candidates()
+	require.NoError(t, err, "expected the candidates to be listed")
+	require.Len(t, candidates, 1, "expected the listed peer but not the local replica, whose record is stored")
+	require.NotEqual(t, conf.PID, candidates[0].PID, "expected the local replica not to be a candidate")
+	require.Equal(t, stored, candidates[0], "expected the record from the system database")
 }
