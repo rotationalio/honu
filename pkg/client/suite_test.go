@@ -60,8 +60,8 @@ func (s *clientSuite) TearDownSubTest() {
 	s.reset()
 }
 
-// Drops every database other than the test database, and every collection in the test
-// database, with its objects and indexes.
+// Drops every database other than the test database, every collection in the test
+// database, with its objects and indexes, and every peer other than the server.
 func (s *clientSuite) reset() {
 	require := s.Require()
 	ctx := s.T().Context()
@@ -72,6 +72,15 @@ func (s *clientSuite) reset() {
 	for _, db := range databases {
 		if db.Name != honutest.Database {
 			require.NoError(s.admin.DropDatabase(ctx, db.Name), "could not drop database %q after the test", db.Name)
+		}
+	}
+
+	peers, err := s.admin.ListPeers(ctx)
+	require.NoError(err, "could not list the peers to delete them after the test")
+
+	for _, peer := range peers {
+		if peer.PID != honutest.PID {
+			require.NoError(s.admin.DeletePeer(ctx, peer.PID), "could not delete peer %d after the test", peer.PID)
 		}
 	}
 

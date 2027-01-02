@@ -43,6 +43,13 @@ type Client interface {
 	RetrieveDatabase(ctx context.Context, name string, opts ...RequestOption) (*metadata.Database, error)
 	DropDatabase(ctx context.Context, name string) error
 
+	// Peers
+	ListPeers(context.Context) ([]*metadata.Peer, error)
+	CreatePeer(context.Context, *metadata.Peer) (*metadata.Peer, error)
+	RetrievePeer(ctx context.Context, pid uint32, opts ...RequestOption) (*metadata.Peer, error)
+	UpdatePeer(context.Context, *metadata.Peer) (*metadata.Peer, error)
+	DeletePeer(ctx context.Context, pid uint32) error
+
 	// Backups
 	Backup(ctx context.Context, w io.Writer, opts *BackupOptions) (int64, error)
 
