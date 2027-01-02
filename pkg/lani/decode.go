@@ -135,10 +135,7 @@ func (d *Decoder) DecodeUint32() (uint32, error) {
 	}
 
 	// Find the stop index without going over the length of the buffer
-	j := d.i + binary.MaxVarintLen32
-	if j > len(d.buf) {
-		j = len(d.buf)
-	}
+	j := min(d.i+binary.MaxVarintLen32, len(d.buf))
 
 	// Decode the Uvarint; its five bytes can hold up to 35 bits.
 	v, k := binary.Uvarint(d.buf[d.i:j])
@@ -157,10 +154,7 @@ func (d *Decoder) DecodeUint64() (uint64, error) {
 	}
 
 	// Find the stop index without going over the length of the buffer
-	j := d.i + binary.MaxVarintLen64
-	if j > len(d.buf) {
-		j = len(d.buf)
-	}
+	j := min(d.i+binary.MaxVarintLen64, len(d.buf))
 
 	// Decode the Uvarint
 	v, k := binary.Uvarint(d.buf[d.i:j])
@@ -179,10 +173,7 @@ func (d *Decoder) DecodeInt64() (int64, error) {
 	}
 
 	// Find the stop index without going over the length of the buffer
-	j := d.i + binary.MaxVarintLen64
-	if j > len(d.buf) {
-		j = len(d.buf)
-	}
+	j := min(d.i+binary.MaxVarintLen64, len(d.buf))
 
 	// Decode the Uvarint
 	v, k := binary.Varint(d.buf[d.i:j])
@@ -331,10 +322,7 @@ func (d *Decoder) readLength() (int, error) {
 	}
 
 	// Find the stop index without going over the length of the buffer
-	j := d.i + binary.MaxVarintLen64
-	if j > len(d.buf) {
-		j = len(d.buf)
-	}
+	j := min(d.i+binary.MaxVarintLen64, len(d.buf))
 
 	// get the read length and the index that we read to.
 	rl, k := binary.Uvarint(d.buf[d.i:j])

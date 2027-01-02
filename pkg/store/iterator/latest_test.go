@@ -2,6 +2,7 @@ package iterator_test
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,8 +83,8 @@ func expectedLatest(opts options.ListOptions) (names []string) {
 // Returns the names in reverse order.
 func reversed(names []string) []string {
 	out := make([]string, 0, len(names))
-	for i := len(names) - 1; i >= 0; i-- {
-		out = append(out, names[i])
+	for _, name := range slices.Backward(names) {
+		out = append(out, name)
 	}
 	return out
 }

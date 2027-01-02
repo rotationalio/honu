@@ -58,12 +58,12 @@ func TestClockConcurrency(t *testing.T) {
 			}(&rg, c)
 
 			// Kick off several updater routines
-			for j := 0; j < 3; j++ {
+			for range 3 {
 				sg.Add(1)
 				go func(sg *sync.WaitGroup) {
 					defer sg.Done()
 					prev := &lamport.Scalar{}
-					for k := 0; k < 16; k++ {
+					for range 16 {
 						time.Sleep(time.Millisecond * time.Duration(rand.Int63n(32)+2))
 
 						now := clock.Next()

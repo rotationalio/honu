@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -80,8 +81,8 @@ func (ca *CA) IssueKey(t testing.TB, key crypto.Signer, opts ...Option) *Chain {
 	}, ca.issuer(), ca.keys[len(ca.keys)-1], key, opts)
 
 	chain := &Chain{Leaf: leaf, Root: ca.Root, Key: key}
-	for i := len(ca.Intermediates) - 1; i >= 0; i-- {
-		chain.Intermediates = append(chain.Intermediates, ca.Intermediates[i])
+	for _, cert := range slices.Backward(ca.Intermediates) {
+		chain.Intermediates = append(chain.Intermediates, cert)
 	}
 	return chain
 }

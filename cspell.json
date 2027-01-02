@@ -93,6 +93,7 @@
     "flexsearch",
     "gofmt",
     "goldmark",
+    "gopls",
     "healthz",
     "hextra",
     "honnef",

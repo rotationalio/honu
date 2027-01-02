@@ -152,9 +152,7 @@ func TestBackupDuringWrites(t *testing.T) {
 			written := make(chan struct{}, 1)
 			var writeErr error
 
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for i := 0; ; i++ {
 					select {
 					case <-done:
@@ -178,7 +176,7 @@ func TestBackupDuringWrites(t *testing.T) {
 					default:
 					}
 				}
-			}()
+			})
 
 			<-written
 			_, restored := takeBackup(t, dbs, opts)
