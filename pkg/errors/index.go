@@ -23,13 +23,11 @@ type IndexError struct {
 // and a reply that names the index and the cause.
 func Index(name string, status *StatusError, err error) *IndexError {
 	return &IndexError{
-		StatusError: StatusError{
-			Code:    status.Code,
-			Message: fmt.Sprintf("index %q: %s", name, err),
-		},
-		Index:  name,
-		Err:    err,
-		status: status,
+		Code:    status.Code,
+		Message: fmt.Sprintf("index %q: %s", name, err),
+		Index:   name,
+		Err:     err,
+		status:  status,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -339,9 +340,7 @@ func (c *collectionsClient) send(t *testing.T, method, path string, body any, he
 	if body != nil {
 		req.Header.Set("Content-Type", c.codec.contentType.String())
 	}
-	for key, values := range header {
-		req.Header[key] = values
-	}
+	maps.Copy(req.Header, header)
 
 	authorize(t, c.srv, req)
 	rep, err := http.DefaultClient.Do(req)

@@ -3,6 +3,7 @@ package index_test
 import (
 	"crypto/rand"
 	mrand "math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func TestInsort(t *testing.T) {
 	t.Run("Random", func(t *testing.T) {
 		// Create an array of random ULIDs
 		arr := make(index.Array, 0, 128)
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			id := make([]byte, 16)
 			rand.Read(id)
 
@@ -31,7 +32,7 @@ func TestInsort(t *testing.T) {
 		entropy := ulid.Monotonic(rand.Reader, 0)
 		arr := make(index.Array, 0, 128)
 
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			id := ulid.MustNew(ulid.Now(), entropy)
 			arr = arr.Insert(id)
 		}
@@ -45,14 +46,14 @@ func TestInsort(t *testing.T) {
 		entropy := ulid.Monotonic(rand.Reader, 0)
 		ids := make([]ulid.ULID, 0, 128)
 
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			id := ulid.MustNew(ulid.Now(), entropy)
 			ids = append(ids, id)
 		}
 
 		arr := make(index.Array, 0, 128)
-		for i := len(ids) - 1; i >= 0; i-- {
-			arr = arr.Insert(ids[i])
+		for _, id := range slices.Backward(ids) {
+			arr = arr.Insert(id)
 		}
 
 		require.Len(t, arr, 128)
@@ -62,7 +63,7 @@ func TestInsort(t *testing.T) {
 
 	t.Run("Duplicates", func(t *testing.T) {
 		data := make([]ulid.ULID, 0, 384)
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			id := make([]byte, 16)
 			rand.Read(id)
 			data = append(data, ulid.ULID(id))

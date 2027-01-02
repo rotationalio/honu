@@ -1,6 +1,7 @@
 package iterator_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -42,7 +43,7 @@ func TestVersions(t *testing.T) {
 
 	// Returns the version IDs of the fixture object from newest to oldest.
 	newestFirst := func(f latestFixture) (vids []uint64) {
-		for i := len(f.versions) - 1; i >= 0; i-- {
+		for i := range slices.Backward(f.versions) {
 			vids = append(vids, f.first+uint64(i))
 		}
 		return vids
@@ -174,8 +175,8 @@ func TestVersions(t *testing.T) {
 // Returns the version IDs in reverse order.
 func reversedVIDs(vids []uint64) []uint64 {
 	out := make([]uint64, 0, len(vids))
-	for i := len(vids) - 1; i >= 0; i-- {
-		out = append(out, vids[i])
+	for _, vid := range slices.Backward(vids) {
+		out = append(out, vid)
 	}
 	return out
 }

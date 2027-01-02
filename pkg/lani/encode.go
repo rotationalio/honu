@@ -272,7 +272,7 @@ func isNilEncodable(s Encodable) bool {
 	}
 
 	switch iv.Kind() {
-	case reflect.Ptr, reflect.Slice, reflect.Map, reflect.Func, reflect.Interface:
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Func, reflect.Interface:
 		return iv.IsNil()
 	default:
 		return false
@@ -369,10 +369,7 @@ func growSlice(b []byte, n int) []byte {
 		}
 	}()
 
-	c := len(b) + n
-	if c < 2*cap(b) {
-		c = 2 * cap(b)
-	}
+	c := max(len(b)+n, 2*cap(b))
 
 	buf := append([]byte(nil), make([]byte, c)...)
 	copy(buf, b)

@@ -140,7 +140,7 @@ func TestKeyLexicographic(t *testing.T) {
 		vers := &lamport.Scalar{VID: 1, PID: 1}
 
 		// Create a list of keys with monotonically increasing versions.
-		for i := 0; i < len(keys); i++ {
+		for i := range keys {
 			keys[i] = New(oid, vers)
 			vers = randNextScalar(vers)
 		}
@@ -159,7 +159,7 @@ func TestKeyLexicographic(t *testing.T) {
 		vers := &lamport.Scalar{VID: 1, PID: 1}
 
 		// Create a list of keys with monotonically increasing versions.
-		for i := 0; i < len(keys); i++ {
+		for i := range keys {
 			keys[i] = New(oid, vers)
 			vers = randNextScalar(vers)
 		}
@@ -369,7 +369,7 @@ func TestHasVersion(t *testing.T) {
 
 func TestSort(t *testing.T) {
 	keys := make(Keys, 128)
-	for i := 0; i < 128; i++ {
+	for i := range 128 {
 		keys[i] = randKey()
 	}
 

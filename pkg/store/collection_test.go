@@ -1788,9 +1788,9 @@ func TestCollectionList(t *testing.T) {
 	// A listing that begins with Prev moves backward from the start ID.
 	t.Run("Reverse", func(t *testing.T) {
 		var expected []ulid.ULID
-		for i := len(liveIDs) - 1; i >= 0; i-- {
-			if bytes.Compare(liveIDs[i][:], recreated[:]) <= 0 {
-				expected = append(expected, liveIDs[i])
+		for _, liveID := range slices.Backward(liveIDs) {
+			if bytes.Compare(liveID[:], recreated[:]) <= 0 {
+				expected = append(expected, liveID)
 			}
 		}
 

@@ -48,11 +48,9 @@ var testEnv = contest.Env{
 
 // This config should always pass validation and should match the testEnv.
 var validConfig = &config.Config{
-	Config: logger.Config{
-		LogLevel:   logger.LevelDecoder(logger.LevelDebug),
-		ConsoleLog: true,
-		GoogleLog:  true,
-	},
+	LogLevel:        logger.LevelDecoder(logger.LevelDebug),
+	ConsoleLog:      true,
+	GoogleLog:       true,
 	PID:             24,
 	Region:          region.GCP_US_EAST_1B,
 	Maintenance:     true,
@@ -112,11 +110,9 @@ func TestDefaults(t *testing.T) {
 	require.NoError(t, err, "expected config to be valid with only the required values set")
 
 	expected := &config.Config{
-		Config: logger.Config{
-			LogLevel:   logger.LevelDecoder(logger.LevelInfo),
-			ConsoleLog: false,
-			GoogleLog:  false,
-		},
+		LogLevel:        logger.LevelDecoder(logger.LevelInfo),
+		ConsoleLog:      false,
+		GoogleLog:       false,
 		PID:             24,
 		Region:          region.GCP_US_EAST_1B,
 		Maintenance:     false,

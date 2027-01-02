@@ -216,7 +216,7 @@ func populateBucket(tx *bbolt.Tx) error {
 		},
 	}
 
-	for i := 0; i < 128; i++ {
+	for i := range 128 {
 		meta.ObjectID = ulid.MustNew(ulid.Now(), entropy)
 		meta.Version.Created = time.Now()
 		meta.Created = meta.Version.Created

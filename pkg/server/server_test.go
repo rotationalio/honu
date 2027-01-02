@@ -163,9 +163,7 @@ func newServer(t *testing.T, opts ...func(*config.Config)) (*Server, config.Conf
 func testConfig(t *testing.T, opts ...func(*config.Config)) config.Config {
 	t.Helper()
 	conf := config.Config{
-		Config: logger.Config{
-			LogLevel: logger.LevelDecoder(logger.LevelError),
-		},
+		LogLevel:     logger.LevelDecoder(logger.LevelError),
 		PID:          8,
 		Region:       region.DEVELOPMENT,
 		BindAddr:     "127.0.0.1:0",

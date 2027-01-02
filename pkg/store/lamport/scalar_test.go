@@ -26,7 +26,7 @@ func TestScalar(t *testing.T) {
 
 	t.Run("Serialize", func(t *testing.T) {
 		current := &Scalar{}
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			data, err := current.MarshalBinary()
 			require.NoError(t, err, "could not marshal %s", current)
 
@@ -42,7 +42,7 @@ func TestScalar(t *testing.T) {
 
 	t.Run("Text", func(t *testing.T) {
 		current := &Scalar{}
-		for i := 0; i < 128; i++ {
+		for range 128 {
 			data, err := current.MarshalText()
 			require.NoError(t, err, "could not marshal %s", current)
 
