@@ -61,6 +61,8 @@
 &lt;/tr&gt;
 &lt;/tbody&gt;
 &lt;/table&gt;
+&lt;h3 data-hextra-search-id="system-collections"&gt;System collections&lt;span class="hx:absolute hx:-mt-20" id="system-collections"&gt;&lt;/span&gt;
+&lt;a href="#system-collections" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;The server keeps one index of its own, on the usernames in the &lt;code&gt;users&lt;/code&gt; collection of the &lt;a href="https://honudb.dev/architecture/databases/#the-system-database"&gt;system database&lt;/a&gt; (see &lt;a href="https://honudb.dev/architecture/auth/#users"&gt;Users&lt;/a&gt;). The records in that collection are lani-encoded rather than JSON or msgpack, so the server computes their entries from the fields of the record. Clients cannot change or drop the index, because the API does not serve the system database.&lt;/p&gt;
 &lt;h3 data-hextra-search-id="rejected-writes"&gt;Rejected writes&lt;span class="hx:absolute hx:-mt-20" id="rejected-writes"&gt;&lt;/span&gt;
 &lt;a href="#rejected-writes" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;The server checks every index before it changes anything, so a rejected write stores nothing and leaves every index as it was. The reply names the index that rejected the write.&lt;/p&gt;
 &lt;table&gt;
