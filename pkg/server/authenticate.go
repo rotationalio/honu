@@ -10,12 +10,12 @@ import (
 	"go.rtnl.ai/honu/pkg/auth"
 	"go.rtnl.ai/honu/pkg/auth/sign"
 	"go.rtnl.ai/honu/pkg/auth/token"
+	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
 	"go.rtnl.ai/honu/pkg/store"
-	"go.rtnl.ai/honu/pkg/store/users"
 )
 
 // Authenticate issues a management token, with the honu audience, to a user who gives

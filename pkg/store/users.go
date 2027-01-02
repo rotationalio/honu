@@ -4,11 +4,11 @@ import (
 	"fmt"
 
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/object"
-	"go.rtnl.ai/honu/pkg/store/users"
 	"go.rtnl.ai/ulid"
 )
 

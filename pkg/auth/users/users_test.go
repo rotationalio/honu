@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
-	"go.rtnl.ai/honu/pkg/store/users"
 	"go.rtnl.ai/ulid"
 	"go.rtnl.ai/x/region"
 )
