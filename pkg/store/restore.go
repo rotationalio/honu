@@ -17,7 +17,6 @@ import (
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/utils"
 )
 
@@ -369,7 +368,7 @@ func restoreDatabase(conf *config.Config, file string, db *metadata.Database) (e
 			return errors.ErrDatabaseExists
 		}
 
-		var parent lamport.Scalar = prev.Version.Scalar
+		parent := prev.Version.Scalar
 		db.Version = &metadata.Version{
 			Scalar:  dbs.system.pid.Next(&parent),
 			Region:  dbs.system.region,

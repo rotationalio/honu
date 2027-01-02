@@ -196,7 +196,7 @@ func bufferBody(rep *http.Response) (*http.Response, error) {
 // Returns the token value that a request should send for the audience: the current
 // token if it is fresh, otherwise a new token from the server. The semaphore of the
 // token is held while it is refreshed, so that concurrent requests wait for one refresh.
-func (c *APIv1) currentToken(ctx context.Context, tok *token, aud string) (string, error) {
+func (s *APIv1) currentToken(ctx context.Context, tok *token, aud string) (string, error) {
 	if err := tok.acquire(ctx); err != nil {
 		return "", err
 	}
@@ -205,13 +205,13 @@ func (c *APIv1) currentToken(ctx context.Context, tok *token, aud string) (strin
 	if tok.fresh(time.Now()) {
 		return tok.value, nil
 	}
-	return c.authenticate(ctx, tok, aud)
+	return s.authenticate(ctx, tok, aud)
 }
 
 // Replaces a token that the server rejected with 401. The token is refreshed only if it
 // is still the token that was sent. If another request refreshed it in the meantime, the
 // new token is returned, so that concurrent 401s cause a single authenticate request.
-func (c *APIv1) refreshToken(ctx context.Context, tok *token, aud, used string) (string, error) {
+func (s *APIv1) refreshToken(ctx context.Context, tok *token, aud, used string) (string, error) {
 	if err := tok.acquire(ctx); err != nil {
 		return "", err
 	}
@@ -220,29 +220,29 @@ func (c *APIv1) refreshToken(ctx context.Context, tok *token, aud, used string) 
 	if tok.value != used {
 		return tok.value, nil
 	}
-	return c.authenticate(ctx, tok, aud)
+	return s.authenticate(ctx, tok, aud)
 }
 
 // Requests a token for the audience with the credentials of the client, and stores it
 // in the token. The caller holds the semaphore of the token. The request is sent with
 // the plain client, which does not add tokens, so that it does not refresh itself.
-func (c *APIv1) authenticate(ctx context.Context, tok *token, aud string) (string, error) {
+func (s *APIv1) authenticate(ctx context.Context, tok *token, aud string) (string, error) {
 	path := "/v1/authenticate"
 	if aud != metadata.SystemDatabase {
 		path = "/v1/db/" + url.PathEscape(aud) + "/authenticate"
 	}
 
-	in := &api.AuthenticateRequest{Username: c.session.username, Password: c.session.password}
-	req, err := c.NewRequest(ctx, http.MethodPost, path, in, nil)
+	in := &api.AuthenticateRequest{Username: s.session.username, Password: s.session.password}
+	req, err := s.NewRequest(ctx, http.MethodPost, path, in, nil)
 	if err != nil {
 		return "", err
 	}
 
 	out := &api.AuthenticateReply{}
-	req.Header.Set("Accept", c.decodeFormat(out).String())
+	req.Header.Set("Accept", s.decodeFormat(out).String())
 
 	var rep *http.Response
-	if rep, err = c.plain.Do(req); err != nil {
+	if rep, err = s.plain.Do(req); err != nil {
 		return "", fmt.Errorf("could not authenticate: %w", err)
 	}
 	defer rep.Body.Close()
@@ -263,20 +263,20 @@ func (c *APIv1) authenticate(ctx context.Context, tok *token, aud string) (strin
 // Adds the credentials of the DSN to the client, if it has a username. The transport of
 // the client is wrapped, so that every request is sent with a token; the plain client
 // keeps the transport that the client had, and sends the authenticate requests.
-func (c *APIv1) attachCredentials(d *dsn.DSN) {
+func (s *APIv1) attachCredentials(d *dsn.DSN) {
 	if d.User == nil || d.User.Username == "" {
 		return
 	}
 
-	c.session = newSession(d.User.Username, d.User.Password)
-	c.plain = c.client
+	s.session = newSession(d.User.Username, d.User.Password)
+	s.plain = s.client
 
-	base := c.client.Transport
+	base := s.client.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
 
-	wrapped := *c.client
-	wrapped.Transport = &authTransport{api: c, base: base}
-	c.client = &wrapped
+	wrapped := *s.client
+	wrapped.Transport = &authTransport{api: s, base: base}
+	s.client = &wrapped
 }

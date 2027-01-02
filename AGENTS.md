@@ -14,6 +14,8 @@ anti-entropy replication to quickly replicate collections across multiple nodes.
 
 - Test all: `go test -race ./...`
 - Lint & format: `staticcheck ./...`, `go vet ./...`, and `gofmt -s -w .`
+- Modernize: run `go fix ./...` after changing Go code, to keep the `gopls` analyzers
+  quiet; afterwards `go fix -diff ./...` should print nothing.
 - Code generation: `go generate ./...` (msgp, installed with
   `go install github.com/tinylib/msgp@latest`). Run it after changing a struct with
   `msg` tags and commit the generated files; afterwards the tree should have no diff.

@@ -42,22 +42,22 @@ type Metadata struct {
 
 // IsTombstone returns true if the version is a tombstone, which includes a destroy
 // marker (see IsDestroyed).
-func (m *Metadata) IsTombstone() bool {
-	return m.Version != nil && m.Version.Tombstone
+func (o *Metadata) IsTombstone() bool {
+	return o.Version != nil && o.Version.Tombstone
 }
 
 // IsDestroyed returns true if the version is a destroy marker: a tombstone written
 // when the version history of the object was removed.
-func (m *Metadata) IsDestroyed() bool {
-	return m.Version != nil && m.Version.Tombstone && m.Version.Destroyed
+func (o *Metadata) IsDestroyed() bool {
+	return o.Version != nil && o.Version.Tombstone && o.Version.Destroyed
 }
 
 // Modifies the current metadata in place to be a tombstone version that follows the
 // current version, removing all non-essential fields. The object ID, collection ID,
 // owner, group, and creation time are preserved; the modification time is the time
 // of the tombstone version.
-func (m *Metadata) Tombstone(pid lamport.PID, region region.Region) {
-	parent := m.Version.Scalar
+func (o *Metadata) Tombstone(pid lamport.PID, region region.Region) {
+	parent := o.Version.Scalar
 	tombstone := &Version{
 		Scalar:    pid.Next(&parent),
 		Region:    region,
@@ -66,28 +66,28 @@ func (m *Metadata) Tombstone(pid lamport.PID, region region.Region) {
 		Created:   time.Now(),
 	}
 
-	m.Version = tombstone
-	m.Schema = nil
-	m.MIME = ""
-	m.Permissions = 0
-	m.ACL = nil
-	m.WriteRegions = nil
-	m.Publisher = nil
-	m.Encryption = nil
-	m.Compression = nil
-	m.Flags = 0
-	m.Modified = tombstone.Created
+	o.Version = tombstone
+	o.Schema = nil
+	o.MIME = ""
+	o.Permissions = 0
+	o.ACL = nil
+	o.WriteRegions = nil
+	o.Publisher = nil
+	o.Encryption = nil
+	o.Compression = nil
+	o.Flags = 0
+	o.Modified = tombstone.Created
 
 	// The cached key was computed from the previous version.
-	m.key = nil
+	o.key = nil
 }
 
 // Modifies the current metadata in place to be a destroy marker that follows the
 // current version: a tombstone version (see Tombstone) that is also flagged as
 // destroyed, recording that the version history before it was removed.
-func (m *Metadata) Destroy(pid lamport.PID, region region.Region) {
-	m.Tombstone(pid, region)
-	m.Version.Destroyed = true
+func (o *Metadata) Destroy(pid lamport.PID, region region.Region) {
+	o.Tombstone(pid, region)
+	o.Version.Destroyed = true
 }
 
 //===========================================================================
