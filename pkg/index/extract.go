@@ -15,26 +15,45 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/ulid"
 )
 
-// Document is a parsed msgpack or JSON document that the index keys of its fields can
-// be computed from. Parse a document once and compute the keys of every index from it.
-type Document struct {
+// Document is anything that the index keys of its fields can be computed from, such as
+// a parsed JSON or msgpack document (see ParseDocument).
+type Document interface {
+	// IndexKeys returns the index keys of the field's values in the document, sorted
+	// and without duplicates (see EncodeIndexKey). The field's name is a path of keys
+	// separated by dots, such as "address.country". An array anywhere along the path
+	// contributes one value for each of its elements, so a field of an array of objects
+	// is indexed for every object. A document that does not have the field, or whose
+	// field is null, has no keys.
+	//
+	// A ValueTypeError is returned if a value of the field cannot be converted to the
+	// field's type. ErrUnsupportedFieldType is returned for fields that cannot be
+	// indexed.
+	IndexKeys(field *metadata.Field) (indexes []keys.Index, err error)
+}
+
+// A parsed msgpack or JSON document.
+type parsedDocument struct {
 	root any
 }
 
+var _ Document = (*parsedDocument)(nil)
+
 // ParseDocument parses a document of the media type so that its fields can be indexed.
+// Parse a document once and compute the keys of every index from it.
 // Only JSON and msgpack documents can be indexed: ErrUnindexableMIME is returned for
 // any other media type, and ErrMalformedDocument if the data is not one valid value
 // of its media type. An empty document is valid and has no fields.
-func ParseDocument(mediaType string, data []byte) (_ *Document, err error) {
+func ParseDocument(mediaType string, data []byte) (_ Document, err error) {
 	var format mime.MIME
 	if format, err = mime.Parse(mediaType); err != nil || (format != mime.JSON && format != mime.MSGPACK) {
 		return nil, errors.Fmt("%w: %q", ErrUnindexableMIME, mediaType)
 	}
 
-	doc := &Document{}
+	doc := &parsedDocument{}
 	if len(data) == 0 {
 		return doc, nil
 	}
@@ -65,33 +84,26 @@ func ParseDocument(mediaType string, data []byte) (_ *Document, err error) {
 	return doc, nil
 }
 
-// Keys returns the index keys of the field's values in the document, sorted and without
-// duplicates (see EncodeKey). The field's name is a path of keys separated by dots, such
-// as "address.country". An array anywhere along the path contributes one value for each
-// of its elements, so a field of an array of objects is indexed for every object. A
-// document that does not have the field, or whose field is null, has no keys.
-//
-// A ValueTypeError is returned if a value of the field cannot be converted to the
-// field's type. ErrUnsupportedFieldType is returned for fields that cannot be indexed.
-func (d *Document) Keys(field *metadata.Field) (keys [][]byte, err error) {
+// IndexKeys implements Document.
+func (d *parsedDocument) IndexKeys(field *metadata.Field) (indexes []keys.Index, err error) {
 	var values []any
 	collect(d.root, strings.Split(field.Name, "."), &values)
 
-	keys = make([][]byte, 0, len(values))
+	indexes = make([]keys.Index, 0, len(values))
 	for _, value := range values {
 		if value, err = convert(field.Type, value); err != nil {
 			return nil, err
 		}
 
-		var key []byte
-		if key, err = EncodeKey(field.Type, value); err != nil {
+		var key keys.Index
+		if key, err = EncodeIndexKey(field.Type, value); err != nil {
 			return nil, err
 		}
-		keys = append(keys, key)
+		indexes = append(indexes, key)
 	}
 
-	slices.SortFunc(keys, bytes.Compare)
-	return slices.CompactFunc(keys, bytes.Equal), nil
+	slices.SortFunc(indexes, keys.Index.Compare)
+	return slices.CompactFunc(indexes, keys.Index.Equal), nil
 }
 
 // Appends the values at the path below v to values. Arrays are flattened at every level,
@@ -119,7 +131,7 @@ func collect(v any, path []string, values *[]any) {
 	}
 }
 
-// Converts a value parsed from a JSON or msgpack document to the Go type that EncodeKey
+// Converts a value parsed from a JSON or msgpack document to the Go type that EncodeIndexKey
 // expects for the field type. JSON has no types for ULIDs, UUIDs, times, or bytes, so
 // they are strings: canonical ULIDs and UUIDs, RFC 3339 times, and base64 bytes.
 // Integers must be whole numbers that fit the field type, while floats accept any

@@ -19,7 +19,7 @@ import (
 // Checks that the keys of values that are listed in ascending order sort in the same
 // order, whatever order the values are encoded in, so that scans over the keys return
 // the values in order.
-func TestEncodeKeyOrder(t *testing.T) {
+func TestEncodeIndexKeyOrder(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType
@@ -49,7 +49,7 @@ func TestEncodeKeyOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			expected := make([][]byte, 0, len(tc.values))
 			for _, value := range tc.values {
-				key, err := index.EncodeKey(tc.fieldType, value)
+				key, err := index.EncodeIndexKey(tc.fieldType, value)
 				require.NoError(t, err, "every value in the list must encode")
 				expected = append(expected, key)
 			}
@@ -58,7 +58,7 @@ func TestEncodeKeyOrder(t *testing.T) {
 			order := rand.Perm(len(tc.values))
 			actual := make([][]byte, 0, len(tc.values))
 			for _, i := range order {
-				key, err := index.EncodeKey(tc.fieldType, tc.values[i])
+				key, err := index.EncodeIndexKey(tc.fieldType, tc.values[i])
 				require.NoError(t, err, "every value in the list must encode")
 				actual = append(actual, key)
 			}
@@ -74,7 +74,7 @@ func TestEncodeKeyOrder(t *testing.T) {
 
 // Checks the bytes of keys worked out by hand, so that the encoding is checked against
 // its description and not only against itself.
-func TestEncodeKeyBytes(t *testing.T) {
+func TestEncodeIndexKeyBytes(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType
@@ -105,14 +105,14 @@ func TestEncodeKeyBytes(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			key, err := index.EncodeKey(tc.fieldType, tc.value)
+			key, err := index.EncodeIndexKey(tc.fieldType, tc.value)
 			require.NoError(t, err, "the value must encode")
 			require.Equal(t, tc.expected, hex.EncodeToString(key), "the key must have the bytes of the specified encoding")
 		})
 	}
 }
 
-func TestEncodeKeyErrors(t *testing.T) {
+func TestEncodeIndexKeyErrors(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType
@@ -140,14 +140,14 @@ func TestEncodeKeyErrors(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := index.EncodeKey(tc.fieldType, tc.value)
+			_, err := index.EncodeIndexKey(tc.fieldType, tc.value)
 			require.ErrorIs(t, err, tc.err, "a value that cannot be indexed must return an error")
 		})
 	}
 }
 
 func TestValueTypeError(t *testing.T) {
-	_, err := index.EncodeKey(metadata.IntField, "42")
+	_, err := index.EncodeIndexKey(metadata.IntField, "42")
 	require.ErrorIs(t, err, index.ErrValueType, "a value of the wrong type must be reported as ErrValueType")
 
 	var target *index.ValueTypeError
@@ -160,7 +160,7 @@ func TestValueTypeError(t *testing.T) {
 func TestEncodePrefix(t *testing.T) {
 	keys := make(map[string][]byte)
 	for _, s := range []string{"a", "a\x00", "a\x00b", "ab", "abc", "b"} {
-		key, err := index.EncodeKey(metadata.StringField, s)
+		key, err := index.EncodeIndexKey(metadata.StringField, s)
 		require.NoError(t, err, "the value must encode")
 		keys[s] = key
 	}

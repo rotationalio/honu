@@ -13,6 +13,7 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/ulid"
 )
 
@@ -65,27 +66,27 @@ func nestedMsgpack(t *testing.T) []byte {
 // Checks that dot paths reach nested fields, that arrays at any level contribute one
 // key per element, that missing and null fields have no keys, and that keys are sorted
 // without duplicates, for both JSON and msgpack documents.
-func TestDocumentKeys(t *testing.T) {
-	str := func(values ...string) [][]byte {
-		keys := make([][]byte, 0, len(values))
+func TestDocumentIndexKeys(t *testing.T) {
+	str := func(values ...string) []keys.Index {
+		indexes := make([]keys.Index, 0, len(values))
 		for _, v := range values {
-			keys = append(keys, mustKey(t, metadata.StringField, v))
+			indexes = append(indexes, mustKey(t, metadata.StringField, v))
 		}
-		return keys
+		return indexes
 	}
 
-	ints := func(values ...int64) [][]byte {
-		keys := make([][]byte, 0, len(values))
+	ints := func(values ...int64) []keys.Index {
+		indexes := make([]keys.Index, 0, len(values))
 		for _, v := range values {
-			keys = append(keys, mustKey(t, metadata.IntField, v))
+			indexes = append(indexes, mustKey(t, metadata.IntField, v))
 		}
-		return keys
+		return indexes
 	}
 
 	tests := []struct {
 		name  string
 		field metadata.Field
-		keys  [][]byte
+		keys  []keys.Index
 	}{
 		{"top level", metadata.Field{Name: "country", Type: metadata.StringField}, str("US")},
 		{"nested", metadata.Field{Name: "address.country", Type: metadata.StringField}, str("MX")},
@@ -93,12 +94,12 @@ func TestDocumentKeys(t *testing.T) {
 		{"array of objects", metadata.Field{Name: "sightings.country", Type: metadata.StringField}, str("CO", "CR", "PA", "US")},
 		{"array of objects ints", metadata.Field{Name: "sightings.count", Type: metadata.IntField}, ints(1, 2, 3)},
 		{"nested arrays", metadata.Field{Name: "matrix", Type: metadata.IntField}, ints(1, 2, 3)},
-		{"missing", metadata.Field{Name: "species", Type: metadata.StringField}, [][]byte{}},
-		{"missing nested", metadata.Field{Name: "address.zip", Type: metadata.StringField}, [][]byte{}},
-		{"null", metadata.Field{Name: "nothing", Type: metadata.StringField}, [][]byte{}},
-		{"null nested", metadata.Field{Name: "address.city", Type: metadata.StringField}, [][]byte{}},
-		{"through a scalar", metadata.Field{Name: "name.first", Type: metadata.StringField}, [][]byte{}},
-		{"through an array of scalars", metadata.Field{Name: "tags.first", Type: metadata.StringField}, [][]byte{}},
+		{"missing", metadata.Field{Name: "species", Type: metadata.StringField}, []keys.Index{}},
+		{"missing nested", metadata.Field{Name: "address.zip", Type: metadata.StringField}, []keys.Index{}},
+		{"null", metadata.Field{Name: "nothing", Type: metadata.StringField}, []keys.Index{}},
+		{"null nested", metadata.Field{Name: "address.city", Type: metadata.StringField}, []keys.Index{}},
+		{"through a scalar", metadata.Field{Name: "name.first", Type: metadata.StringField}, []keys.Index{}},
+		{"through an array of scalars", metadata.Field{Name: "tags.first", Type: metadata.StringField}, []keys.Index{}},
 	}
 
 	docs := []struct {
@@ -116,9 +117,9 @@ func TestDocumentKeys(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(doc.format+"/"+tc.name, func(t *testing.T) {
-				keys, err := parsed.Keys(&tc.field)
+				indexes, err := parsed.IndexKeys(&tc.field)
 				require.NoError(t, err, "every value of the field has the field's type")
-				require.Equal(t, hexKeys(tc.keys), hexKeys(keys), "keys must be sorted, unique, and one per value")
+				require.Equal(t, hexKeys(tc.keys), hexKeys(indexes), "keys must be sorted, unique, and one per value")
 			})
 		}
 	}
@@ -127,7 +128,7 @@ func TestDocumentKeys(t *testing.T) {
 // Checks how JSON values of each field type are converted: ULIDs, UUIDs, times, and
 // bytes are strings, integers must be whole numbers in range, and floats accept any
 // number.
-func TestDocumentKeysJSONTypes(t *testing.T) {
+func TestDocumentIndexKeysJSONTypes(t *testing.T) {
 	// cSpell:ignore AAEC
 	tests := []struct {
 		name      string
@@ -154,15 +155,15 @@ func TestDocumentKeysJSONTypes(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			keys := docKeys(t, mimeJSON, []byte(`{"v": `+tc.json+`}`), tc.fieldType)
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys(keys), "the JSON value must be indexed as the field type")
+			indexes := docKeys(t, mimeJSON, []byte(`{"v": `+tc.json+`}`), tc.fieldType)
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys(indexes), "the JSON value must be indexed as the field type")
 		})
 	}
 }
 
 // Checks how msgpack values of each field type are converted: msgpack's own types are
 // used where it has them, with its timestamp extension as TIME and bin as BLOB.
-func TestDocumentKeysMsgpackTypes(t *testing.T) {
+func TestDocumentIndexKeysMsgpackTypes(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType
@@ -194,27 +195,27 @@ func TestDocumentKeysMsgpackTypes(t *testing.T) {
 			data, err := msgp.AppendIntf(nil, map[string]any{"v": tc.doc})
 			require.NoError(t, err, "the msgpack fixture must encode")
 
-			keys := docKeys(t, mimeMsgpack, data, tc.fieldType)
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys(keys), "the msgpack value must be indexed as the field type")
+			indexes := docKeys(t, mimeMsgpack, data, tc.fieldType)
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys(indexes), "the msgpack value must be indexed as the field type")
 		})
 	}
 }
 
 // Checks that msgpack's standard timestamp extension (-1) is indexed as TIME, as well
 // as the msgp library's own time extension that AppendIntf writes.
-func TestDocumentKeysMsgpackTimestamp(t *testing.T) {
+func TestDocumentIndexKeysMsgpackTimestamp(t *testing.T) {
 	// {"v": timestamp 96}: ext 8 of type -1 holding uint32 nanoseconds and int64 seconds.
 	data := []byte{0x81, 0xa1, 'v', 0xc7, 0x0c, 0xff}
 	data = binary.BigEndian.AppendUint32(data, uint32(testTime.Nanosecond()))
 	data = binary.BigEndian.AppendUint64(data, uint64(testTime.Unix()))
 
-	keys := docKeys(t, mimeMsgpack, data, metadata.TimeField)
-	require.Equal(t, hexKeys([][]byte{mustKey(t, metadata.TimeField, testTime)}), hexKeys(keys), "the standard timestamp extension must be indexed as TIME")
+	indexes := docKeys(t, mimeMsgpack, data, metadata.TimeField)
+	require.Equal(t, hexKeys([]keys.Index{mustKey(t, metadata.TimeField, testTime)}), hexKeys(indexes), "the standard timestamp extension must be indexed as TIME")
 }
 
 // Checks that values that cannot be converted to the field type return a ValueTypeError
 // that names the field type, rather than being skipped.
-func TestDocumentKeysValueType(t *testing.T) {
+func TestDocumentIndexKeysValueType(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType metadata.FieldType
@@ -248,7 +249,7 @@ func TestDocumentKeysValueType(t *testing.T) {
 			doc, err := index.ParseDocument(mimeJSON, []byte(`{"v": `+tc.json+`}`))
 			require.NoError(t, err, "the document is valid JSON")
 
-			_, err = doc.Keys(&metadata.Field{Name: "v", Type: tc.fieldType})
+			_, err = doc.IndexKeys(&metadata.Field{Name: "v", Type: tc.fieldType})
 			require.ErrorIs(t, err, index.ErrValueType, "a value of the wrong type must be rejected")
 
 			var target *index.ValueTypeError
@@ -279,7 +280,7 @@ func TestDocumentKeysValueType(t *testing.T) {
 				doc, err := index.ParseDocument(mimeMsgpack, data)
 				require.NoError(t, err, "the document is valid msgpack")
 
-				_, err = doc.Keys(&metadata.Field{Name: "v", Type: tc.fieldType})
+				_, err = doc.IndexKeys(&metadata.Field{Name: "v", Type: tc.fieldType})
 				require.ErrorIs(t, err, index.ErrValueType, "a value of the wrong type must be rejected")
 			})
 		}
@@ -288,17 +289,17 @@ func TestDocumentKeysValueType(t *testing.T) {
 
 // Checks that fields of types that cannot be indexed are rejected even when the
 // document does not have the field, and that encoding errors are returned.
-func TestDocumentKeysErrors(t *testing.T) {
+func TestDocumentIndexKeysErrors(t *testing.T) {
 	doc, err := index.ParseDocument(mimeJSON, []byte(`{"v": 1, "nan": "NaN", "t": "0001-01-01T00:00:00Z"}`))
 	require.NoError(t, err, "the document is valid JSON")
 
 	for _, ft := range []metadata.FieldType{metadata.UnknownField, metadata.VectorField, metadata.FieldType(42)} {
-		_, err = doc.Keys(&metadata.Field{Name: "v", Type: ft})
+		_, err = doc.IndexKeys(&metadata.Field{Name: "v", Type: ft})
 		require.ErrorIs(t, err, index.ErrUnsupportedFieldType, "%s fields cannot be indexed", ft)
 	}
 
-	_, err = doc.Keys(&metadata.Field{Name: "t", Type: metadata.TimeField})
-	require.ErrorIs(t, err, index.ErrTimeRange, "times that EncodeKey rejects must be rejected")
+	_, err = doc.IndexKeys(&metadata.Field{Name: "t", Type: metadata.TimeField})
+	require.ErrorIs(t, err, index.ErrTimeRange, "times that EncodeIndexKey rejects must be rejected")
 }
 
 // Checks which media types and data can be parsed for indexing.
@@ -308,9 +309,9 @@ func TestParseDocument(t *testing.T) {
 			doc, err := index.ParseDocument(mt, nil)
 			require.NoError(t, err, "an empty %s document is valid", mt)
 
-			keys, err := doc.Keys(&metadata.Field{Name: "v", Type: metadata.StringField})
+			indexes, err := doc.IndexKeys(&metadata.Field{Name: "v", Type: metadata.StringField})
 			require.NoError(t, err, "an empty document has no values to reject")
-			require.Empty(t, keys, "an empty document has no fields")
+			require.Empty(t, indexes, "an empty document has no fields")
 		}
 	})
 
@@ -318,9 +319,9 @@ func TestParseDocument(t *testing.T) {
 		doc, err := index.ParseDocument(mimeJSON, []byte(`"turtle"`))
 		require.NoError(t, err, "a JSON scalar is a valid document")
 
-		keys, err := doc.Keys(&metadata.Field{Name: "v", Type: metadata.StringField})
+		indexes, err := doc.IndexKeys(&metadata.Field{Name: "v", Type: metadata.StringField})
 		require.NoError(t, err, "a scalar document has no fields to reject")
-		require.Empty(t, keys, "a scalar document has no fields")
+		require.Empty(t, indexes, "a scalar document has no fields")
 	})
 
 	t.Run("media type parameters", func(t *testing.T) {
@@ -361,26 +362,26 @@ func TestParseDocument(t *testing.T) {
 	})
 }
 
-func docKeys(t *testing.T, mediaType string, data []byte, fieldType metadata.FieldType) [][]byte {
+func docKeys(t *testing.T, mediaType string, data []byte, fieldType metadata.FieldType) []keys.Index {
 	t.Helper()
 	doc, err := index.ParseDocument(mediaType, data)
 	require.NoError(t, err, "the fixture must parse")
 
-	keys, err := doc.Keys(&metadata.Field{Name: "v", Type: fieldType})
+	indexes, err := doc.IndexKeys(&metadata.Field{Name: "v", Type: fieldType})
 	require.NoError(t, err, "the value must convert to the field type")
-	return keys
+	return indexes
 }
 
-func mustKey(t *testing.T, fieldType metadata.FieldType, value any) []byte {
+func mustKey(t *testing.T, fieldType metadata.FieldType, value any) keys.Index {
 	t.Helper()
-	key, err := index.EncodeKey(fieldType, value)
+	key, err := index.EncodeIndexKey(fieldType, value)
 	require.NoError(t, err, "the expected key must encode")
 	return key
 }
 
-func hexKeys(keys [][]byte) []string {
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
+func hexKeys(indexes []keys.Index) []string {
+	out := make([]string, 0, len(indexes))
+	for _, key := range indexes {
 		out = append(out, hex.EncodeToString(key))
 	}
 	return out

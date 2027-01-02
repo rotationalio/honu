@@ -16,6 +16,7 @@ import (
 
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/ulid"
 )
 
@@ -170,19 +171,19 @@ func (k *Key) ReadSeed(dir string) (err error) {
 	return nil
 }
 
-// Implements the Document interface so that the key can be indexed. In this case the
-// field is ignored and exactly one key is returned. The index key of a signing key: the
-// replica, then the expiry of the key in Unix nanoseconds, then the key ID, all
-// big-endian so that the keys of a replica sort by expiry. A key of a replica is
-// therefore found by seeking to its prefix.
-func (k *Key) Keys(*metadata.Field) (keys [][]byte, err error) {
-	key := make([]byte, 4+8+16)
+// IndexKey returns the key of the signing key in the signing key index: the replica,
+// then the expiry of the key in Unix nanoseconds, then the key ID, all big-endian so
+// that the keys of a replica sort by expiry. A key of a replica is therefore found by
+// seeking to its prefix. The index is maintained by the store apart from the indexes of
+// collections, so the signing key is not an index.Document.
+//
+// NOTE: have Key implement [index.Document] if other index operations are required.
+func (k *Key) IndexKey() keys.Index {
+	key := make(keys.Index, 4+8+16)
 	binary.BigEndian.PutUint32(key[0:4], k.Replica)
 	binary.BigEndian.PutUint64(key[4:12], uint64(k.NotAfter.UnixNano()))
 	copy(key[12:], k.ID[:])
-
-	keys = [][]byte{key}
-	return keys, nil
+	return key
 }
 
 //===========================================================================

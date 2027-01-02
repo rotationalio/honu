@@ -6,6 +6,7 @@ import (
 	"go.rtnl.ai/honu/pkg/auth/password"
 	"go.rtnl.ai/honu/pkg/lani"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/ulid"
 )
 
@@ -14,8 +15,7 @@ import (
 // same way as the database catalog, and are lani-encoded with object.MarshalSystem.
 //
 // Password is the argon2id hash of the user's password in PHC string format, never the
-// plaintext password. Usernames are not yet unique: the unique index that enforces it
-// is tracked separately (see sc-42415).
+// plaintext password. Usernames are unique, which the store enforces with an index.
 type User struct {
 	ID       ulid.ULID
 	Username string
@@ -55,6 +55,26 @@ func New(id ulid.ULID, username, secret string, version *metadata.Version) (u *U
 	}
 
 	return u, nil
+}
+
+// IndexKeys returns the index keys of a field of the user, so that users can be
+// indexed (see index.Document). The fields are "id", "username", "created", and
+// "modified"; any other field is missing from the user and has no keys, including the
+// password hash, which is never indexed. See metadata.RecordIndexKeys for null values
+// and errors.
+func (u *User) IndexKeys(field *metadata.Field) ([]keys.Index, error) {
+	var values []any
+	switch field.Name {
+	case "id":
+		values = []any{u.ID}
+	case "username":
+		values = []any{u.Username}
+	case "created":
+		values = []any{u.Created}
+	case "modified":
+		values = []any{u.Modified}
+	}
+	return metadata.RecordIndexKeys(field, values...)
 }
 
 // IsTombstone reports whether the latest version of the user is a tombstone, which is

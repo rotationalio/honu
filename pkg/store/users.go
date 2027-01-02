@@ -4,11 +4,10 @@ import (
 	"fmt"
 
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/object"
-	"go.rtnl.ai/honu/pkg/store/users"
 	"go.rtnl.ai/ulid"
 )
 
@@ -19,7 +18,9 @@ var AdminUserID = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x04, 0x61, 0
 // CreateUser stores a new user with the username and the argon2id hash of the password.
 // The plaintext password is hashed before it is stored and is not kept. CreateUser is
 // only valid on the system store, and ErrNotSystem is returned for any other store.
-// ErrReadOnlyDB is returned if the replica is read-only.
+// ErrReadOnlyDB is returned if the replica is read-only. Usernames are unique and
+// compared exactly: an IndexError wrapping ErrUniqueConflict is returned, and nothing is
+// written, if a user already has the username.
 func (s *Store) CreateUser(username, secret string) (user *users.User, err error) {
 	if !s.system {
 		return nil, ErrNotSystem
@@ -60,7 +61,7 @@ func (s *Store) CreateUser(username, secret string) (user *users.User, err error
 		return nil, ErrNoUsers
 	}
 
-	if err = putUser(bkt, user); err != nil {
+	if err = s.putUser(bkt, user); err != nil {
 		return nil, err
 	}
 
@@ -103,27 +104,12 @@ func (s *Store) retrieveUserByID(id ulid.ULID) (user *users.User, err error) {
 		return nil, ErrUserNotFound
 	}
 
-	key, data := latestVersion(bkt, id)
-	if key == nil {
-		return nil, ErrUserNotFound
-	}
-
-	user = &users.User{}
-	if err = object.UnmarshalSystem(object.Object(data), user); err != nil {
-		return nil, fmt.Errorf("could not decode user %s: %w", id, err)
-	}
-
-	// A deleted user keeps a tombstone as its latest version, which is not a user.
-	if user.IsTombstone() {
-		return nil, ErrUserNotFound
-	}
-	return user, nil
+	return latestUser(bkt, id)
 }
 
-// FindUser returns the user with the username. The users are scanned, so this is linear
-// in the number of users until the username is indexed (see sc-42415). Deleted users are
-// not found. ErrUserNotFound is returned if no live user has the username, and
-// ErrNotSystem for any store but the system store.
+// FindUser returns the user with the username, which is found through the username
+// index. Deleted users are not found. ErrUserNotFound is returned if no live user has
+// the username, and ErrNotSystem for any store but the system store.
 func (s *Store) FindUser(username string) (user *users.User, err error) {
 	if !s.system {
 		return nil, ErrNotSystem
@@ -140,22 +126,15 @@ func (s *Store) FindUser(username string) (user *users.User, err error) {
 		return nil, ErrUserNotFound
 	}
 
-	err = eachLatestUser(bkt, func(candidate *users.User) error {
-		if candidate.IsTombstone() || candidate.Username != username {
-			return nil
-		}
-		user = candidate
-		return errStopScan
-	})
-
-	if err != nil && !errors.Is(err, errStopScan) {
-		return nil, err
+	var ids []ulid.ULID
+	if ids, err = s.recordCollection(bkt, SystemUsers).Lookup("username", username); err != nil {
+		return nil, fmt.Errorf("could not look up user %s: %w", username, err)
 	}
 
-	if user == nil {
+	if len(ids) == 0 {
 		return nil, ErrUserNotFound
 	}
-	return user, nil
+	return latestUser(bkt, ids[0])
 }
 
 // CountUsers returns the number of live users, which excludes deleted users. Every user
@@ -210,8 +189,8 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 		return ErrNoUsers
 	}
 
-	// The collection is not empty if any key exists, so there is nothing to bootstrap.
-	if key, _ := bkt.Cursor().First(); key != nil {
+	// The collection is not empty if it has any record, so there is nothing to bootstrap.
+	if hasRecords(bkt) {
 		return nil
 	}
 
@@ -225,7 +204,7 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 		return err
 	}
 
-	if err = putUser(bkt, user); err != nil {
+	if err = s.putUser(bkt, user); err != nil {
 		return err
 	}
 
@@ -239,60 +218,54 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 // Helper functions
 //===========================================================================
 
-// Stores the user as a version in the users bucket.
-func putUser(bkt *bbolt.Bucket, user *users.User) (err error) {
-	var data object.Object
-	if data, err = object.MarshalSystem(user); err != nil {
-		return fmt.Errorf("could not marshal user %s: %w", user.Username, err)
+// Returns the latest version of the user with the ID in the users bucket, or
+// ErrUserNotFound if there is none or the user was deleted.
+func latestUser(bkt *bbolt.Bucket, id ulid.ULID) (user *users.User, err error) {
+	key, data := latestVersion(bkt, id)
+	if key == nil {
+		return nil, ErrUserNotFound
 	}
 
-	if err = bkt.Put(keys.New(user.ID, &user.Version.Scalar), data); err != nil {
-		return fmt.Errorf("could not store user %s: %w", user.Username, err)
+	user = &users.User{}
+	if err = object.UnmarshalSystem(object.Object(data), user); err != nil {
+		return nil, fmt.Errorf("could not decode user %s: %w", id, err)
 	}
-	return nil
+
+	// A deleted user keeps a tombstone as its latest version, which is not a user.
+	if user.IsTombstone() {
+		return nil, ErrUserNotFound
+	}
+	return user, nil
 }
 
-// Calls fn with the latest version of every user in the users bucket, in ID order.
-// Versions of a user are adjacent and ordered by version, so the last version seen for
-// an ID is the latest. The latest version may be a tombstone, which fn must check for.
-// If fn returns an error, the scan stops and returns it.
+// Reports whether the bucket of a system collection has a version of any record. The
+// nested buckets of its indexes, which have nil values, are not records.
+func hasRecords(bkt *bbolt.Bucket) bool {
+	cursor := bkt.Cursor()
+	for k, v := cursor.First(); k != nil; k, v = cursor.Next() {
+		if v != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Stores the user as a version in the users bucket and updates the indexes of the
+// users collection.
+func (s *Store) putUser(bkt *bbolt.Bucket, user *users.User) (err error) {
+	_, err = s.recordCollection(bkt, SystemUsers).putRecord(userRecord{user}, false)
+	return err
+}
+
+// Calls fn with the latest version of every user in the users bucket, in ID order. The
+// latest version may be a tombstone, which fn must check for. If fn returns an error,
+// the scan stops and returns it.
 func eachLatestUser(bkt *bbolt.Bucket, fn func(*users.User) error) error {
-	var pending []byte
-	var pendingID ulid.ULID
-
-	flush := func() error {
-		if pending == nil {
-			return nil
-		}
-
+	return eachLatest(bkt, func(id ulid.ULID, data []byte) error {
 		user := &users.User{}
-		if err := object.UnmarshalSystem(object.Object(pending), user); err != nil {
-			return fmt.Errorf("could not decode user %s: %w", pendingID, err)
+		if err := object.UnmarshalSystem(object.Object(data), user); err != nil {
+			return fmt.Errorf("could not decode user %s: %w", id, err)
 		}
-
-		pending = nil
 		return fn(user)
-	}
-
-	err := bkt.ForEach(func(k, v []byte) error {
-		if v == nil || keys.Key(k).Check() != nil {
-			return nil
-		}
-
-		oid := keys.Key(k).ObjectID()
-		if pending != nil && oid != pendingID {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
-
-		pendingID = oid
-		pending = v
-		return nil
 	})
-
-	if err != nil {
-		return err
-	}
-	return flush()
 }

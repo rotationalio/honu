@@ -9,7 +9,11 @@ Every route of the API except the status route, the health probes, and the two a
 
 Users are stored in the `users` collection of the `honu` system database. A user record holds the username and an argon2id hash of the password in the PHC string format, such as `$argon2id$v=19$m=65536,t=3,p=4$...`. The plaintext password is never stored. The cost parameters are part of each hash, so they can be raised later without invalidating the hashes that already exist.
 
-When a replica boots and the users collection is empty, it creates the admin user from its configuration, with `HONU_AUTH_ADMIN_USERNAME` and `HONU_AUTH_ADMIN_PASSWORD`. The admin user always has the same fixed ID, so replicas that boot at the same time write the same user record rather than two admin users. Usernames are not yet enforced as unique across replicas; a unique index is planned.
+When a replica boots and the users collection is empty, it creates the admin user from its configuration, with `HONU_AUTH_ADMIN_USERNAME` and `HONU_AUTH_ADMIN_PASSWORD`. The admin user always has the same fixed ID, so replicas that boot at the same time write the same user record rather than two admin users.
+
+No two users on a replica can have the same username. The `users` collection has a UNIQUE [index](/architecture/storage/indexes/) on the username: a user with a taken username is rejected, and authentication uses the index to find the user. Usernames are compared byte for byte, so `ada` and `Ada` are different users.
+
+Replicas that are apart can still each create a user with the same username. [Replication](/architecture/databases/#replication) is not built yet; when it delivers both users to a replica, the replica's index is designed to give the username to the user with the later version.
 
 ## Signing keys
 

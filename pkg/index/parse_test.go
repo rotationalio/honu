@@ -8,9 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 )
 
-// Checks that the text of each field type parses to the Go type that EncodeKey
+// Checks that the text of each field type parses to the Go type that EncodeIndexKey
 // expects, so that a parsed value finds the same key as the document value.
 func TestParseValue(t *testing.T) {
 	// cSpell:ignore AAEC
@@ -40,7 +41,7 @@ func TestParseValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			value, err := index.ParseValue(tc.fieldType, tc.text)
 			require.NoError(t, err, "the text must parse as the field type")
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys([][]byte{mustKey(t, tc.fieldType, value)}), "the parsed value must have the key of the expected value")
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys([]keys.Index{mustKey(t, tc.fieldType, value)}), "the parsed value must have the key of the expected value")
 		})
 	}
 }
@@ -106,12 +107,12 @@ func TestFormatValue(t *testing.T) {
 
 			parsed, err := index.ParseValue(tc.fieldType, text)
 			require.NoError(t, err, "the formatted text must parse as the field type")
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys([][]byte{mustKey(t, tc.fieldType, parsed)}), "the parsed text must have the key of the value")
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys([]keys.Index{mustKey(t, tc.fieldType, parsed)}), "the parsed text must have the key of the value")
 		})
 	}
 }
 
-// Checks that values whose Go type is not one that EncodeKey expects are rejected
+// Checks that values whose Go type is not one that EncodeIndexKey expects are rejected
 // rather than written in a form that the server may parse differently.
 func TestFormatValueErrors(t *testing.T) {
 	for _, value := range []any{nil, 42, int32(42), float32(1.5), struct{}{}, &testULID} {

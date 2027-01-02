@@ -327,7 +327,7 @@ func (dbs *Databases) Create(db *metadata.Database) (err error) {
 	db.Created = db.Version.Created
 	db.Modified = db.Version.Created
 
-	if err = putDatabase(catalog, db); err != nil {
+	if err = dbs.system.putDatabase(catalog, db); err != nil {
 		return err
 	}
 
@@ -405,7 +405,7 @@ func (dbs *Databases) Drop(name string) (err error) {
 	}
 
 	db.Tombstone(dbs.system.pid, dbs.system.region)
-	if err = putDatabase(catalog, db); err != nil {
+	if err = dbs.system.putDatabase(catalog, db); err != nil {
 		return err
 	}
 
@@ -481,15 +481,9 @@ func latestDatabaseVersion(catalog *bbolt.Bucket, name string) (db *metadata.Dat
 	return db, nil
 }
 
-// Stores the metadata of the database as a version in the catalog.
-func putDatabase(catalog *bbolt.Bucket, db *metadata.Database) (err error) {
-	var data object.Object
-	if data, err = object.MarshalSystem(db); err != nil {
-		return fmt.Errorf("could not marshal the metadata of database %s: %w", db.Name, err)
-	}
-
-	if err = catalog.Put(keys.New(db.ID, &db.Version.Scalar), data); err != nil {
-		return fmt.Errorf("could not store the metadata of database %s: %w", db.Name, err)
-	}
-	return nil
+// Stores the metadata of the database as a version in the catalog and updates the
+// indexes of the catalog.
+func (s *Store) putDatabase(catalog *bbolt.Bucket, db *metadata.Database) (err error) {
+	_, err = s.recordCollection(catalog, SystemDatabases).putRecord(databaseRecord{db}, false)
+	return err
 }

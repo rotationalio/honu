@@ -9,14 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 	"go.rtnl.ai/honu/pkg/auth/password"
+	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/config"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store"
-	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
-	"go.rtnl.ai/honu/pkg/store/object"
-	"go.rtnl.ai/honu/pkg/store/users"
 	"go.rtnl.ai/ulid"
 )
 
@@ -40,6 +38,21 @@ func TestCreateUser(t *testing.T) {
 		var verrs errors.ValidationErrors
 		require.ErrorAs(t, err, &verrs, "expected a user without a username or password to be rejected with validation errors")
 		require.Len(t, verrs, 2, "expected every missing field to be reported in one error")
+	})
+
+	t.Run("DuplicateUsername", func(t *testing.T) {
+		before, err := system.CountUsers()
+		require.NoError(t, err, "expected users to be counted")
+
+		_, err = system.CreateUser("admin", "another password")
+		require.ErrorIs(t, err, errors.ErrUniqueConflict, "expected a username that is taken to be rejected")
+
+		after, err := system.CountUsers()
+		require.NoError(t, err, "expected users to be counted")
+		require.Equal(t, before, after, "expected the rejected user not to be written")
+
+		_, err = system.CreateUser("Admin", "secret")
+		require.NoError(t, err, "expected usernames to be compared exactly")
 	})
 
 	t.Run("NotSystemStore", func(t *testing.T) {
@@ -116,13 +129,7 @@ func writeUserVersion(t *testing.T, system *store.Store, user *users.User, delet
 		Created:   time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC),
 	}
 
-	data, err := object.MarshalSystem(&next)
-	require.NoError(t, err, "expected the user version to marshal")
-
-	err = system.DB().Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(store.SystemUsers[:]).Put(keys.New(next.ID, &next.Version.Scalar), data)
-	})
-	require.NoError(t, err, "expected the user version to be written")
+	require.NoError(t, system.PutUser(&next), "expected the user version to be written")
 }
 
 func TestDeletedUsers(t *testing.T) {
@@ -296,4 +303,41 @@ func TestBootstrapAdmin(t *testing.T) {
 		require.Equal(t, adminA.ID, adminB.ID, "expected both replicas to use the same admin ID")
 		require.Equal(t, adminA.Username, adminB.Username, "expected both replicas to use the same admin username")
 	})
+}
+
+// The username index follows later versions of a user.
+func TestUsernameIndex(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	dbs := openWith(t, adminConfig(dir, uint32(testPID), false))
+	system := dbs.System()
+
+	user, err := system.CreateUser("reader", "secret")
+	require.NoError(t, err, "expected the user to be created")
+
+	renamed := *user
+	renamed.Username = "writer"
+	writeUserVersion(t, system, &renamed, false)
+
+	_, err = system.FindUser("reader")
+	require.ErrorIs(t, err, store.ErrUserNotFound, "expected the old username not to be found")
+
+	require.NoError(t, dbs.Close(), "expected the registry to close")
+	dbs = openWith(t, adminConfig(dir, uint32(testPID), false))
+	defer dbs.Close()
+	system = dbs.System()
+
+	found, err := system.FindUser("writer")
+	require.NoError(t, err, "expected the new username to be found after a restart")
+	require.Equal(t, user.ID, found.ID, "expected the same user")
+
+	writeUserVersion(t, system, found, true)
+	reused, err := system.CreateUser("writer", "secret")
+	require.NoError(t, err, "expected the username of a deleted user to be reused")
+
+	found, err = system.FindUser("writer")
+	require.NoError(t, err, "expected the new user to be found")
+	require.Equal(t, reused.ID, found.ID, "expected the username to find the new user")
+
+	_, err = system.FindUser("")
+	require.ErrorIs(t, err, store.ErrUserNotFound, "expected no user with an empty username")
 }

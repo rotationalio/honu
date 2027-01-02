@@ -50,11 +50,9 @@ func TestSigningIndex(t *testing.T) {
 	require.NoError(t, err, "expected replica A to have a signing key")
 
 	t.Run("CreatedKey", func(t *testing.T) {
-		indexKey, _ := own.Keys(nil)
-
 		entries := indexEntries(t, a.System())
 		require.Len(t, entries, 1, "expected the key that the replica created on boot to have one index entry")
-		require.Equal(t, indexKey[0], entries[0].key, "expected the index key to hold the replica, expiry, and ID of the key")
+		require.Equal(t, []byte(own.IndexKey()), entries[0].key, "expected the index key to hold the replica, expiry, and ID of the key")
 		require.Equal(t, own.ID, entries[0].id, "expected the index entry to name the key")
 	})
 
@@ -101,8 +99,7 @@ func TestSigningIndex(t *testing.T) {
 			key, err := a.System().RetrieveSigningKey(entry.id)
 			require.NoError(t, err, "expected the record of the indexed key %s to exist", entry.id)
 
-			indexKey, _ := key.Keys(nil)
-			require.Equal(t, indexKey[0], entry.key, "expected the index key of %s to match its record", entry.id)
+			require.Equal(t, []byte(key.IndexKey()), entry.key, "expected the index key of %s to match its record", entry.id)
 		}
 	})
 }
