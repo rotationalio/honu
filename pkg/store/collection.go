@@ -28,6 +28,10 @@ type Collection struct {
 	pid      lamport.PID   `json:"-" msg:"-"` // the process ID stamped on every version written
 	region   region.Region `json:"-" msg:"-"` // the region stamped on every version written
 	readOnly bool          `json:"-" msg:"-"` // true if the collection was opened in a read-only transaction
+
+	// Returns an empty record to decode a stored value into, if the collection holds
+	// system records (see recordCollection); nil if it holds objects.
+	newRecord func() systemRecord `json:"-" msg:"-"`
 }
 
 //===========================================================================

@@ -137,15 +137,9 @@ type indexChange struct {
 // (including a destroy marker) has no entries, so writing one removes the object's
 // entries.
 //
-// Every index is checked before any entry is changed, so a rejected write leaves the
-// indexes unchanged. ErrUnindexableMIME is returned if the new version is not JSON or
-// msgpack and ErrUnindexableDocument if it cannot be parsed. An IndexError wrapping
-// ErrUnindexableDocument is returned if a value cannot be indexed as its field type.
-//
-// If another object already has a value of a unique index, a local write (replicated
-// false) is rejected with an IndexError wrapping ErrUniqueConflict. A replicated write
-// is not rejected: the version with the later scalar keeps the entry (see
-// resolveConflict), and each such conflict is returned.
+// ErrUnindexableMIME is returned if the new version is not JSON or msgpack and
+// ErrUnindexableDocument if it cannot be parsed. See writeIndexes for the other errors
+// and for conflicts.
 func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replicated bool) (conflicts []Conflict, err error) {
 	if len(c.Indexes) == 0 {
 		return nil, nil
@@ -166,6 +160,22 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 		}
 	}
 
+	return c.writeIndexes(meta.ObjectID, &meta.Version.Scalar, prev, next, replicated)
+}
+
+// Changes the index entries of the object from those of the previous document to those
+// of the next one, whose version is scalar. The previous document is nil if the object
+// has no entries, and the next one is nil if the new version is a tombstone.
+//
+// Every index is checked before any entry is changed, so a rejected write leaves the
+// indexes unchanged. An IndexError wrapping ErrUnindexableDocument is returned if a
+// value of the next document cannot be indexed as its field type.
+//
+// If another object already has a value of a unique index, a local write (replicated
+// false) is rejected with an IndexError wrapping ErrUniqueConflict. A replicated write
+// is not rejected: the version with the later scalar keeps the entry (see
+// resolveConflict), and each such conflict is returned.
+func (c *Collection) writeIndexes(oid ulid.ULID, scalar *lamport.Scalar, prev, next index.Document, replicated bool) (conflicts []Conflict, err error) {
 	changes := make([]indexChange, 0, len(c.Indexes))
 	for _, idx := range c.Indexes {
 		change := indexChange{}
@@ -178,7 +188,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 		var oldKeys, newKeys []keys.Index
 		if prev != nil {
 			if oldKeys, err = prev.IndexKeys(idx.Field); err != nil {
-				return nil, errors.Fmt("%w: index %q of object %s: %w", errors.ErrRepairCollection, idx.Name, meta.ObjectID, err)
+				return nil, errors.Fmt("%w: index %q of object %s: %w", errors.ErrRepairCollection, idx.Name, oid, err)
 			}
 		}
 
@@ -193,7 +203,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 		// unique value to another object (see Conflict) is checked again when it is written.
 		_, change.removed = diffKeys(oldKeys, newKeys)
 		for _, key := range newKeys {
-			if !change.bkt.Conflicts(key, meta.ObjectID) {
+			if !change.bkt.Conflicts(key, oid) {
 				change.added = append(change.added, key)
 				continue
 			}
@@ -203,7 +213,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 			}
 
 			var conflict Conflict
-			if conflict, err = c.resolveConflict(idx, change.bkt, key, meta); err != nil {
+			if conflict, err = c.resolveConflict(idx, change.bkt, key, oid, scalar); err != nil {
 				return nil, err
 			}
 
@@ -221,8 +231,8 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 	// is free before the object that takes it is put.
 	for _, change := range changes {
 		for _, key := range change.removed {
-			if err = change.bkt.Delete(key, meta.ObjectID); err != nil {
-				return nil, fmt.Errorf("could not delete index entry of object %s: %w", meta.ObjectID, err)
+			if err = change.bkt.Delete(key, oid); err != nil {
+				return nil, fmt.Errorf("could not delete index entry of object %s: %w", oid, err)
 			}
 		}
 
@@ -233,8 +243,8 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 		}
 
 		for _, key := range change.added {
-			if err = change.bkt.Put(key, meta.ObjectID); err != nil {
-				return nil, fmt.Errorf("could not add index entry of object %s: %w", meta.ObjectID, err)
+			if err = change.bkt.Put(key, oid); err != nil {
+				return nil, fmt.Errorf("could not add index entry of object %s: %w", oid, err)
 			}
 		}
 	}
@@ -246,7 +256,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 // wins, as ordered by lamport.Compare. If the scalars are equal, which happens when two
 // objects are created with the same version and process ID, the larger object ID wins,
 // so that every replica makes the same choice. Nothing is written.
-func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key keys.Index, meta *metadata.Metadata) (conflict Conflict, err error) {
+func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key keys.Index, oid ulid.ULID, scalar *lamport.Scalar) (conflict Conflict, err error) {
 	var holders []ulid.ULID
 	if holders, err = bkt.Exact(key); err != nil {
 		return conflict, errors.Fmt("%w: index %q: %w", errors.ErrRepairCollection, idx.Name, err)
@@ -258,45 +268,69 @@ func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key
 	}
 	holder := holders[0]
 
-	var held *metadata.Metadata
-	if held, err = c.latestStored(holder); err != nil {
+	var (
+		held     *metadata.Version
+		document func() (index.Document, error)
+	)
+
+	if held, document, err = c.latestLive(holder); err != nil {
 		return conflict, err
 	}
 
 	// An index entry always belongs to the latest live version of its object.
-	if held == nil || held.IsTombstone() {
+	if document == nil {
 		return conflict, errors.Fmt("%w: index %q entry of object %s has no live version", errors.ErrRepairCollection, idx.Name, holder)
 	}
 
-	cmp := lamport.Compare(&meta.Version.Scalar, &held.Version.Scalar)
+	cmp := lamport.Compare(scalar, &held.Scalar)
 	if cmp == 0 {
-		cmp = bytes.Compare(meta.ObjectID[:], holder[:])
+		cmp = bytes.Compare(oid[:], holder[:])
 	}
 
-	conflict = Conflict{Index: idx.Name, Winner: holder, Loser: meta.ObjectID}
+	conflict = Conflict{Index: idx.Name, Winner: holder, Loser: oid}
 	if cmp > 0 {
-		conflict.Winner, conflict.Loser, conflict.Replicated = meta.ObjectID, holder, true
+		conflict.Winner, conflict.Loser, conflict.Replicated = oid, holder, true
 	}
 	return conflict, nil
 }
 
-// Returns the parsed document of the latest stored version of the object, or nil if
-// the object has no stored version or its latest version is a tombstone, since a
-// tombstone has no index entries.
+// Returns the document of the latest stored version of the object, or nil if the
+// object has no stored version or its latest version is a tombstone, since a tombstone
+// has no index entries.
 func (c *Collection) latestDocument(id ulid.ULID) (doc index.Document, err error) {
+	var document func() (index.Document, error)
+	if _, document, err = c.latestLive(id); err != nil || document == nil {
+		return nil, err
+	}
+
+	if doc, err = document(); err != nil {
+		return nil, errors.Fmt("%w: object %s: %w", errors.ErrRepairCollection, id, err)
+	}
+	return doc, nil
+}
+
+// Returns the version of the latest stored version of the object or system record, and
+// a function that returns its document, which is only parsed when it is called. The
+// function is nil if nothing is stored or the latest version is a tombstone. The
+// version and document are only valid until the transaction ends.
+func (c *Collection) latestLive(id ulid.ULID) (version *metadata.Version, document func() (index.Document, error), err error) {
+	if c.newRecord != nil {
+		return c.latestRecord(id)
+	}
+
 	var (
 		meta *metadata.Metadata
 		data []byte
 	)
 
 	if meta, data, err = c.latestData(id); err != nil || meta == nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	if doc, err = index.ParseDocument(meta.MIME, data); err != nil {
-		return nil, errors.Fmt("%w: object %s: %w", errors.ErrRepairCollection, id, err)
+	document = func() (index.Document, error) {
+		return index.ParseDocument(meta.MIME, data)
 	}
-	return doc, nil
+	return meta.Version, document, nil
 }
 
 // Returns the metadata and document of the latest stored version of the object, or
@@ -377,30 +411,27 @@ func (c *Collection) backfill(idx *metadata.Index) (err error) {
 	// The IDs are read before any entry is written, so that the index bucket is never
 	// written while a cursor moves over its parent collection bucket.
 	var oids []ulid.ULID
-	iter := c.List(nil)
-	for iter.Next() {
-		oids = append(oids, iter.Key().ObjectID())
-	}
-
-	err = iter.Error()
-	iter.Release()
-	if err != nil {
+	if oids, err = c.indexableIDs(); err != nil {
 		return fmt.Errorf("could not list the objects of collection %s: %w", c.Name, err)
 	}
 
 	for _, oid := range oids {
 		var (
-			meta      *metadata.Metadata
-			data      []byte
+			document  func() (index.Document, error)
 			doc       index.Document
 			entryKeys []keys.Index
 		)
 
-		if meta, data, err = c.latestData(oid); err != nil {
+		if _, document, err = c.latestLive(oid); err != nil {
 			return err
 		}
 
-		if doc, err = index.ParseDocument(meta.MIME, data); err != nil {
+		// A system record that was deleted has no entries.
+		if document == nil {
+			continue
+		}
+
+		if doc, err = document(); err != nil {
 			if errors.Is(err, index.ErrUnindexableMIME) {
 				return errors.Index(idx.Name, errors.ErrUnindexableMIME, errors.Fmt("object %s: %w", oid, err))
 			}
@@ -422,6 +453,26 @@ func (c *Collection) backfill(idx *metadata.Index) (err error) {
 		}
 	}
 	return nil
+}
+
+// Returns the IDs that may have index entries: the live objects of the collection, or
+// every system record, including deleted ones.
+func (c *Collection) indexableIDs() (oids []ulid.ULID, err error) {
+	if c.newRecord != nil {
+		err = eachLatest(c.bkt, func(id ulid.ULID, _ []byte) error {
+			oids = append(oids, id)
+			return nil
+		})
+		return oids, err
+	}
+
+	iter := c.List(nil)
+	defer iter.Release()
+
+	for iter.Next() {
+		oids = append(oids, iter.Key().ObjectID())
+	}
+	return oids, iter.Error()
 }
 
 // Creates the buckets of the collection's indexes in the collection bucket.

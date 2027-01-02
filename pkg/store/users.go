@@ -7,7 +7,6 @@ import (
 	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
-	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
 )
@@ -60,7 +59,7 @@ func (s *Store) CreateUser(username, secret string) (user *users.User, err error
 		return nil, ErrNoUsers
 	}
 
-	if err = putUser(bkt, user); err != nil {
+	if err = s.putUser(bkt, user); err != nil {
 		return nil, err
 	}
 
@@ -225,7 +224,7 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 		return err
 	}
 
-	if err = putUser(bkt, user); err != nil {
+	if err = s.putUser(bkt, user); err != nil {
 		return err
 	}
 
@@ -239,60 +238,22 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 // Helper functions
 //===========================================================================
 
-// Stores the user as a version in the users bucket.
-func putUser(bkt *bbolt.Bucket, user *users.User) (err error) {
-	var data object.Object
-	if data, err = object.MarshalSystem(user); err != nil {
-		return fmt.Errorf("could not marshal user %s: %w", user.Username, err)
-	}
-
-	if err = bkt.Put(keys.New(user.ID, &user.Version.Scalar), data); err != nil {
-		return fmt.Errorf("could not store user %s: %w", user.Username, err)
-	}
-	return nil
+// Stores the user as a version in the users bucket and updates the indexes of the
+// users collection.
+func (s *Store) putUser(bkt *bbolt.Bucket, user *users.User) (err error) {
+	_, err = s.recordCollection(bkt, SystemUsers).putRecord(userRecord{user}, false)
+	return err
 }
 
-// Calls fn with the latest version of every user in the users bucket, in ID order.
-// Versions of a user are adjacent and ordered by version, so the last version seen for
-// an ID is the latest. The latest version may be a tombstone, which fn must check for.
-// If fn returns an error, the scan stops and returns it.
+// Calls fn with the latest version of every user in the users bucket, in ID order. The
+// latest version may be a tombstone, which fn must check for. If fn returns an error,
+// the scan stops and returns it.
 func eachLatestUser(bkt *bbolt.Bucket, fn func(*users.User) error) error {
-	var pending []byte
-	var pendingID ulid.ULID
-
-	flush := func() error {
-		if pending == nil {
-			return nil
-		}
-
+	return eachLatest(bkt, func(id ulid.ULID, data []byte) error {
 		user := &users.User{}
-		if err := object.UnmarshalSystem(object.Object(pending), user); err != nil {
-			return fmt.Errorf("could not decode user %s: %w", pendingID, err)
+		if err := object.UnmarshalSystem(object.Object(data), user); err != nil {
+			return fmt.Errorf("could not decode user %s: %w", id, err)
 		}
-
-		pending = nil
 		return fn(user)
-	}
-
-	err := bkt.ForEach(func(k, v []byte) error {
-		if v == nil || keys.Key(k).Check() != nil {
-			return nil
-		}
-
-		oid := keys.Key(k).ObjectID()
-		if pending != nil && oid != pendingID {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
-
-		pendingID = oid
-		pending = v
-		return nil
 	})
-
-	if err != nil {
-		return err
-	}
-	return flush()
 }

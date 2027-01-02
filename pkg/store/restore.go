@@ -378,7 +378,7 @@ func restoreDatabase(conf *config.Config, file string, db *metadata.Database) (e
 		db.Modified = db.Version.Created
 	}
 
-	if err = putDatabase(catalog, db); err != nil {
+	if err = dbs.system.putDatabase(catalog, db); err != nil {
 		return err
 	}
 
