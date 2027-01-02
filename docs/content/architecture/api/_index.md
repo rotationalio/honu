@@ -43,7 +43,7 @@ Actions and views keep their full names after the resource they act on:
 | `POST .../idx/{idx}/reindex` | Rebuild one index |
 | `GET .../idx/{idx}/obj` | Stream the objects that match the query, such as a value or a range |
 
-The status route, `/v1/status`, the [backup](#backups) route, `/v1/backup`, the [peer](#peers) routes, `/v1/peers`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
+The status route, `/v1/status`, the [backup](#backups) route, `/v1/backup`, the [peer](#peers) routes, `/v1/peers`, the [user](#users) routes, `/v1/users`, and the health probes, `/healthz`, `/livez`, and `/readyz`, belong to the replica rather than to a database, and stay outside `/v1/db`.
 
 Because the database is always the component after `/v1/db`, no database name can be mistaken for another route, and the router can register every pattern without conflicts.
 
@@ -162,6 +162,30 @@ The other replies are:
 
 A retrieve, create, or update replies with the peer's `ETag`, and a retrieve supports [conditional requests](#conditional-requests). `PUT` does not check `If-Match`, so the last write wins.
 
+## Users
+
+The user routes manage the [users](/architecture/auth/#users) who can authenticate with the replica. They need a management token. In a path, `{user}` is a user's ID or username.
+
+| Route | Does | Success |
+|---|---|---|
+| `GET /v1/users` | List the users in ID order | 200 |
+| `POST /v1/users` | Create a user from a `username` and `password` | 201 with the user |
+| `GET /v1/users/{user}` | Retrieve a user | 200 with the user |
+| `DELETE /v1/users/{user}` | Delete a user, which leaves a tombstone | 204 |
+| `PUT /v1/users/{user}/password` | Set a new `password`; the current one is not asked for | 200 with the user |
+
+A user in a reply has its `id`, `username`, `created`, and `modified` fields, and never a password or its hash. The other replies are:
+
+| Status | Reason |
+|---|---|
+| 400 | The username or password is not valid; the reply lists every invalid field |
+| 404 | The user does not exist or has been deleted |
+| 409 | The username is taken, or the request would delete the last user |
+| 422 | A change to the users of a read-only replica |
+| 503 | The replica is too busy hashing other passwords |
+
+A retrieve, create, or password change replies with the user's `ETag`, and a retrieve supports [conditional requests](#conditional-requests).
+
 ## Backups
 
 `GET /v1/backup` streams a backup of the replica while it keeps serving requests. The reply is a gzipped tar archive (`application/gzip`) that `honudb restore` reads. It needs a management token.
@@ -210,7 +234,7 @@ The server writes these response headers:
 |---|---|
 | `Content-Type` | Every reply with a body. For a document, the stored MIME type, or lani for a lani frame |
 | `Content-Length` | Documents and lani frames |
-| `ETag` | Databases, peers, collections, objects, metadata, and versions: the version in quotes, such as `"8.12"` |
+| `ETag` | Databases, peers, users, collections, objects, metadata, and versions: the version in quotes, such as `"8.12"` |
 | `Last-Modified` | Objects, metadata, and versions |
 | `Location` | Creating an object, and restoring a version: the path of the new item |
 | `Allow` | A 405 reply |
@@ -229,7 +253,7 @@ When the replica is in maintenance mode, every request receives a 503 with a sta
 
 ## Conditional requests
 
-A route that retrieves one database, peer, collection, object, or version replies with an `ETag` header: the version of the item in double quotes, such as `"8.12"`. A client that already holds a version sends that ETag in `If-None-Match` to find out whether the item has changed:
+A route that retrieves one database, peer, user, collection, object, or version replies with an `ETag` header: the version of the item in double quotes, such as `"8.12"`. A client that already holds a version sends that ETag in `If-None-Match` to find out whether the item has changed:
 
 | Request | Reply |
 |---|---|
