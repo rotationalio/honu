@@ -66,7 +66,7 @@ func ParseDocument(mediaType string, data []byte) (_ *Document, err error) {
 }
 
 // Keys returns the index keys of the field's values in the document, sorted and without
-// duplicates (see EncodeKey). The field's name is a path of keys separated by dots, such
+// duplicates (see EncodeIndexKey). The field's name is a path of keys separated by dots, such
 // as "address.country". An array anywhere along the path contributes one value for each
 // of its elements, so a field of an array of objects is indexed for every object. A
 // document that does not have the field, or whose field is null, has no keys.
@@ -84,7 +84,7 @@ func (d *Document) Keys(field *metadata.Field) (keys [][]byte, err error) {
 		}
 
 		var key []byte
-		if key, err = EncodeKey(field.Type, value); err != nil {
+		if key, err = EncodeIndexKey(field.Type, value); err != nil {
 			return nil, err
 		}
 		keys = append(keys, key)
@@ -119,7 +119,7 @@ func collect(v any, path []string, values *[]any) {
 	}
 }
 
-// Converts a value parsed from a JSON or msgpack document to the Go type that EncodeKey
+// Converts a value parsed from a JSON or msgpack document to the Go type that EncodeIndexKey
 // expects for the field type. JSON has no types for ULIDs, UUIDs, times, or bytes, so
 // they are strings: canonical ULIDs and UUIDs, RFC 3339 times, and base64 bytes.
 // Integers must be whole numbers that fit the field type, while floats accept any

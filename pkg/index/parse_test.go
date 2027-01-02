@@ -10,7 +10,7 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 )
 
-// Checks that the text of each field type parses to the Go type that EncodeKey
+// Checks that the text of each field type parses to the Go type that EncodeIndexKey
 // expects, so that a parsed value finds the same key as the document value.
 func TestParseValue(t *testing.T) {
 	// cSpell:ignore AAEC
@@ -111,7 +111,7 @@ func TestFormatValue(t *testing.T) {
 	}
 }
 
-// Checks that values whose Go type is not one that EncodeKey expects are rejected
+// Checks that values whose Go type is not one that EncodeIndexKey expects are rejected
 // rather than written in a form that the server may parse differently.
 func TestFormatValueErrors(t *testing.T) {
 	for _, value := range []any{nil, 42, int32(42), float32(1.5), struct{}{}, &testULID} {

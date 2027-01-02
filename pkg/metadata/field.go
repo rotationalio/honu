@@ -121,7 +121,7 @@ func (o *Field) ReadFrom(r io.Reader) (int64, error) {
 }
 
 // Returns true if the field has a name of non-empty keys separated by dots and a type
-// that index keys are defined for (see index.EncodeKey).
+// that index keys are defined for (see index.EncodeIndexKey).
 func (o *Field) indexable() bool {
 	if o == nil || o.Name == "" {
 		return false

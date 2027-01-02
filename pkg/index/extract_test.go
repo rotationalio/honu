@@ -298,7 +298,7 @@ func TestDocumentKeysErrors(t *testing.T) {
 	}
 
 	_, err = doc.Keys(&metadata.Field{Name: "t", Type: metadata.TimeField})
-	require.ErrorIs(t, err, index.ErrTimeRange, "times that EncodeKey rejects must be rejected")
+	require.ErrorIs(t, err, index.ErrTimeRange, "times that EncodeIndexKey rejects must be rejected")
 }
 
 // Checks which media types and data can be parsed for indexing.
@@ -373,7 +373,7 @@ func docKeys(t *testing.T, mediaType string, data []byte, fieldType metadata.Fie
 
 func mustKey(t *testing.T, fieldType metadata.FieldType, value any) []byte {
 	t.Helper()
-	key, err := index.EncodeKey(fieldType, value)
+	key, err := index.EncodeIndexKey(fieldType, value)
 	require.NoError(t, err, "the expected key must encode")
 	return key
 }

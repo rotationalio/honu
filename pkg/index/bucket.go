@@ -10,7 +10,7 @@ import (
 )
 
 // Bucket stores the entries of one index in a bbolt bucket and looks objects up by the
-// keys of their values (see EncodeKey and EncodePrefix). A UNIQUE index stores each key
+// keys of their values (see EncodeIndexKey and EncodePrefix). A UNIQUE index stores each key
 // with the ID of the one object that has it. An INDEX stores the key followed by the
 // object ID for every object that has it, so that many objects can share a value and
 // the entries of a value are ordered by object ID.

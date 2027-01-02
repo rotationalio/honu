@@ -91,7 +91,7 @@ func ParseNoData(query url.Values) (_ bool, err error) {
 // valued Match yields every object in the index.
 //
 // Values must have the Go type of the index's field type, such as int64 for an INT
-// field or time.Time for a TIME field (see index.EncodeKey).
+// field or time.Time for a TIME field (see index.EncodeIndexKey).
 type Match struct {
 	Value  any
 	Prefix any

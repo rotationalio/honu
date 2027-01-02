@@ -112,7 +112,7 @@ func TestCollectionQueryStaleEntries(t *testing.T) {
 		entries, err := index.OpenBucket(tx.Bucket(turtles[:]).Bucket(countryID[:]), metadata.INDEX)
 		require.NoError(t, err, "could not open the index bucket")
 
-		key, err := index.EncodeKey(metadata.StringField, "US")
+		key, err := index.EncodeIndexKey(metadata.StringField, "US")
 		require.NoError(t, err, "could not encode the key")
 		require.NoError(t, entries.Put(key, oid(2)), "could not write the entry of the deleted object")
 		require.NoError(t, entries.Put(key, oid(3)), "could not write the entry of the missing object")

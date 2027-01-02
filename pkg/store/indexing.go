@@ -19,7 +19,7 @@ import (
 
 // Lookup returns the IDs of the live objects whose field has the value in the named
 // index, in object ID order. The value must have the Go type of the index's field type
-// (see index.EncodeKey), such as int64 for an INT field. ErrNoIndex is returned if the
+// (see index.EncodeIndexKey), such as int64 for an INT field. ErrNoIndex is returned if the
 // collection has no index with the name, and an IndexError wrapping ErrIndexLookup if
 // the value cannot be used with the index.
 //
@@ -36,7 +36,7 @@ func (c *Collection) Lookup(name string, value any) ([]ulid.ULID, error) {
 	}
 
 	var key []byte
-	if key, err = index.EncodeKey(idx.Field.Type, value); err != nil {
+	if key, err = index.EncodeIndexKey(idx.Field.Type, value); err != nil {
 		return nil, errors.Index(name, errors.ErrIndexLookup, err)
 	}
 	return bkt.Exact(key)
@@ -71,13 +71,13 @@ func (c *Collection) LookupRange(name string, start, end any) ([]ulid.ULID, erro
 
 	var startKey, endKey []byte
 	if start != nil {
-		if startKey, err = index.EncodeKey(idx.Field.Type, start); err != nil {
+		if startKey, err = index.EncodeIndexKey(idx.Field.Type, start); err != nil {
 			return nil, errors.Index(name, errors.ErrIndexLookup, err)
 		}
 	}
 
 	if end != nil {
-		if endKey, err = index.EncodeKey(idx.Field.Type, end); err != nil {
+		if endKey, err = index.EncodeIndexKey(idx.Field.Type, end); err != nil {
 			return nil, errors.Index(name, errors.ErrIndexLookup, err)
 		}
 	}
