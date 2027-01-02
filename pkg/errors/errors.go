@@ -93,6 +93,17 @@ var (
 	ErrAuthBusy           = Status(http.StatusServiceUnavailable, "too many authentication requests are in progress, try again")
 )
 
+// User management errors
+var (
+	ErrUserNotFound   = Status(http.StatusNotFound, "user does not exist")
+	ErrLastUser       = Status(http.StatusConflict, "the last user cannot be deleted")
+	ErrUsernameLength = Status(http.StatusBadRequest, "usernames must be 3 to 64 characters long")
+	ErrUsernameChar   = Status(http.StatusBadRequest, "usernames can only contain ASCII letters, digits, and the characters . _ - @")
+	ErrUsernameStart  = Status(http.StatusBadRequest, "usernames must start with a letter or digit")
+	ErrUsernameULID   = Status(http.StatusBadRequest, "usernames cannot be a ULID, which identifies a user by ID")
+	ErrPasswordLength = Status(http.StatusBadRequest, "passwords must be at least 8 characters and at most 1024 bytes long")
+)
+
 // Backup errors
 var (
 	ErrBackupInProgress = Status(http.StatusTooManyRequests, "another backup is in progress, try again later")

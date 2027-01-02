@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -35,7 +36,7 @@ func newAuthServer(t *testing.T) (*Server, ulid.ULID) {
 	})
 	serve(t, srv)
 
-	ada, err := srv.dbs.System().CreateUser("ada", userPassword)
+	ada, err := srv.dbs.System().CreateUser(context.Background(), "ada", userPassword)
 	require.NoError(t, err, "expected the user ada to be created")
 	return srv, ada.ID
 }

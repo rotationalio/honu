@@ -15,7 +15,6 @@ import (
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/mime"
 	"go.rtnl.ai/honu/pkg/server/render"
-	"go.rtnl.ai/honu/pkg/store"
 )
 
 // Authenticate issues a management token, with the honu audience, to a user who gives
@@ -66,7 +65,7 @@ func (s *Server) verifyUser(ctx context.Context, username, secret string) (user 
 	switch user, err = s.dbs.System().FindUser(username); {
 	case err == nil:
 		phc = user.Password
-	case errors.Is(err, store.ErrUserNotFound):
+	case errors.Is(err, errors.ErrUserNotFound):
 		// An empty hash is verified against the unknown hash in package auth.
 	default:
 		return nil, err

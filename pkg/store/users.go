@@ -1,9 +1,12 @@
 package store
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"go.etcd.io/bbolt"
+	"go.rtnl.ai/honu/pkg/auth"
 	"go.rtnl.ai/honu/pkg/auth/users"
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/metadata"
@@ -18,10 +21,12 @@ var AdminUserID = ulid.ULID([16]byte{0x00, 0x68, 0x6f, 0x6e, 0x75, 0x04, 0x61, 0
 // CreateUser stores a new user with the username and the argon2id hash of the password.
 // The plaintext password is hashed before it is stored and is not kept. CreateUser is
 // only valid on the system store, and ErrNotSystem is returned for any other store.
-// ErrReadOnlyDB is returned if the replica is read-only. Usernames are unique and
-// compared exactly: an IndexError wrapping ErrUniqueConflict is returned, and nothing is
-// written, if a user already has the username.
-func (s *Store) CreateUser(username, secret string) (user *users.User, err error) {
+// ErrReadOnlyDB is returned if the replica is read-only, ValidationErrors if the
+// username or password is not valid, and ErrAuthBusy if ctx is done before the password
+// can be hashed. Usernames are unique and compared exactly: an IndexError wrapping
+// ErrUniqueConflict is returned, and nothing is written, if a user already has the
+// username.
+func (s *Store) CreateUser(ctx context.Context, username, secret string) (user *users.User, err error) {
 	if !s.system {
 		return nil, ErrNotSystem
 	}
@@ -30,23 +35,10 @@ func (s *Store) CreateUser(username, secret string) (user *users.User, err error
 		return nil, errors.ErrReadOnlyDB
 	}
 
-	var fields []*errors.FieldError
-	if username == "" {
-		fields = append(fields, errors.MissingField("username"))
-	}
-
-	if secret == "" {
-		fields = append(fields, errors.MissingField("password"))
-	}
-
-	if len(fields) > 0 {
-		return nil, errors.ValidationError(nil, fields...)
-	}
-
-	// Create the user, which creates the password hash.
+	// Create the user, which validates it and creates the password hash.
 	// Hashing is slow and uses a lot of memory, so it is done before the transaction.
 	version := &metadata.Version{Scalar: s.pid.Next(nil), Region: s.region}
-	if user, err = users.New(ulid.Make(), username, secret, version); err != nil {
+	if user, err = users.New(ctx, ulid.Make(), username, secret, version); err != nil {
 		return nil, err
 	}
 
@@ -83,7 +75,7 @@ func (s *Store) RetrieveUser[T ulid.ULID | string](identifier T) (user *users.Us
 		return s.FindUser(v)
 	default:
 		// Unreachable: the constraint on T admits only the types in the switch.
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 }
 
@@ -101,7 +93,7 @@ func (s *Store) retrieveUserByID(id ulid.ULID) (user *users.User, err error) {
 
 	bkt := tx.Bucket(SystemUsers[:])
 	if bkt == nil {
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 
 	return latestUser(bkt, id)
@@ -123,7 +115,7 @@ func (s *Store) FindUser(username string) (user *users.User, err error) {
 
 	bkt := tx.Bucket(SystemUsers[:])
 	if bkt == nil {
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 
 	var ids []ulid.ULID
@@ -132,14 +124,45 @@ func (s *Store) FindUser(username string) (user *users.User, err error) {
 	}
 
 	if len(ids) == 0 {
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 	return latestUser(bkt, ids[0])
 }
 
-// CountUsers returns the number of live users, which excludes deleted users. Every user
-// is scanned, since deletions are tombstones that stay in the users collection. The
-// system store must be used.
+// Users returns every user that has not been deleted, in ID order.
+// The system store must be used.
+func (s *Store) Users() (out []*users.User, err error) {
+	if !s.system {
+		return nil, ErrNotSystem
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(false); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemUsers[:])
+	if bkt == nil {
+		return nil, ErrNoUsers
+	}
+
+	err = eachLatestUser(bkt, func(user *users.User) error {
+		if !user.IsTombstone() {
+			out = append(out, user)
+		}
+		return nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CountUsers returns the number of users in the username index, which has no entry for a
+// deleted user. A user that lost its username to another user when replicated (see
+// Conflict) has no entry either, and is not counted. The system store must be used.
 func (s *Store) CountUsers() (count int, err error) {
 	if !s.system {
 		return 0, ErrNotSystem
@@ -156,19 +179,125 @@ func (s *Store) CountUsers() (count int, err error) {
 		return 0, nil
 	}
 
-	err = eachLatestUser(bkt, func(user *users.User) error {
-		if !user.IsTombstone() {
-			count++
-		}
-		return nil
-	})
-	return count, err
+	var ids []ulid.ULID
+	if ids, err = s.recordCollection(bkt, SystemUsers).LookupRange("username", nil, nil); err != nil {
+		return 0, fmt.Errorf("could not count users: %w", err)
+	}
+	return len(ids), nil
+}
+
+// ChangePassword writes a new version of the user with the ID that has the argon2id hash
+// of the password, and returns it. ErrUserNotFound is returned if the user does not
+// exist or has been deleted, and otherwise the errors are those of CreateUser. Tokens
+// that were issued to the user stay valid until they expire.
+func (s *Store) ChangePassword(ctx context.Context, id ulid.ULID, secret string) (user *users.User, err error) {
+	if !s.system {
+		return nil, ErrNotSystem
+	}
+
+	if s.conf.ReadOnly {
+		return nil, errors.ErrReadOnlyDB
+	}
+
+	if err = users.ValidatePassword(secret); err != nil {
+		return nil, errors.ValidationError(nil, errors.InvalidField("password", err))
+	}
+
+	// Hashing is slow and uses a lot of memory, so it is done before the transaction.
+	var phc string
+	if phc, err = auth.Hash(ctx, secret); err != nil {
+		return nil, err
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return nil, fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemUsers[:])
+	if bkt == nil {
+		return nil, ErrNoUsers
+	}
+
+	if user, err = latestUser(bkt, id); err != nil {
+		return nil, err
+	}
+
+	user.Password = phc
+	s.nextUserVersion(user)
+	if err = s.putUser(bkt, user); err != nil {
+		return nil, err
+	}
+
+	if err = tx.Commit(); err != nil {
+		return nil, fmt.Errorf("could not change the password of user %s: %w", id, err)
+	}
+	return user, nil
+}
+
+// DeleteUser writes a tombstone for the user with the ID, so that the deletion
+// replicates. The tombstone does not keep the password hash, and the username can be
+// given to another user. ErrUserNotFound is returned if the user does not exist or has
+// been deleted, ErrLastUser if there is no other user, ErrReadOnlyDB if the replica is
+// read-only, and ErrNotSystem for any store but the system store.
+//
+// The last user is protected on this replica only: replicas that are apart can each
+// delete a different user.
+func (s *Store) DeleteUser(id ulid.ULID) (err error) {
+	if !s.system {
+		return ErrNotSystem
+	}
+
+	if s.conf.ReadOnly {
+		return errors.ErrReadOnlyDB
+	}
+
+	var tx *bbolt.Tx
+	if tx, err = s.begin(true); err != nil {
+		return fmt.Errorf("could not begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	bkt := tx.Bucket(SystemUsers[:])
+	if bkt == nil {
+		return ErrNoUsers
+	}
+
+	var user *users.User
+	if user, err = latestUser(bkt, id); err != nil {
+		return err
+	}
+
+	// The check is made in the write transaction, so that two deletions cannot each see
+	// the other's user.
+	var others bool
+	if others, err = hasOtherUser(bkt, id); err != nil {
+		return err
+	}
+
+	if !others {
+		return errors.ErrLastUser
+	}
+
+	user.Password = ""
+	s.nextUserVersion(user)
+	user.Version.Tombstone = true
+	if err = s.putUser(bkt, user); err != nil {
+		return err
+	}
+
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("could not delete user %s: %w", id, err)
+	}
+	return nil
 }
 
 // bootstrapAdmin creates the admin user with the fixed AdminUserID when the users
 // collection is empty, so that a fresh replica can be managed. It does nothing if any user
 // record exists, including a tombstone: an admin that was deleted is not created again.
-// It does nothing on a read-only replica, which cannot write.
+// It does nothing on a read-only replica, which cannot write. The username and password
+// must be valid, as for CreateUser, only when the admin is created.
 func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 	if !s.system {
 		return ErrNotSystem
@@ -200,7 +329,7 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 	// bootstrap runs once, when the database opens and the collection is empty.
 	var user *users.User
 	version := &metadata.Version{Scalar: s.pid.Next(nil), Region: s.region}
-	if user, err = users.New(AdminUserID, username, secret, version); err != nil {
+	if user, err = users.New(context.Background(), AdminUserID, username, secret, version); err != nil {
 		return err
 	}
 
@@ -223,7 +352,7 @@ func (s *Store) bootstrapAdmin(username, secret string) (err error) {
 func latestUser(bkt *bbolt.Bucket, id ulid.ULID) (user *users.User, err error) {
 	key, data := latestVersion(bkt, id)
 	if key == nil {
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 
 	user = &users.User{}
@@ -233,9 +362,38 @@ func latestUser(bkt *bbolt.Bucket, id ulid.ULID) (user *users.User, err error) {
 
 	// A deleted user keeps a tombstone as its latest version, which is not a user.
 	if user.IsTombstone() {
-		return nil, ErrUserNotFound
+		return nil, errors.ErrUserNotFound
 	}
 	return user, nil
+}
+
+// Sets the version of the user to the one that follows its current version, and its
+// modified time.
+func (s *Store) nextUserVersion(user *users.User) {
+	parent := user.Version.Scalar
+	user.Version = &metadata.Version{
+		Scalar:  s.pid.Next(&parent),
+		Region:  s.region,
+		Parent:  &parent,
+		Created: time.Now(),
+	}
+	user.Modified = user.Version.Created
+}
+
+// Reports whether the users bucket has a live user other than the one with the ID.
+func hasOtherUser(bkt *bbolt.Bucket, id ulid.ULID) (found bool, err error) {
+	err = eachLatestUser(bkt, func(user *users.User) error {
+		if user.ID != id && !user.IsTombstone() {
+			found = true
+			return errStopScan
+		}
+		return nil
+	})
+
+	if errors.Is(err, errStopScan) {
+		err = nil
+	}
+	return found, err
 }
 
 // Reports whether the bucket of a system collection has a version of any record. The
