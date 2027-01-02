@@ -20,27 +20,30 @@ const types = "types"
 
 // Type vector types: the name of each Go type that is encoded with lani.
 const (
-	TypeAccessControl       = "AccessControl"
-	TypeCollection          = "Collection"
-	TypeCompression         = "Compression"
-	TypeDatabase            = "Database"
-	TypeEncryption          = "Encryption"
-	TypeField               = "Field"
-	TypeIndex               = "Index"
-	TypeMetadata            = "Metadata"
-	TypePeer                = "Peer"
-	TypePublisher           = "Publisher"
-	TypeScalar              = "Scalar"
-	TypeSchemaVersion       = "SchemaVersion"
-	TypeVersion             = "Version"
-	TypeAuthenticateReply   = "AuthenticateReply"
-	TypeAuthenticateRequest = "AuthenticateRequest"
-	TypeCountReply          = "CountReply"
-	TypeDetailError         = "DetailError"
-	TypeReply               = "Reply"
-	TypeRestoreRequest      = "RestoreRequest"
-	TypeStatusReply         = "StatusReply"
-	TypeStreamStatus        = "StreamStatus"
+	TypeAccessControl         = "AccessControl"
+	TypeCollection            = "Collection"
+	TypeCompression           = "Compression"
+	TypeDatabase              = "Database"
+	TypeEncryption            = "Encryption"
+	TypeField                 = "Field"
+	TypeIndex                 = "Index"
+	TypeMetadata              = "Metadata"
+	TypePeer                  = "Peer"
+	TypePublisher             = "Publisher"
+	TypeScalar                = "Scalar"
+	TypeSchemaVersion         = "SchemaVersion"
+	TypeVersion               = "Version"
+	TypeAuthenticateReply     = "AuthenticateReply"
+	TypeAuthenticateRequest   = "AuthenticateRequest"
+	TypeChangePasswordRequest = "ChangePasswordRequest"
+	TypeCountReply            = "CountReply"
+	TypeCreateUserRequest     = "CreateUserRequest"
+	TypeDetailError           = "DetailError"
+	TypeReply                 = "Reply"
+	TypeRestoreRequest        = "RestoreRequest"
+	TypeStatusReply           = "StatusReply"
+	TypeStreamStatus          = "StreamStatus"
+	TypeUser                  = "User"
 )
 
 func init() {
@@ -65,6 +68,9 @@ func init() {
 	framed[api.RestoreRequest](TypeRestoreRequest)
 	framed[api.StatusReply](TypeStatusReply)
 	framed[api.StreamStatus](TypeStreamStatus)
+	framed[api.User](TypeUser)
+	framed[api.CreateUserRequest](TypeCreateUserRequest)
+	framed[api.ChangePasswordRequest](TypeChangePasswordRequest)
 }
 
 // A pointer to a type that is encoded with lani.
@@ -163,6 +169,9 @@ func typeVectors() []Vector {
 		{Name: "StatusReply-required", Type: TypeStatusReply, Value: &api.StatusReply{Status: "ok"}, Description: "a status reply with only its required field set"},
 		{Name: "AuthenticateRequest-full", Type: TypeAuthenticateRequest, Value: fullAuthenticateRequest(), Description: "an authentication request: the username and the password as strings"},
 		{Name: "AuthenticateReply-full", Type: TypeAuthenticateReply, Value: fullAuthenticateReply(), Description: "an authentication reply: the token as a string and the expiry as a time"},
+		{Name: "User-full", Type: TypeUser, Value: fullUser(), Description: "a user with every field set: the ID, the username, and the times; a password is never part of a user"},
+		{Name: "CreateUserRequest-full", Type: TypeCreateUserRequest, Value: &api.CreateUserRequest{Username: "ada", Password: "lovelace analytical engine"}, Description: "a request to create a user: the username and the password as strings"},
+		{Name: "ChangePasswordRequest-full", Type: TypeChangePasswordRequest, Value: &api.ChangePasswordRequest{Password: "difference engine"}, Description: "a request to change a password: the new password as a string"},
 		{Name: "CountReply-full", Type: TypeCountReply, Value: &api.CountReply{Count: 1_000_000}, Description: "a count reply: the count as a uvarint"},
 		{Name: "RestoreRequest-full", Type: TypeRestoreRequest, Value: &api.RestoreRequest{Version: "8.12"}, Description: "a restore request: the version to restore as a string"},
 		{Name: "StreamStatus-full", Type: TypeStreamStatus, Value: fullStreamStatus(), Description: "a stream status with every field set: the code is a uvarint"},
@@ -331,6 +340,10 @@ func fullAuthenticateReply() *api.AuthenticateReply {
 		Token:   "eyJhbGciOiJNTC1EU0EtNDQiLCJ0eXAiOiJKV1QiLCJraWQiOiIwMUpaOFYwUTFSMlMzVDRWNVc2WDdZOFo5MCJ9.e30.c2ln",
 		Expires: time.Date(2025, time.October, 31, 18, 21, 32, 0, time.UTC),
 	}
+}
+
+func fullUser() *api.User {
+	return &api.User{ID: clientID, Username: "ada", Created: created, Modified: modified}
 }
 
 func fullStreamStatus() *api.StreamStatus {
