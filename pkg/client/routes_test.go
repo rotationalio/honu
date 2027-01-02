@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/honu/pkg/api/v1"
 	"go.rtnl.ai/honu/pkg/client"
 	"go.rtnl.ai/honu/pkg/metadata"
 	"go.rtnl.ai/honu/pkg/store/lamport"
@@ -185,6 +186,17 @@ func TestManagementRoutes(t *testing.T) {
 			return err
 		}},
 		{"DeletePeer", http.MethodDelete, "/v1/peers/4294967295", func(c client.Client) error { return c.DeletePeer(ctx, 4294967295) }},
+		{"ListUsers", http.MethodGet, "/v1/users", func(c client.Client) error { _, err := c.ListUsers(ctx); return err }},
+		{"CreateUser", http.MethodPost, "/v1/users", func(c client.Client) error {
+			_, err := c.CreateUser(ctx, &api.CreateUserRequest{Username: "ada", Password: "quiet secret"})
+			return err
+		}},
+		{"RetrieveUser", http.MethodGet, "/v1/users/ada@example.com", func(c client.Client) error { _, err := c.RetrieveUser(ctx, "ada@example.com"); return err }},
+		{"DeleteUserEscaped", http.MethodDelete, "/v1/users/a%2Fb", func(c client.Client) error { return c.DeleteUser(ctx, "a/b") }},
+		{"ChangePassword", http.MethodPut, "/v1/users/ada/password", func(c client.Client) error {
+			_, err := c.ChangePassword(ctx, "ada", "quiet secret")
+			return err
+		}},
 	}
 
 	for _, path := range []string{"", "/reef"} {
