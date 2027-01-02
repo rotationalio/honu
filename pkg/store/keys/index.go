@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"time"
@@ -33,6 +34,18 @@ var (
 // a key is never a prefix of another key; the keys of the other types have a fixed
 // length.
 type Index []byte
+
+// Compare returns -1, 0, or +1 if the key sorts before, is equal to, or sorts after the
+// other key, which is the order that the keys have in an index. It can be used to sort
+// keys with slices.SortFunc(indexes, keys.Index.Compare).
+func (i Index) Compare(other Index) int {
+	return bytes.Compare(i, other)
+}
+
+// Equal reports whether the keys have the same bytes.
+func (i Index) Equal(other Index) bool {
+	return bytes.Equal(i, other)
+}
 
 // StringIndex returns the index key of a string.
 func StringIndex(s string) Index {

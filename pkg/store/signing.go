@@ -205,8 +205,7 @@ func putSigningKey(tx *bbolt.Tx, key *sign.Key) (err error) {
 		return fmt.Errorf("could not create the signing key index: %w", err)
 	}
 
-	signingIndexKey, _ := key.Keys(nil)
-	if err = index.Put(signingIndexKey[0], key.ID[:]); err != nil {
+	if err = index.Put(key.IndexKey(), key.ID[:]); err != nil {
 		return fmt.Errorf("could not index signing key %s: %w", key.ID, err)
 	}
 	return nil
@@ -247,8 +246,7 @@ func (s *Store) signingKeyAt(replica uint32, now time.Time, usable func(*sign.Ke
 
 	// A key with a zero ID sorts before every key that expires at now, so the seek starts
 	// at the first key of the replica that has not expired by now.
-	seeks, _ := (&sign.Key{Replica: replica, NotAfter: now}).Keys(nil)
-	seek := seeks[0]
+	seek := (&sign.Key{Replica: replica, NotAfter: now}).IndexKey()
 	prefix := seek[:4]
 
 	cursor := index.Cursor()

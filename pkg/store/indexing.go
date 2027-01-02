@@ -8,6 +8,7 @@ import (
 	"go.rtnl.ai/honu/pkg/errors"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 	"go.rtnl.ai/honu/pkg/store/lamport"
 	"go.rtnl.ai/honu/pkg/store/object"
 	"go.rtnl.ai/ulid"
@@ -35,7 +36,7 @@ func (c *Collection) Lookup(name string, value any) ([]ulid.ULID, error) {
 		return nil, err
 	}
 
-	var key []byte
+	var key keys.Index
 	if key, err = index.EncodeIndexKey(idx.Field.Type, value); err != nil {
 		return nil, errors.Index(name, errors.ErrIndexLookup, err)
 	}
@@ -52,7 +53,7 @@ func (c *Collection) LookupPrefix(name string, prefix any) ([]ulid.ULID, error) 
 		return nil, err
 	}
 
-	var key []byte
+	var key keys.Index
 	if key, err = index.EncodePrefix(idx.Field.Type, prefix); err != nil {
 		return nil, errors.Index(name, errors.ErrIndexLookup, err)
 	}
@@ -69,7 +70,7 @@ func (c *Collection) LookupRange(name string, start, end any) ([]ulid.ULID, erro
 		return nil, err
 	}
 
-	var startKey, endKey []byte
+	var startKey, endKey keys.Index
 	if start != nil {
 		if startKey, err = index.EncodeIndexKey(idx.Field.Type, start); err != nil {
 			return nil, errors.Index(name, errors.ErrIndexLookup, err)
@@ -119,15 +120,15 @@ func (c *Collection) indexBucket(idx *metadata.Index) (*index.Bucket, error) {
 
 // An entry of an index: the key of an object's value in the index.
 type indexEntry struct {
-	key []byte
+	key keys.Index
 	oid ulid.ULID
 }
 
 // The entries that a write adds to and removes from one index.
 type indexChange struct {
 	bkt       *index.Bucket
-	added     [][]byte
-	removed   [][]byte
+	added     []keys.Index
+	removed   []keys.Index
 	displaced []indexEntry // entries of other objects that a replicated write takes over
 }
 
@@ -150,7 +151,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 		return nil, nil
 	}
 
-	var prev, next *index.Document
+	var prev, next index.Document
 	if prev, err = c.latestDocument(meta.ObjectID); err != nil {
 		return nil, err
 	}
@@ -174,15 +175,15 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 
 		// The previous version was indexed when it was written, so failing to compute
 		// its keys means that the collection is corrupt, not that the write is invalid.
-		var oldKeys, newKeys [][]byte
+		var oldKeys, newKeys []keys.Index
 		if prev != nil {
-			if oldKeys, err = prev.Keys(idx.Field); err != nil {
+			if oldKeys, err = prev.IndexKeys(idx.Field); err != nil {
 				return nil, errors.Fmt("%w: index %q of object %s: %w", errors.ErrRepairCollection, idx.Name, meta.ObjectID, err)
 			}
 		}
 
 		if next != nil {
-			if newKeys, err = next.Keys(idx.Field); err != nil {
+			if newKeys, err = next.IndexKeys(idx.Field); err != nil {
 				return nil, errors.Index(idx.Name, errors.ErrUnindexableDocument, err)
 			}
 		}
@@ -245,7 +246,7 @@ func (c *Collection) updateIndexes(meta *metadata.Metadata, data []byte, replica
 // wins, as ordered by lamport.Compare. If the scalars are equal, which happens when two
 // objects are created with the same version and process ID, the larger object ID wins,
 // so that every replica makes the same choice. Nothing is written.
-func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key []byte, meta *metadata.Metadata) (conflict Conflict, err error) {
+func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key keys.Index, meta *metadata.Metadata) (conflict Conflict, err error) {
 	var holders []ulid.ULID
 	if holders, err = bkt.Exact(key); err != nil {
 		return conflict, errors.Fmt("%w: index %q: %w", errors.ErrRepairCollection, idx.Name, err)
@@ -282,7 +283,7 @@ func (c *Collection) resolveConflict(idx *metadata.Index, bkt *index.Bucket, key
 // Returns the parsed document of the latest stored version of the object, or nil if
 // the object has no stored version or its latest version is a tombstone, since a
 // tombstone has no index entries.
-func (c *Collection) latestDocument(id ulid.ULID) (doc *index.Document, err error) {
+func (c *Collection) latestDocument(id ulid.ULID) (doc index.Document, err error) {
 	var (
 		meta *metadata.Metadata
 		data []byte
@@ -323,11 +324,11 @@ func (c *Collection) latestData(id ulid.ULID) (meta *metadata.Metadata, data []b
 }
 
 // Returns the keys in next that are not in prev and the keys in prev that are not in
-// next. Both lists must be sorted without duplicates, as Document.Keys returns them.
-func diffKeys(prev, next [][]byte) (added, removed [][]byte) {
+// next. Both lists must be sorted without duplicates, as Document.IndexKeys returns them.
+func diffKeys(prev, next []keys.Index) (added, removed []keys.Index) {
 	i, j := 0, 0
 	for i < len(prev) && j < len(next) {
-		switch bytes.Compare(prev[i], next[j]) {
+		switch prev[i].Compare(next[j]) {
 		case -1:
 			removed = append(removed, prev[i])
 			i++
@@ -389,10 +390,10 @@ func (c *Collection) backfill(idx *metadata.Index) (err error) {
 
 	for _, oid := range oids {
 		var (
-			meta *metadata.Metadata
-			data []byte
-			doc  *index.Document
-			keys [][]byte
+			meta      *metadata.Metadata
+			data      []byte
+			doc       index.Document
+			entryKeys []keys.Index
 		)
 
 		if meta, data, err = c.latestData(oid); err != nil {
@@ -406,11 +407,11 @@ func (c *Collection) backfill(idx *metadata.Index) (err error) {
 			return errors.Index(idx.Name, errors.ErrUnindexableDocument, errors.Fmt("object %s: %w", oid, err))
 		}
 
-		if keys, err = doc.Keys(idx.Field); err != nil {
+		if entryKeys, err = doc.IndexKeys(idx.Field); err != nil {
 			return errors.Index(idx.Name, errors.ErrUnindexableDocument, errors.Fmt("object %s: %w", oid, err))
 		}
 
-		for _, key := range keys {
+		for _, key := range entryKeys {
 			if entries.Conflicts(key, oid) {
 				return errors.Index(idx.Name, errors.ErrUniqueConflict, errors.Fmt("object %s: %w", oid, index.ErrUniqueViolation))
 			}

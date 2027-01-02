@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.rtnl.ai/honu/pkg/index"
 	"go.rtnl.ai/honu/pkg/metadata"
+	"go.rtnl.ai/honu/pkg/store/keys"
 )
 
 // Checks that the text of each field type parses to the Go type that EncodeIndexKey
@@ -40,7 +41,7 @@ func TestParseValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			value, err := index.ParseValue(tc.fieldType, tc.text)
 			require.NoError(t, err, "the text must parse as the field type")
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys([][]byte{mustKey(t, tc.fieldType, value)}), "the parsed value must have the key of the expected value")
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys([]keys.Index{mustKey(t, tc.fieldType, value)}), "the parsed value must have the key of the expected value")
 		})
 	}
 }
@@ -106,7 +107,7 @@ func TestFormatValue(t *testing.T) {
 
 			parsed, err := index.ParseValue(tc.fieldType, text)
 			require.NoError(t, err, "the formatted text must parse as the field type")
-			require.Equal(t, hexKeys([][]byte{mustKey(t, tc.fieldType, tc.value)}), hexKeys([][]byte{mustKey(t, tc.fieldType, parsed)}), "the parsed text must have the key of the value")
+			require.Equal(t, hexKeys([]keys.Index{mustKey(t, tc.fieldType, tc.value)}), hexKeys([]keys.Index{mustKey(t, tc.fieldType, parsed)}), "the parsed text must have the key of the value")
 		})
 	}
 }

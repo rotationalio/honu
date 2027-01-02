@@ -94,3 +94,24 @@ func TestTimeIndex(t *testing.T) {
 		})
 	}
 }
+
+// Checks that keys are compared by their bytes.
+func TestIndexCompare(t *testing.T) {
+	tests := []struct {
+		name     string
+		a        Index
+		b        Index
+		expected int
+	}{
+		{"before", StringIndex("a"), StringIndex("ab"), -1},
+		{"equal", IntIndex(42), IntIndex(42), 0},
+		{"after", IntIndex(1), IntIndex(-1), 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expected, tc.a.Compare(tc.b), "keys must compare in the order of their bytes")
+			require.Equal(t, tc.expected == 0, tc.a.Equal(tc.b), "only keys with the same bytes are equal")
+		})
+	}
+}

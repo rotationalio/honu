@@ -13,7 +13,7 @@ import (
 
 // ParseValue parses the text of a value, such as a query parameter, into the Go type
 // that EncodeIndexKey expects for the field type. The text forms are the ones JSON documents
-// use (see Document.Keys), with numbers and booleans as their text:
+// use (see Document.IndexKeys), with numbers and booleans as their text:
 //
 //   - STRING: the text as it is
 //   - BLOB: standard base64
