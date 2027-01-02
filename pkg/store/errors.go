@@ -66,6 +66,3 @@ var (
 
 // errPeerUnchanged stops the registration of a peer whose stored record is current.
 var errPeerUnchanged = errors.New("the peer is unchanged")
-
-// errStopScan stops a scan of the users early, without reporting an error to the caller.
-var errStopScan = errors.New("stop scanning users")

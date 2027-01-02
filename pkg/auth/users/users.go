@@ -15,8 +15,7 @@ import (
 // same way as the database catalog, and are lani-encoded with object.MarshalSystem.
 //
 // Password is the argon2id hash of the user's password in PHC string format, never the
-// plaintext password. Usernames are not yet unique: the unique index that enforces it
-// is tracked separately (see sc-42415).
+// plaintext password. Usernames are unique, which the store enforces with an index.
 type User struct {
 	ID       ulid.ULID
 	Username string

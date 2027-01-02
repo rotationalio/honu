@@ -1,6 +1,10 @@
 package store
 
-import "context"
+import (
+	"context"
+
+	"go.rtnl.ai/honu/pkg/auth/users"
+)
 
 // OpenNames returns the names of the databases whose stores the registry holds open, so
 // that tests can check the registry without reaching its internals.
@@ -23,4 +27,19 @@ func (dbs *Databases) CopyWithContext(ctx context.Context, opts BackupOptions) e
 		return err
 	}
 	return backup.remove()
+}
+
+// PutUser writes a version of the user to the users collection of the system store and
+// updates its indexes, for tests of users with more than one version.
+func (s *Store) PutUser(user *users.User) error {
+	tx, err := s.begin(true)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if err = s.putUser(tx.Bucket(SystemUsers[:]), user); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
